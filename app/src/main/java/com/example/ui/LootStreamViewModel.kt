@@ -174,6 +174,12 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _isEnrichingMetadata = MutableStateFlow(false)
+    val isEnrichingMetadata: StateFlow<Boolean> = _isEnrichingMetadata.asStateFlow()
+
+    private val _enrichingItemId = MutableStateFlow<String?>(null)
+    val enrichingItemId: StateFlow<String?> = _enrichingItemId.asStateFlow()
+
     private val _discoveredHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     val discoveredHosts: StateFlow<List<DiscoveredHost>> = _discoveredHosts.asStateFlow()
 
@@ -302,13 +308,23 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         refreshStorageMetrics()
-        if (preferences.autoSyncServersOnOpen) {
-            viewModelScope.launch {
-                val existingServers = repository.getAllServersOnce()
-                if (existingServers.isNotEmpty()) {
-                    syncAllServers(silent = true)
+        viewModelScope.launch {
+            repository.observeMediaItems().collect { latestItems ->
+                val openId = _selectedMediaDetail.value?.id ?: return@collect
+                val updated = latestItems.firstOrNull { it.id == openId }
+                if (updated != null && updated != _selectedMediaDetail.value) {
+                    _selectedMediaDetail.value = updated
                 }
             }
+        }
+        viewModelScope.launch {
+            if (preferences.autoSyncServersOnOpen) {
+                val existingServers = repository.getAllServersOnce()
+                if (existingServers.isNotEmpty()) {
+                    repository.syncAllServers()
+                }
+            }
+            enrichMissingMetadata(silent = true)
         }
     }
 
@@ -423,6 +439,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 val msg = err.message ?: "Unable to connect to LootStream PC Host"
                 _errorMessage.value = msg
@@ -449,6 +466,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 val msg = err.message ?: "Unable to connect using 6-digit code"
                 _errorMessage.value = msg
@@ -481,6 +499,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 val msg = err.message ?: "Unable to pair from QR code"
                 _errorMessage.value = msg
@@ -497,6 +516,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             res.onSuccess { count ->
                 _statusMessage.value = "Synced $count media items"
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 _errorMessage.value = err.message ?: "Server sync failed"
             }
@@ -513,6 +533,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                     _statusMessage.value = if (total > 0) "Synced $total items from servers" else "No active servers to sync"
                 }
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 if (!silent) _errorMessage.value = err.message ?: "Sync failed"
             }
@@ -536,6 +557,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             if (count > 0) {
                 _statusMessage.value = "Imported $count local media ${if (count == 1) "file" else "files"}"
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             } else {
                 _errorMessage.value = "Could not import selected media"
             }
@@ -560,8 +582,65 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _statusMessage.value = "Added stream \"${item.title}\""
                 refreshStorageMetrics()
                 onSuccess()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 _errorMessage.value = err.message ?: "Invalid stream URL"
+            }
+        }
+    }
+
+    fun enrichMissingMetadata(silent: Boolean = false, forceAll: Boolean = false) {
+        if (_isEnrichingMetadata.value) return
+        viewModelScope.launch {
+            _isEnrichingMetadata.value = true
+            val result = runCatching {
+                repository.enrichLibraryMetadata(
+                    dataSaverMode = preferences.isDataSaverMode,
+                    forceAll = forceAll
+                )
+            }.getOrNull()
+            _isEnrichingMetadata.value = false
+
+            if (result == null) {
+                if (!silent) _errorMessage.value = "Unable to refresh metadata"
+                return@launch
+            }
+            if (!silent) {
+                when {
+                    !result.hostConnected -> {
+                        _errorMessage.value = "Connect your Windows or Linux LootStream Host to fetch metadata privately."
+                    }
+                    !result.providerConfigured -> {
+                        _errorMessage.value = "Set TMDB_API_KEY or OMDB_API_KEY privately on your LootStream Host PC to fetch metadata."
+                    }
+                    result.updatedCount > 0 -> {
+                        _statusMessage.value = "Updated posters, plots & cast for ${result.updatedCount} titles"
+                    }
+                    else -> {
+                        _statusMessage.value = "Library metadata is already up to date"
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshItemMetadata(item: MediaItem) {
+        if (_enrichingItemId.value != null) return
+        viewModelScope.launch {
+            _enrichingItemId.value = item.id
+            val res = repository.enrichSingleMediaItem(
+                itemId = item.id,
+                dataSaverMode = preferences.isDataSaverMode,
+                forceRefresh = true
+            )
+            _enrichingItemId.value = null
+            res.onSuccess { updated ->
+                if (_selectedMediaDetail.value?.id == updated.id) {
+                    _selectedMediaDetail.value = updated
+                }
+                _statusMessage.value = "Updated metadata for \"${updated.title}\""
+            }.onFailure { err ->
+                _errorMessage.value = err.message ?: "Metadata lookup failed"
             }
         }
     }
@@ -637,6 +716,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _lastBackupTimestamp.value = preferences.lastBackupTimestamp
                 _statusMessage.value = "Restored ${summary.restoredItems} items & ${summary.restoredServers} servers"
                 refreshStorageMetrics()
+                enrichMissingMetadata(silent = true)
             }.onFailure { err ->
                 _errorMessage.value = err.message ?: "Backup import failed"
             }

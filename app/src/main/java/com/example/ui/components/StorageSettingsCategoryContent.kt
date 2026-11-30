@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
@@ -55,6 +56,7 @@ fun StorageSettingsCategoryContent(
     val lang = LocalAppLanguage.current
     val storageMetrics by viewModel.storageMetrics.collectAsState()
     val isDataSaverMode by viewModel.isDataSaverMode.collectAsState()
+    val isEnrichingMetadata by viewModel.isEnrichingMetadata.collectAsState()
 
     SectionHeader(title = s.settingsCacheMetrics, icon = Icons.Default.Speed)
     Spacer(modifier = Modifier.height(8.dp))
@@ -232,6 +234,34 @@ fun StorageSettingsCategoryContent(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        OutlinedButton(
+            onClick = { viewModel.enrichMissingMetadata(silent = false, forceAll = false) },
+            enabled = !isEnrichingMetadata,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("btn_enrich_library_metadata"),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+        ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isEnrichingMetadata) {
+                    s.actionRefreshingMetadata
+                } else {
+                    when (lang) {
+                        AppLanguage.SPANISH -> "Obtener Pósters, Sinopsis y Reparto"
+                        AppLanguage.FRENCH -> "Charger Affiches, Synopsis & Casting"
+                        AppLanguage.ENGLISH -> "Fetch Posters, Plots & Cast"
+                    }
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
         OutlinedButton(
             onClick = onRequestResyncDialog,
             modifier = Modifier

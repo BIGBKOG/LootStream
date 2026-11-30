@@ -698,7 +698,13 @@
       </div>
       <div class="field-group">
         <label>Static Manual PIN (optional; QR &amp; 6-digit code always work)</label>
-        <input id="cfg-pin" value="${escapeHtml(host.pin || "")}" placeholder="e.g. 1234" />
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="cfg-pin" type="password" autocomplete="off" value="" placeholder="${host.requiresPin ? "PIN active (leave blank to keep)" : "e.g. 1234"}" style="flex:1" />
+          ${host.requiresPin ? `<button class="btn-outline btn-sm" id="cfg-clear-pin-btn" type="button">Clear PIN</button>` : ""}
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px">
+        Private Metadata Keys (TMDB / OMDb): <strong style="color:${host.metadataProvidersConfigured ? "var(--green)" : "var(--gold)"}">${host.metadataProvidersConfigured ? "Configured privately on this host" : "Not set (set TMDB_API_KEY / OMDB_API_KEY in host secrets.env)"}</strong>
       </div>
       <button class="btn-primary" id="cfg-save-btn">Save Host Settings</button>
       <div class="field-group">
@@ -708,11 +714,20 @@
     `;
     cfgCard.querySelector("#cfg-save-btn").addEventListener("click", async () => {
       const serverName = cfgCard.querySelector("#cfg-server-name").value;
-      const pin = cfgCard.querySelector("#cfg-pin").value;
-      await apiJson("/api/host/config", { method: "POST", body: JSON.stringify({ serverName, pin }) });
+      const pinVal = cfgCard.querySelector("#cfg-pin").value.trim();
+      const body = pinVal ? { serverName, pin: pinVal } : { serverName };
+      await apiJson("/api/host/config", { method: "POST", body: JSON.stringify(body) });
       showToast("Saved host settings");
       refreshState();
     });
+    const clearPinBtn = cfgCard.querySelector("#cfg-clear-pin-btn");
+    if (clearPinBtn) {
+      clearPinBtn.addEventListener("click", async () => {
+        await apiJson("/api/host/config", { method: "POST", body: JSON.stringify({ clearPin: true }) });
+        showToast("Cleared manual pairing PIN");
+        refreshState();
+      });
+    }
     cfgCard.querySelectorAll(".copy-btn").forEach((b) => {
       b.addEventListener("click", () => copyText(b.dataset.url));
     });

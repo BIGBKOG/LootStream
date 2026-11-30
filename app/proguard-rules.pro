@@ -12,10 +12,7 @@
 }
 
 # Retrofit Service Interfaces (method signatures & generic return types)
--keep,allowshrinking,allowobfuscation interface com.example.data.remote.GamerPowerApiService {
-    <methods>;
-}
--keep,allowshrinking,allowobfuscation interface com.example.data.remote.CheapSharkApiService {
+-keep,allowshrinking,allowobfuscation interface com.example.data.remote.LootStreamMetadataProxyApi {
     <methods>;
 }
 

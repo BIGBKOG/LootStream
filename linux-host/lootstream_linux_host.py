@@ -31,6 +31,7 @@ import webbrowser
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.request import Request as UrlRequest, urlopen
 
 DISCOVERY_PORT = 8766
 DISCOVERY_MULTICAST_GROUP = "239.255.87.66"
@@ -171,6 +172,69 @@ def find_local_artwork(file_path: str) -> Tuple[Optional[str], Optional[str]]:
     return poster_path, backdrop_path
 
 
+def _enforce_owner_only(path: str, is_dir: bool = False) -> None:
+    try:
+        os.chmod(path, 0o700 if is_dir else 0o600)
+    except OSError:
+        pass
+
+
+def _load_private_api_keys(state_path: Optional[str]) -> Tuple[str, str]:
+    """Load TMDB_API_KEY / OMDB_API_KEY strictly from host runtime env or local 0600 secrets.env."""
+    tmdb_key = (os.environ.get("TMDB_API_KEY") or "").strip()
+    omdb_key = (os.environ.get("OMDB_API_KEY") or "").strip()
+
+    candidates: List[str] = []
+    if state_path:
+        candidates.append(os.path.join(os.path.dirname(state_path), "secrets.env"))
+    default_cfg = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        "lootstream-host",
+        "secrets.env",
+    )
+    if default_cfg not in candidates:
+        candidates.append(default_cfg)
+
+    for spath in candidates:
+        if not os.path.isfile(spath):
+            continue
+        _enforce_owner_only(spath, is_dir=False)
+        try:
+            with open(spath, "r", encoding="utf-8") as f:
+                for raw in f:
+                    line = raw.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if not v or v.endswith("_DEFAULT_VALUE"):
+                        continue
+                    if k == "TMDB_API_KEY" and not tmdb_key:
+                        tmdb_key = v
+                    elif k == "OMDB_API_KEY" and not omdb_key:
+                        omdb_key = v
+        except OSError:
+            pass
+
+    if tmdb_key.endswith("_DEFAULT_VALUE"):
+        tmdb_key = ""
+    if omdb_key.endswith("_DEFAULT_VALUE"):
+        omdb_key = ""
+    return tmdb_key, omdb_key
+
+
+def _http_get_json_safe(url: str) -> Optional[dict]:
+    try:
+        req = UrlRequest(url, headers={"User-Agent": "LootStream-LinuxHost/1.0"})
+        with urlopen(req, timeout=8) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
 class LinuxHostStore:
     def __init__(
         self,
@@ -196,9 +260,12 @@ class LinuxHostStore:
         self.catalog: List[dict] = []
         self.by_id: Dict[str, dict] = {}
         self.duration_cache: Dict[str, int] = {}
+        self.metadata_cache: Dict[str, Optional[dict]] = {}
         self.quick_code: str = f"{secrets.randbelow(1000000):06d}"
 
         if self.state_path and os.path.isfile(self.state_path):
+            _enforce_owner_only(os.path.dirname(self.state_path), is_dir=True)
+            _enforce_owner_only(self.state_path, is_dir=False)
             self._load_state()
 
         for f in folders:
@@ -242,7 +309,10 @@ class LinuxHostStore:
         if not self.state_path:
             return
         try:
-            os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
+            parent_dir = os.path.dirname(self.state_path)
+            if parent_dir:
+                os.makedirs(parent_dir, mode=0o700, exist_ok=True)
+                _enforce_owner_only(parent_dir, is_dir=True)
             with open(self.state_path, "w", encoding="utf-8") as f:
                 json.dump(
                     {
@@ -258,6 +328,7 @@ class LinuxHostStore:
                     f,
                     indent=2,
                 )
+            _enforce_owner_only(self.state_path, is_dir=False)
         except Exception:
             pass
 
@@ -281,11 +352,18 @@ class LinuxHostStore:
         self.scan_library()
         self.log_event(f"Removed media folder: {expanded}")
 
-    def update_config(self, server_name: Optional[str] = None, pin: Optional[str] = None) -> None:
+    def update_config(
+        self,
+        server_name: Optional[str] = None,
+        pin: Optional[str] = None,
+        clear_pin: bool = False,
+    ) -> None:
         with self.lock:
             if server_name is not None and server_name.strip():
                 self.server_name = server_name.strip()
-            if pin is not None:
+            if clear_pin:
+                self.pin = ""
+            elif pin is not None and pin.strip():
                 self.pin = pin.strip()
             self._save_state()
         self.log_event("Updated host configuration")
@@ -399,15 +477,183 @@ class LinuxHostStore:
         self.log_event(f"Indexed {len(scanned)} playable files across {len(folders_snapshot)} folders")
         return scanned
 
-    def is_authorized(self, auth_header: Optional[str]) -> bool:
+    def is_valid_token(self, auth_header: Optional[str]) -> bool:
         with self.lock:
-            if not self.pin and not self.tokens:
-                return True
             if auth_header and auth_header.lower().startswith("bearer "):
                 token = auth_header[7:].strip()
-                if token in self.tokens:
+                return bool(token) and token in self.tokens
+            return False
+
+    def is_authorized(self, auth_header: Optional[str]) -> bool:
+        with self.lock:
+            if auth_header and auth_header.lower().startswith("bearer "):
+                token = auth_header[7:].strip()
+                if token and token in self.tokens:
                     return True
-            return not self.pin
+            return (not self.pin) and (len(self.tokens) == 0)
+
+    def has_metadata_keys(self) -> bool:
+        tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
+        return bool(tmdb_key or omdb_key)
+
+    def lookup_metadata(
+        self,
+        title: str,
+        year: Optional[int],
+        media_type: str,
+        data_saver: bool = False,
+    ) -> Tuple[bool, Optional[dict]]:
+        tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
+        if not tmdb_key and not omdb_key:
+            return False, None
+        clean_title = (title or "").strip()
+        if not clean_title:
+            return True, None
+
+        is_series = media_type.lower() in ("tv", "series", "episode")
+        cache_key = f"{'tv' if is_series else 'mv'}:{clean_title.lower()}:{year or ''}:{'1' if data_saver else '0'}"
+        with self.lock:
+            if cache_key in self.metadata_cache:
+                return True, self.metadata_cache[cache_key]
+
+        meta: Optional[dict] = None
+        if tmdb_key:
+            meta = self._lookup_tmdb(tmdb_key, clean_title, year, is_series, data_saver)
+        if meta is None and omdb_key:
+            meta = self._lookup_omdb(omdb_key, clean_title, year, is_series)
+        elif meta is not None and omdb_key and (not meta.get("posterUrl") or not meta.get("cast") or not meta.get("overview")):
+            gap = self._lookup_omdb(omdb_key, clean_title, year, is_series)
+            if gap:
+                for fld in ("posterUrl", "overview", "director", "imdbId", "releaseYear", "communityRating"):
+                    if not meta.get(fld) and gap.get(fld):
+                        meta[fld] = gap[fld]
+                if not meta.get("cast") and gap.get("cast"):
+                    meta["cast"] = gap["cast"]
+                if not meta.get("genres") and gap.get("genres"):
+                    meta["genres"] = gap["genres"]
+
+        with self.lock:
+            self.metadata_cache[cache_key] = meta
+        return True, meta
+
+    def _lookup_tmdb(
+        self,
+        tmdb_key: str,
+        title: str,
+        year: Optional[int],
+        is_series: bool,
+        data_saver: bool,
+    ) -> Optional[dict]:
+        ep = "search/tv" if is_series else "search/movie"
+        yq = f"&{'first_air_date_year' if is_series else 'year'}={year}" if year else ""
+        res = _http_get_json_safe(
+            f"https://api.themoviedb.org/3/{ep}?api_key={quote(tmdb_key)}&query={quote(title)}{yq}&include_adult=false"
+        )
+        hits = (res or {}).get("results") or []
+        kind = "tv" if is_series else "movie"
+        if not hits and year:
+            res = _http_get_json_safe(
+                f"https://api.themoviedb.org/3/{ep}?api_key={quote(tmdb_key)}&query={quote(title)}&include_adult=false"
+            )
+            hits = (res or {}).get("results") or []
+        if not hits:
+            multi = _http_get_json_safe(
+                f"https://api.themoviedb.org/3/search/multi?api_key={quote(tmdb_key)}&query={quote(title)}&include_adult=false"
+            )
+            for cand in (multi or {}).get("results") or []:
+                if cand.get("media_type") in ("movie", "tv"):
+                    hits = [cand]
+                    kind = cand["media_type"]
+                    break
+        if not hits:
+            return None
+
+        hit_id = hits[0].get("id")
+        if not hit_id:
+            return None
+        details = _http_get_json_safe(
+            f"https://api.themoviedb.org/3/{kind}/{hit_id}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids"
+        )
+        if not details:
+            return None
+
+        p_size = "w342" if data_saver else "w500"
+        b_size = "w500" if data_saver else "w780"
+        credits = details.get("credits") or {}
+        cast = [str(c.get("name", "")).strip() for c in (credits.get("cast") or []) if c.get("name")][:10]
+        director = ""
+        for cr in credits.get("crew") or []:
+            if str(cr.get("job", "")).lower() == "director":
+                director = str(cr.get("name", "")).strip()
+                break
+        if not director:
+            created = details.get("created_by") or []
+            if created:
+                director = str(created[0].get("name", "")).strip()
+        date_str = str(details.get("release_date") or details.get("first_air_date") or "")
+        vote_avg = details.get("vote_average")
+        return {
+            "posterUrl": f"https://image.tmdb.org/t/p/{p_size}{details['poster_path']}" if details.get("poster_path") else "",
+            "backdropUrl": f"https://image.tmdb.org/t/p/{b_size}{details['backdrop_path']}" if details.get("backdrop_path") else "",
+            "overview": str(details.get("overview") or "").strip(),
+            "releaseYear": int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None,
+            "communityRating": round(float(vote_avg), 1) if vote_avg else None,
+            "genres": [str(g.get("name", "")).strip() for g in (details.get("genres") or []) if g.get("name")],
+            "cast": cast,
+            "director": director,
+            "imdbId": str((details.get("external_ids") or {}).get("imdb_id") or "").strip(),
+            "providerName": "TMDb",
+        }
+
+    def _lookup_omdb(
+        self,
+        omdb_key: str,
+        title: str,
+        year: Optional[int],
+        is_series: bool,
+    ) -> Optional[dict]:
+        otype = "series" if is_series else "movie"
+        yq = f"&y={year}" if year else ""
+        res = _http_get_json_safe(
+            f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&t={quote(title)}&type={otype}{yq}&plot=full"
+        )
+        if (not res or str(res.get("Response", "")).lower() != "true") and year:
+            res = _http_get_json_safe(
+                f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&t={quote(title)}&plot=full"
+            )
+        if not res or str(res.get("Response", "")).lower() != "true":
+            search_res = _http_get_json_safe(
+                f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&s={quote(title)}{yq}"
+            )
+            hits = (search_res or {}).get("Search") or []
+            if hits and hits[0].get("imdbID"):
+                res = _http_get_json_safe(
+                    f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&i={quote(str(hits[0]['imdbID']))}&plot=full"
+                )
+        if not res or str(res.get("Response", "")).lower() != "true":
+            return None
+
+        def clean(val: object) -> str:
+            s = str(val or "").strip()
+            return "" if s.upper() == "N/A" else s
+
+        poster = clean(res.get("Poster"))
+        if poster.lower().startswith("http://"):
+            poster = "https://" + poster[7:]
+        yr = clean(res.get("Year"))[:4]
+        rt = clean(res.get("imdbRating"))
+        return {
+            "posterUrl": poster,
+            "backdropUrl": "",
+            "overview": clean(res.get("Plot")),
+            "releaseYear": int(yr) if yr.isdigit() else None,
+            "communityRating": float(rt) if rt.replace(".", "", 1).isdigit() else None,
+            "genres": [x.strip() for x in clean(res.get("Genre")).split(",") if x.strip()],
+            "cast": [x.strip() for x in clean(res.get("Actors")).split(",") if x.strip()][:10],
+            "director": clean(res.get("Director")),
+            "imdbId": clean(res.get("imdbID")),
+            "providerName": "OMDb",
+        }
 
     def build_public_items(self) -> List[dict]:
         with self.lock:
@@ -473,6 +719,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
     @property
     def store(self) -> LinuxHostStore:
         return self.server.store  # type: ignore[attr-defined]
+
+    def _is_local_loopback(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -594,12 +843,39 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
-        # Host UI Dashboard Endpoints
+        if path == "/api/metadata/lookup":
+            if not self._is_local_loopback() and not self.store.is_valid_token(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            qs = parse_qs(parsed.query)
+            title = (qs.get("title") or [""])[0].strip()
+            year_raw = (qs.get("year") or [""])[0].strip()
+            year_val = int(year_raw) if year_raw.isdigit() else None
+            mtype = (qs.get("type") or ["movie"])[0].strip()
+            data_saver = (qs.get("dataSaver") or ["0"])[0] == "1"
+            configured, meta = self.store.lookup_metadata(title, year_val, mtype, data_saver=data_saver)
+            self._send_json(
+                200,
+                {
+                    "providerConfigured": configured,
+                    "matched": meta is not None,
+                    "metadata": meta,
+                },
+            )
+            return
+
+        # Host UI Dashboard Endpoints (restricted strictly to localhost loopback)
+        if path.startswith("/api/host/"):
+            if not self._is_local_loopback():
+                self._send_json(403, {"error": "Host management is restricted to localhost"})
+                return
+
         if path == "/api/host/state":
             items = self.store.build_public_items()
             lan_ips = get_lan_ipv4_addresses()
             lan_urls = [f"http://{ip}:{self.store.port}" for ip in lan_ips]
             primary_url = lan_urls[0] if lan_urls else f"http://127.0.0.1:{self.store.port}"
+            providers_configured = self.store.has_metadata_keys()
             with self.store.lock:
                 quick_code = self.store.quick_code
                 quick_pair_uri = (
@@ -615,7 +891,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "hostPlatform": "Linux",
                         "port": self.store.port,
                         "requiresPin": bool(self.store.pin),
-                        "pin": self.store.pin,
+                        "metadataProvidersConfigured": providers_configured,
                         "quickCode": quick_code,
                         "quickPairUri": quick_pair_uri,
                         "lanUrls": lan_urls,
@@ -727,6 +1003,10 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
+        if path.startswith("/api/host/") and not self._is_local_loopback():
+            self._send_json(403, {"error": "Host management is restricted to localhost"})
+            return
+
         if path == "/api/host/folders":
             payload = self._read_json_body()
             folder = str(payload.get("path", "")).strip()
@@ -751,6 +1031,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self.store.update_config(
                 server_name=payload.get("serverName"),
                 pin=payload.get("pin"),
+                clear_pin=bool(payload.get("clearPin", False)),
             )
             self._send_json(200, {"ok": True})
             return

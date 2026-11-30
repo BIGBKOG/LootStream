@@ -496,7 +496,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         "tab": "home",
         "search": tk.StringVar(),
         "server_name": tk.StringVar(value=store.server_name),
-        "pin": tk.StringVar(value=store.pin),
+        "pin": tk.StringVar(value=""),
         "now_playing_proc": None,
         "now_playing_item": None,
     }
@@ -893,18 +893,31 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         tk.Entry(cfg, textvariable=state_ui["server_name"], bg=SURFACE_ALT, fg=TEXT, width=28, relief=tk.FLAT).grid(
             row=0, column=1, padx=(0, 16), ipady=4
         )
-        tk.Label(cfg, text="Pairing PIN (optional):", bg=SURFACE, fg=MUTED).grid(row=0, column=2, sticky="w", padx=(0, 8))
-        tk.Entry(cfg, textvariable=state_ui["pin"], bg=SURFACE_ALT, fg=TEXT, width=14, relief=tk.FLAT).grid(
-            row=0, column=3, padx=(0, 16), ipady=4
+        pin_label = "New PIN (active - blank keeps):" if store.pin else "Pairing PIN (optional):"
+        tk.Label(cfg, text=pin_label, bg=SURFACE, fg=MUTED).grid(row=0, column=2, sticky="w", padx=(0, 8))
+        tk.Entry(cfg, textvariable=state_ui["pin"], show="*", bg=SURFACE_ALT, fg=TEXT, width=14, relief=tk.FLAT).grid(
+            row=0, column=3, padx=(0, 12), ipady=4
         )
 
         def save_cfg() -> None:
             with store.lock:
                 if state_ui["server_name"].get().strip():
                     store.server_name = state_ui["server_name"].get().strip()
-                store.pin = state_ui["pin"].get().strip()
+                new_pin = state_ui["pin"].get().strip()
+                if new_pin:
+                    store.pin = new_pin
+                    state_ui["pin"].set("")
                 store._save_state()
             messagebox.showinfo("LootStream Host", "Saved host settings.")
+            refresh_current_tab()
+
+        def clear_pin_cfg() -> None:
+            with store.lock:
+                store.pin = ""
+                store._save_state()
+            state_ui["pin"].set("")
+            messagebox.showinfo("LootStream Host", "Cleared manual pairing PIN.")
+            refresh_current_tab()
 
         tk.Button(
             cfg,
@@ -916,7 +929,19 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             relief=tk.FLAT,
             padx=12,
             pady=5,
-        ).grid(row=0, column=4)
+        ).grid(row=0, column=4, padx=(0, 6))
+        if store.pin:
+            tk.Button(
+                cfg,
+                text="Clear PIN",
+                command=clear_pin_cfg,
+                bg=SURFACE_ALT,
+                fg=TEXT,
+                font=("Sans", 9),
+                relief=tk.FLAT,
+                padx=10,
+                pady=5,
+            ).grid(row=0, column=5)
 
         tk.Label(content, text="Shared Media Folders", bg=BG, fg=TEXT, font=("Sans", 11, "bold")).pack(
             anchor="w", pady=(4, 6)

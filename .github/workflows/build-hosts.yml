@@ -59,6 +59,7 @@ jobs:
           $outExe = Join-Path $PWD "windows-host\LootStreamHost-Setup.exe"
           if (Test-Path $outExe) { Remove-Item $outExe -Force }
 
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $cscArgs = @(
             "/nologo",
             "/target:winexe",
@@ -141,6 +142,7 @@ jobs:
           if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
             TAG="host-latest"
             gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$TAG" >/dev/null 2>&1 || true
             sleep 2
           else
             gh release delete "$TAG" -y >/dev/null 2>&1 || true

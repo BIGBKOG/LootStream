@@ -44,6 +44,36 @@ interface MediaItemDao {
     @Query("UPDATE media_items SET watchStatus = :watchStatus WHERE id = :id")
     suspend fun updateWatchStatus(id: String, watchStatus: String)
 
+    @Query(
+        """
+        UPDATE media_items SET
+            posterUrl = :posterUrl,
+            backdropUrl = :backdropUrl,
+            overview = :overview,
+            releaseYear = :releaseYear,
+            communityRating = :communityRating,
+            genresCsv = :genresCsv,
+            castCsv = :castCsv,
+            director = :director,
+            imdbId = :imdbId,
+            metadataFetchedAt = :metadataFetchedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun updateEnrichedMetadata(
+        id: String,
+        posterUrl: String,
+        backdropUrl: String,
+        overview: String,
+        releaseYear: Int?,
+        communityRating: Double?,
+        genresCsv: String,
+        castCsv: String,
+        director: String,
+        imdbId: String,
+        metadataFetchedAt: Long
+    )
+
     @Query("DELETE FROM media_items WHERE id = :id")
     suspend fun deleteById(id: String)
 

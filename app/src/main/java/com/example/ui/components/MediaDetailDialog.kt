@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistAddCheck
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -69,6 +73,8 @@ import java.util.Locale
 @Composable
 fun MediaDetailDialog(
     item: MediaItem,
+    isRefreshingMetadata: Boolean = false,
+    onRefreshMetadata: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayClick: (Boolean) -> Unit,
     onToggleFavorite: () -> Unit,
@@ -186,40 +192,80 @@ fun MediaDetailDialog(
                 }
 
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
+                    // Poster Thumbnail + Title / Year / Rating / Director header row
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val sub = listOfNotNull(
-                            item.subtitle.takeIf { it.isNotBlank() },
-                            item.releaseYear?.toString(),
-                            item.formattedDuration.takeIf { it.isNotBlank() }
-                        ).joinToString(" • ")
-                        if (sub.isNotBlank()) {
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
+                        if (item.posterUrl.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .height(132.dp)
+                                    .testTag("detail_poster_image")
+                            ) {
+                                AsyncImage(
+                                    model = item.posterUrl,
+                                    contentDescription = "${item.title} poster",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
-                        if (item.communityRating != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Star, contentDescription = null, tint = NeonGold, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val sub = listOfNotNull(
+                                    item.subtitle.takeIf { it.isNotBlank() },
+                                    item.releaseYear?.toString(),
+                                    item.formattedDuration.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                                if (item.communityRating != null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Star, contentDescription = null, tint = NeonGold, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f", item.communityRating),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NeonGold
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (item.director.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = String.format(Locale.US, "%.1f", item.communityRating),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonGold
+                                    text = "${s.detailDirector}: ${item.director}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("detail_director_text")
                                 )
                             }
                         }
@@ -284,7 +330,7 @@ fun MediaDetailDialog(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Favorite & Queue buttons
+                    // Favorite, Queue & Fetch Metadata row
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -304,7 +350,7 @@ fun MediaDetailDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (item.isFavorite) s.actionFavorited else s.actionFavorite, maxLines = 1)
+                            Text(if (item.isFavorite) s.actionFavorited else s.actionFavorite, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
 
                         OutlinedButton(
@@ -322,7 +368,39 @@ fun MediaDetailDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (item.isWatchlist) s.actionInQueue else s.actionAddToQueue, maxLines = 1)
+                            Text(if (item.isWatchlist) s.actionInQueue else s.actionAddToQueue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    if (onRefreshMetadata != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onRefreshMetadata,
+                            enabled = !isRefreshingMetadata,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_refresh_metadata_button")
+                        ) {
+                            if (isRefreshingMetadata) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(s.actionRefreshingMetadata, fontWeight = FontWeight.SemiBold)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = s.actionRefreshMetadata,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(s.actionRefreshMetadata, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
 
@@ -360,8 +438,51 @@ fun MediaDetailDialog(
                         Text(
                             text = item.overview,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("detail_overview_text")
                         )
+                    }
+
+                    if (item.cast.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = s.detailCast,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("detail_cast_list")
+                        ) {
+                            item.cast.forEach { actor ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = actor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -402,6 +523,8 @@ fun MediaDetailDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             DetailInfoRow(s.detailServer, item.sourceType.localizedLabel(language))
+                            if (item.director.isNotBlank()) DetailInfoRow(s.detailDirector, item.director)
+                            if (item.imdbId.isNotBlank()) DetailInfoRow(s.detailImdbId, item.imdbId)
                             if (item.codecBadge.isNotBlank()) DetailInfoRow(s.detailCodec, item.codecBadge)
                             if (item.formattedDuration.isNotBlank()) DetailInfoRow(s.detailDuration, item.formattedDuration)
                             if (item.formattedFileSize.isNotBlank()) DetailInfoRow(s.detailFileSize, item.formattedFileSize)

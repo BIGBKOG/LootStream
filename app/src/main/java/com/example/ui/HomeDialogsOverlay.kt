@@ -109,8 +109,11 @@ internal fun HomeDialogsOverlay(
     }
 
     selectedMediaDetail?.let { item ->
+        val enrichingItemId by viewModel.enrichingItemId.collectAsState()
         MediaDetailDialog(
             item = item,
+            isRefreshingMetadata = enrichingItemId == item.id,
+            onRefreshMetadata = { viewModel.refreshItemMetadata(item) },
             onDismiss = { viewModel.dismissMediaDetail() },
             onPlayClick = { fromBeginning ->
                 viewModel.dismissMediaDetail()

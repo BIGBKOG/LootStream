@@ -8,22 +8,41 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 object ApiClient {
-    private const val HTTP_CACHE_SIZE = 15L * 1024L * 1024L // 15 MB HTTP cache
+    private const val HTTP_CACHE_SIZE = 15L * 1024L * 1024L // 15 MB HTTP cache for artwork/images
 
     @Volatile
     private var okHttpClientInstance: OkHttpClient? = null
 
+    @Volatile
+    private var noCacheOkHttpClientInstance: OkHttpClient? = null
+
     fun getOkHttpClient(context: Context): OkHttpClient {
         return okHttpClientInstance ?: synchronized(this) {
-            okHttpClientInstance ?: buildOkHttpClient(context.applicationContext).also {
+            okHttpClientInstance ?: buildOkHttpClient(context.applicationContext, enableDiskCache = true).also {
                 okHttpClientInstance = it
             }
         }
     }
 
-    private fun buildOkHttpClient(context: Context): OkHttpClient {
-        val cacheDir = File(context.cacheDir, "http_cache")
-        val cache = runCatching { Cache(cacheDir, HTTP_CACHE_SIZE) }.getOrNull()
+    /**
+     * Non-caching client for authenticated API calls, pairing exchanges, and metadata proxy lookups
+     * so bearer tokens and responses are never persisted to the HTTP disk cache.
+     */
+    fun getNoCacheOkHttpClient(context: Context): OkHttpClient {
+        return noCacheOkHttpClientInstance ?: synchronized(this) {
+            noCacheOkHttpClientInstance ?: getOkHttpClient(context.applicationContext)
+                .newBuilder()
+                .cache(null)
+                .build()
+                .also { noCacheOkHttpClientInstance = it }
+        }
+    }
+
+    private fun buildOkHttpClient(context: Context, enableDiskCache: Boolean): OkHttpClient {
+        val cache = if (enableDiskCache) {
+            val cacheDir = File(context.cacheDir, "http_cache")
+            runCatching { Cache(cacheDir, HTTP_CACHE_SIZE) }.getOrNull()
+        } else null
 
         return OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)

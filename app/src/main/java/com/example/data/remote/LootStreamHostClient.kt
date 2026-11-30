@@ -237,7 +237,7 @@ object LootStreamHostClient {
         }
 
         if (candidateHosts.isNotEmpty()) {
-            val probeClient = ApiClient.getOkHttpClient(context).newBuilder()
+            val probeClient = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
                 .connectTimeout(280, TimeUnit.MILLISECONDS)
                 .readTimeout(350, TimeUnit.MILLISECONDS)
                 .build()
@@ -375,7 +375,7 @@ object LootStreamHostClient {
     ): Result<HostPairResult> = withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = normalizeServerUrl(rawUrl)
-            val client = ApiClient.getOkHttpClient(context)
+            val client = ApiClient.getNoCacheOkHttpClient(context)
             val cleanQuickCode = quickCode.filter { it.isDigit() }
 
             val payload = JSONObject().apply {
@@ -430,7 +430,7 @@ object LootStreamHostClient {
     ): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = normalizeServerUrl(server.serverUrl)
-            val client = ApiClient.getOkHttpClient(context)
+            val client = ApiClient.getNoCacheOkHttpClient(context)
 
             val builder = Request.Builder()
                 .url("$baseUrl/api/library")
@@ -562,7 +562,7 @@ object LootStreamHostClient {
             if (server.accessToken.isNotBlank()) {
                 builder.header("Authorization", "Bearer ${server.accessToken}")
             }
-            ApiClient.getOkHttpClient(context).newCall(builder.build()).execute().close()
+            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
     }
 
@@ -581,7 +581,7 @@ object LootStreamHostClient {
             if (server.accessToken.isNotBlank()) {
                 builder.header("Authorization", "Bearer ${server.accessToken}")
             }
-            ApiClient.getOkHttpClient(context).newCall(builder.build()).execute().close()
+            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
     }
 
@@ -600,7 +600,7 @@ object LootStreamHostClient {
             if (server.accessToken.isNotBlank()) {
                 builder.header("Authorization", "Bearer ${server.accessToken}")
             }
-            ApiClient.getOkHttpClient(context).newCall(builder.build()).execute().close()
+            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
     }
 }

@@ -158,14 +158,26 @@ class ExampleUnitTest {
         )
 
         val json = MediaBackupManager.buildBackupJson(context, prefs, listOf(server), listOf(media))
+        assertEquals(false, json.contains("secret_tok"))
         val parsed = MediaBackupManager.parseBackupJson(json)
         assertEquals("Streamer", parsed.profileName)
         assertEquals(1, parsed.servers.size)
         assertEquals("Test PC Host", parsed.servers.first().name)
         assertEquals("Windows", parsed.servers.first().hostPlatform)
+        assertEquals("", parsed.servers.first().accessToken)
         assertEquals(1, parsed.items.size)
         assertEquals("https://example.com/live.m3u8", parsed.items.first().streamUrl)
         assertTrue(parsed.items.first().isFavorite)
+    }
+
+    @Test
+    fun httpLoggingConfigurator_redactsSensitiveQueryParams() {
+        val raw = "--> GET https://example.com/lookup?apikey=supersecret123&api_key=tmdb999&token=abc&title=Inception"
+        val sanitized = com.example.data.remote.HttpLoggingConfigurator.sanitizeLogMessage(raw)
+        assertEquals(false, sanitized.contains("supersecret123"))
+        assertEquals(false, sanitized.contains("tmdb999"))
+        assertEquals(false, sanitized.contains("=abc"))
+        assertTrue(sanitized.contains("title=Inception"))
     }
 
     @Test
@@ -208,5 +220,127 @@ class ExampleUnitTest {
         val bitmap = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))
         val decoded = com.google.zxing.qrcode.QRCodeReader().decode(bitmap).text
         assertEquals(uri, decoded)
+    }
+
+    @Test
+    fun mediaTitleParser_extractsCleanTitleYearAndSeriesFlag() {
+        val movie = MediaItem(
+            id = "m1",
+            title = "Dune.Part.Two.2024.2160p.WEB-DL.x265.mkv",
+            mediaType = MediaType.MOVIE,
+            streamUrl = "http://localhost/1"
+        )
+        val parsedMovie = com.example.data.remote.MediaTitleParser.parse(movie)
+        assertEquals("Dune Part Two", parsedMovie.cleanTitle)
+        assertEquals(2024, parsedMovie.year)
+        assertEquals(false, parsedMovie.isSeries)
+
+        val episode = MediaItem(
+            id = "e1",
+            title = "Breaking Bad - S02E05 - Breakage (1080p)",
+            seriesName = "Breaking Bad",
+            mediaType = MediaType.EPISODE,
+            streamUrl = "http://localhost/2"
+        )
+        val parsedEpisode = com.example.data.remote.MediaTitleParser.parse(episode)
+        assertEquals("Breaking Bad", parsedEpisode.cleanTitle)
+        assertEquals(true, parsedEpisode.isSeries)
+
+        val autoDetectedShow = MediaItem(
+            id = "v1",
+            title = "Severance.S01E01.1080p.WEBRip",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/3"
+        )
+        val parsedShow = com.example.data.remote.MediaTitleParser.parse(autoDetectedShow)
+        assertEquals("Severance", parsedShow.cleanTitle)
+        assertEquals(true, parsedShow.isSeries)
+    }
+
+    @Test
+    fun mediaMetadataEnricher_fetchesAndAppliesHostProxyMetadata() = kotlinx.coroutines.test.runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var capturedAuth: String? = null
+
+        val fakeProxyApi = object : com.example.data.remote.LootStreamMetadataProxyApi {
+            override suspend fun lookupMetadata(
+                authorization: String?,
+                title: String,
+                year: Int?,
+                type: String,
+                dataSaver: Int
+            ) = retrofit2.Response.success(
+                com.example.data.remote.HostMetadataLookupResponse(
+                    providerConfigured = true,
+                    matched = true,
+                    metadata = com.example.data.remote.HostMetadataPayload(
+                        posterUrl = "https://img.omdbapi.com/inception.jpg",
+                        backdropUrl = "",
+                        overview = "A thief steals corporate secrets through dream-sharing technology.",
+                        releaseYear = 2010,
+                        communityRating = 8.8,
+                        genres = listOf("Action", "Adventure", "Sci-Fi"),
+                        cast = listOf("Leonardo DiCaprio", "Joseph Gordon-Levitt", "Elliot Page"),
+                        director = "Christopher Nolan",
+                        imdbId = "tt1375666",
+                        providerName = "TMDb"
+                    )
+                )
+            ).also {
+                capturedAuth = authorization
+            }
+        }
+
+        val enricher = com.example.data.remote.MediaMetadataEnricher(
+            context = context,
+            proxyApiProvider = { fakeProxyApi }
+        )
+
+        val host = HostServerConfig(
+            id = "srv_1",
+            name = "Home Host",
+            serverUrl = "http://192.168.1.42:8765",
+            hostPlatform = "Linux",
+            accessToken = "tok_private_abc",
+            deviceId = "dev_1"
+        )
+
+        val rawItem = MediaItem(
+            id = "mov_1",
+            title = "Inception (2010) 1080p",
+            overview = "Imported from device: Inception.mkv",
+            mediaType = MediaType.MOVIE,
+            streamUrl = "http://localhost/inception.mkv",
+            serverId = "srv_1"
+        )
+        val outcome = enricher.fetchMetadataForItem(rawItem, listOf(host))
+        assertTrue(outcome.anyHostReached)
+        assertTrue(outcome.anyHostProviderConfigured)
+        assertEquals("Bearer tok_private_abc", capturedAuth)
+
+        val fetched = outcome.metadata!!
+        assertEquals("https://img.omdbapi.com/inception.jpg", fetched.posterUrl)
+        assertEquals("Christopher Nolan", fetched.director)
+        assertEquals(listOf("Leonardo DiCaprio", "Joseph Gordon-Levitt", "Elliot Page"), fetched.cast)
+
+        val enriched = com.example.data.remote.MediaMetadataEnricher.applyToItem(rawItem, fetched)
+        assertEquals("https://img.omdbapi.com/inception.jpg", enriched.posterUrl)
+        assertEquals("A thief steals corporate secrets through dream-sharing technology.", enriched.overview)
+        assertEquals(listOf("Leonardo DiCaprio", "Joseph Gordon-Levitt", "Elliot Page"), enriched.cast)
+        assertEquals("Christopher Nolan", enriched.director)
+        assertEquals("tt1375666", enriched.imdbId)
+        assertEquals(2010, enriched.releaseYear)
+        assertEquals(8.8, enriched.communityRating!!, 0.01)
+
+        // Search by cast actor & director works in MediaFilterEngine
+        val byActor = MediaFilterEngine.filterAndSort(
+            items = listOf(enriched),
+            searchQuery = "dicaprio",
+            sourceFilter = MediaSourceType.ALL,
+            mediaTypeFilter = MediaType.ALL,
+            watchStatusFilter = null,
+            sortOption = MediaSortOption.TITLE_ASC
+        )
+        assertEquals(1, byActor.size)
     }
 }

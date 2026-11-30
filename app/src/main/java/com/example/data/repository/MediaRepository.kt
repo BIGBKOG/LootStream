@@ -15,19 +15,34 @@ import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.WatchStatus
 import com.example.data.remote.LootStreamHostClient
+import com.example.data.remote.MediaMetadataEnricher
+import com.example.data.remote.MediaTitleParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+
+data class MetadataEnrichmentResult(
+    val updatedCount: Int,
+    val hostConnected: Boolean,
+    val providerConfigured: Boolean,
+    val attemptedCount: Int
+)
 
 class MediaRepository(private val context: Context) {
 
     private val database = AppDatabase.getInstance(context)
     private val itemDao = database.mediaItemDao()
     private val serverDao = database.mediaServerDao()
+    val metadataEnricher = MediaMetadataEnricher(context)
 
     fun observeMediaItems(): Flow<List<MediaItem>> =
         itemDao.observeAll().map { entities -> entities.map { it.toDomain() } }
@@ -170,14 +185,25 @@ class MediaRepository(private val context: Context) {
             val server = entity.toDomain()
             val fetchedItems = LootStreamHostClient.fetchLibraryItems(context, server).getOrThrow()
 
-            // Preserve local watchlist flags across server refreshes
+            // Preserve local watchlist flags and previously fetched OMDb/TMDb metadata across server refreshes
             val existingById = itemDao.getAllOnce().associateBy { it.id }
             val merged = fetchedItems.map { item ->
-                val prev = existingById[item.id]
+                val prev = existingById[item.id]?.toDomain()
                 val preservedWatchlist = prev?.isWatchlist ?: item.isWatchlist
                 val preservedAddedAt = prev?.addedAt ?: item.addedAt
+                val keepEnriched = prev != null && prev.metadataFetchedAt > 0L
                 MediaItemEntity.fromDomain(
                     item.copy(
+                        posterUrl = if (keepEnriched && prev!!.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
+                        backdropUrl = if (keepEnriched && prev!!.backdropUrl.isNotBlank()) prev.backdropUrl else item.backdropUrl.ifBlank { prev?.backdropUrl.orEmpty() },
+                        overview = if (keepEnriched && prev!!.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
+                        releaseYear = item.releaseYear ?: prev?.releaseYear,
+                        communityRating = item.communityRating ?: prev?.communityRating,
+                        genres = item.genres.ifEmpty { prev?.genres.orEmpty() },
+                        cast = item.cast.ifEmpty { prev?.cast.orEmpty() },
+                        director = item.director.ifBlank { prev?.director.orEmpty() },
+                        imdbId = item.imdbId.ifBlank { prev?.imdbId.orEmpty() },
+                        metadataFetchedAt = prev?.metadataFetchedAt ?: item.metadataFetchedAt,
                         isWatchlist = preservedWatchlist,
                         addedAt = preservedAddedAt
                     )
@@ -481,5 +507,130 @@ class MediaRepository(private val context: Context) {
 
     suspend fun clearLocalAndStreamMedia() = withContext(Dispatchers.IO) {
         itemDao.deleteAllNonServerMedia()
+    }
+
+    suspend fun enrichLibraryMetadata(
+        dataSaverMode: Boolean = false,
+        forceAll: Boolean = false
+    ): MetadataEnrichmentResult = withContext(Dispatchers.IO) {
+        val activeHosts = serverDao.getAllOnce().map { it.toDomain() }.filter { it.isActive }
+        if (activeHosts.isEmpty()) {
+            return@withContext MetadataEnrichmentResult(
+                updatedCount = 0,
+                hostConnected = false,
+                providerConfigured = false,
+                attemptedCount = 0
+            )
+        }
+
+        val candidates = itemDao.getAllOnce()
+            .map { it.toDomain() }
+            .filter { metadataEnricher.needsEnrichment(it, forceRefresh = forceAll) }
+
+        if (candidates.isEmpty()) {
+            return@withContext MetadataEnrichmentResult(
+                updatedCount = 0,
+                hostConnected = true,
+                providerConfigured = true,
+                attemptedCount = 0
+            )
+        }
+
+        val anyConfigured = java.util.concurrent.atomic.AtomicBoolean(false)
+        val semaphore = Semaphore(3)
+        val updates = coroutineScope {
+            candidates.map { item ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val outcome = metadataEnricher.fetchMetadataForItem(
+                            item = item,
+                            hosts = activeHosts,
+                            dataSaverMode = dataSaverMode,
+                            bypassCache = forceAll
+                        )
+                        if (outcome.anyHostProviderConfigured) {
+                            anyConfigured.set(true)
+                        }
+                        val fetched = outcome.metadata ?: return@withPermit false
+                        val enriched = MediaMetadataEnricher.applyToItem(
+                            item = item,
+                            fetched = fetched,
+                            overwriteExisting = forceAll
+                        )
+                        itemDao.updateEnrichedMetadata(
+                            id = enriched.id,
+                            posterUrl = enriched.posterUrl,
+                            backdropUrl = enriched.backdropUrl,
+                            overview = enriched.overview,
+                            releaseYear = enriched.releaseYear,
+                            communityRating = enriched.communityRating,
+                            genresCsv = enriched.genres.joinToString(","),
+                            castCsv = enriched.cast.joinToString("|"),
+                            director = enriched.director,
+                            imdbId = enriched.imdbId,
+                            metadataFetchedAt = enriched.metadataFetchedAt
+                        )
+                        true
+                    }
+                }
+            }.awaitAll()
+        }
+
+        MetadataEnrichmentResult(
+            updatedCount = updates.count { it },
+            hostConnected = true,
+            providerConfigured = anyConfigured.get(),
+            attemptedCount = candidates.size
+        )
+    }
+
+    suspend fun enrichSingleMediaItem(
+        itemId: String,
+        dataSaverMode: Boolean = false,
+        forceRefresh: Boolean = true
+    ): Result<MediaItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val activeHosts = serverDao.getAllOnce().map { it.toDomain() }.filter { it.isActive }
+            if (activeHosts.isEmpty()) {
+                error("Connect your Windows or Linux LootStream Host to fetch posters, plots, and cast privately.")
+            }
+            val current = itemDao.getById(itemId)?.toDomain() ?: error("Media item not found")
+            val outcome = metadataEnricher.fetchMetadataForItem(
+                item = current,
+                hosts = activeHosts,
+                dataSaverMode = dataSaverMode,
+                bypassCache = forceRefresh
+            )
+            val fetched = outcome.metadata ?: run {
+                when {
+                    !outcome.anyHostReached ->
+                        error("Could not reach your LootStream Host on Wi-Fi.")
+                    !outcome.anyHostProviderConfigured ->
+                        error("Set TMDB_API_KEY or OMDB_API_KEY privately on your LootStream Host PC to fetch posters, plots, and cast.")
+                    else ->
+                        error("No TMDb or OMDb match found for \"${MediaTitleParser.parse(current).cleanTitle}\"")
+                }
+            }
+
+            val enriched = MediaMetadataEnricher.applyToItem(
+                item = current,
+                fetched = fetched,
+                overwriteExisting = forceRefresh
+            )
+            itemDao.updateEnrichedMetadata(
+                id = enriched.id,
+                posterUrl = enriched.posterUrl,
+                backdropUrl = enriched.backdropUrl,
+                overview = enriched.overview,
+                releaseYear = enriched.releaseYear,
+                communityRating = enriched.communityRating,
+                genresCsv = enriched.genres.joinToString(","),
+                castCsv = enriched.cast.joinToString("|"),
+                director = enriched.director,
+                imdbId = enriched.imdbId,
+                metadataFetchedAt = enriched.metadataFetchedAt
+            )
+            enriched
+        }
     }
 }

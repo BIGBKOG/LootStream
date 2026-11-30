@@ -361,6 +361,32 @@ fun RichMediaCard(
                     )
                 }
 
+                if (item.overview.isNotBlank() &&
+                    !item.overview.startsWith("Imported from device", ignoreCase = true) &&
+                    !item.overview.startsWith("Direct network stream:", ignoreCase = true)
+                ) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = item.overview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (item.cast.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${s.detailCast}: ${item.cast.take(3).joinToString(", ")}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Row(

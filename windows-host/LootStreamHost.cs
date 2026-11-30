@@ -7,7 +7,9 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -944,13 +946,13 @@ namespace LootStreamHost
             opts.ConfigureFirewall = _chkFirewall.Checked;
             opts.LaunchAfterInstall = true;
 
-            Thread worker = new Thread(delegate
+            Thread worker = new Thread((ThreadStart)delegate
             {
                 bool ok = SelfInstaller.PerformInstall(opts, delegate(int pct, string msg)
                 {
                     if (!this.IsDisposed && this.IsHandleCreated)
                     {
-                        this.BeginInvoke((Action)delegate
+                        this.BeginInvoke((System.Action)delegate
                         {
                             _progressBar.Value = Math.Max(0, Math.Min(100, pct));
                             _lblProgress.Text = msg;
@@ -961,7 +963,7 @@ namespace LootStreamHost
 
                 if (!this.IsDisposed && this.IsHandleCreated)
                 {
-                    this.BeginInvoke((Action)delegate
+                    this.BeginInvoke((System.Action)delegate
                     {
                         if (ok)
                         {
@@ -1442,6 +1444,7 @@ namespace LootStreamHost
         private MediaEntry _currentItem;
         private long _lastProgressPersistMs;
         private Icon _appIcon;
+        private readonly Dictionary<string, Dictionary<string, object>> _metadataCache = new Dictionary<string, Dictionary<string, object>>();
 
         public MainForm()
         {
@@ -1451,7 +1454,9 @@ namespace LootStreamHost
                 "LootStreamHost"
             );
             Directory.CreateDirectory(appData);
+            RestrictPathToCurrentUser(appData, true);
             _stateFilePath = Path.Combine(appData, "state.json");
+            RestrictPathToCurrentUser(_stateFilePath, false);
             _state = LoadState();
             if (_state.PairedDevices == null) _state.PairedDevices = new List<PairedDeviceInfo>();
             if (_state.Folders == null) _state.Folders = new List<string>();
@@ -2190,8 +2195,10 @@ namespace LootStreamHost
             Label lblPort = MakeLabel("Port:", 282, 14, _textSecondary);
             _txtPort = MakeTextBox(_state.Port.ToString(), 282, 36, 86, _surfaceAlt, _textPrimary);
 
-            Label lblPin = MakeLabel("Pairing PIN (optional):", 384, 14, _textSecondary);
-            _txtPin = MakeTextBox(_state.Pin ?? "", 384, 36, 140, _surfaceAlt, _textPrimary);
+            string pinLabel = string.IsNullOrEmpty(_state.Pin) ? "Pairing PIN (optional):" : "New PIN (blank keeps):";
+            Label lblPin = MakeLabel(pinLabel, 384, 14, _textSecondary);
+            _txtPin = MakeTextBox("", 384, 36, 140, _surfaceAlt, _textPrimary);
+            _txtPin.UseSystemPasswordChar = true;
 
             Button btnSaveCfg = CreateCyberButton("Save Config", _purple, Color.White, 122, 32);
             btnSaveCfg.Location = new Point(544, 34);
@@ -2200,10 +2207,15 @@ namespace LootStreamHost
                 lock (_syncLock)
                 {
                     if (!string.IsNullOrEmpty(_txtServerName.Text.Trim())) _state.ServerName = _txtServerName.Text.Trim();
-                    _state.Pin = _txtPin.Text.Trim();
+                    string typedPin = _txtPin.Text.Trim();
+                    if (!string.IsNullOrEmpty(typedPin))
+                    {
+                        _state.Pin = typedPin;
+                        _txtPin.Text = "";
+                    }
                     SaveState();
                 }
-                AppendLog("Saved host name & PIN configuration.");
+                AppendLog("Saved host configuration.");
             };
 
             _lblServerStatusPill = new Label();
@@ -3385,7 +3397,12 @@ namespace LootStreamHost
                     ? Environment.MachineName + " LootStream"
                     : _txtServerName.Text.Trim();
                 _state.Port = parsedPort;
-                _state.Pin = _txtPin.Text.Trim();
+                string typedPin = _txtPin.Text.Trim();
+                if (!string.IsNullOrEmpty(typedPin))
+                {
+                    _state.Pin = typedPin;
+                    _txtPin.Text = "";
+                }
                 SaveState();
             }
 
@@ -3453,7 +3470,7 @@ namespace LootStreamHost
                 }
                 catch { }
 
-                _udpThread = new Thread(delegate
+                _udpThread = new Thread((ThreadStart)delegate
                 {
                     while (_isRunning && _udpDiscovery != null)
                     {
@@ -3551,7 +3568,7 @@ namespace LootStreamHost
                 try
                 {
                     HttpListenerContext ctx = _listener.GetContext();
-                    ThreadPool.QueueUserWorkItem(delegate { HandleRequest(ctx); });
+                    ThreadPool.QueueUserWorkItem(delegate(object _) { HandleRequest(ctx); });
                 }
                 catch
                 {
@@ -3783,6 +3800,43 @@ namespace LootStreamHost
                     return;
                 }
 
+                if (method == "GET" && path == "/api/metadata/lookup")
+                {
+                    bool isLocal = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+                    if (!isLocal && !IsValidToken(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string lookupTitle = (req.QueryString["title"] ?? "").Trim();
+                    string yearRaw = (req.QueryString["year"] ?? "").Trim();
+                    int? yearVal = null;
+                    int parsedYr;
+                    if (int.TryParse(yearRaw, out parsedYr)) yearVal = parsedYr;
+                    string mtype = (req.QueryString["type"] ?? "movie").Trim();
+                    bool dataSaver = (req.QueryString["dataSaver"] ?? "0") == "1";
+
+                    bool providerConfigured;
+                    Dictionary<string, object> metaObj = LookupPrivateMetadata(lookupTitle, yearVal, string.Equals(mtype, "tv", StringComparison.OrdinalIgnoreCase), dataSaver, out providerConfigured);
+                    WriteJson(res, 200, new Dictionary<string, object>
+                    {
+                        { "providerConfigured", providerConfigured },
+                        { "matched", metaObj != null },
+                        { "metadata", metaObj }
+                    });
+                    return;
+                }
+
+                if (path.StartsWith("/api/host/", StringComparison.Ordinal))
+                {
+                    bool isLocalHostMgmt = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+                    if (!isLocalHostMgmt)
+                    {
+                        WriteJson(res, 403, new Dictionary<string, object> { { "error", "Host management is restricted to localhost" } });
+                        return;
+                    }
+                }
+
                 if (method == "GET" && path == "/api/host/state")
                 {
                     List<Dictionary<string, object>> items = BuildPublicItems();
@@ -3795,6 +3849,7 @@ namespace LootStreamHost
 
                     Dictionary<string, object> stateResp = new Dictionary<string, object>();
                     string pairUri = GetQuickPairUri();
+                    bool providersConfigured = HasPrivateMetadataKeys();
                     lock (_syncLock)
                     {
                         stateResp["serverId"] = _state.ServerId;
@@ -3802,7 +3857,7 @@ namespace LootStreamHost
                         stateResp["hostPlatform"] = "Windows";
                         stateResp["port"] = _state.Port;
                         stateResp["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
-                        stateResp["pin"] = _state.Pin ?? "";
+                        stateResp["metadataProvidersConfigured"] = providersConfigured;
                         stateResp["quickCode"] = _quickCode;
                         stateResp["quickPairUri"] = pairUri;
                         stateResp["lanUrls"] = lanUrls;
@@ -3905,16 +3960,22 @@ namespace LootStreamHost
                         {
                             _state.ServerName = payload["serverName"].ToString().Trim();
                         }
-                        if (payload.ContainsKey("pin") && payload["pin"] != null)
+                        bool clearPin = payload.ContainsKey("clearPin") && payload["clearPin"] != null && Convert.ToBoolean(payload["clearPin"]);
+                        if (clearPin)
                         {
-                            _state.Pin = payload["pin"].ToString().Trim();
+                            _state.Pin = "";
+                        }
+                        else if (payload.ContainsKey("pin") && payload["pin"] != null)
+                        {
+                            string nextPin = payload["pin"].ToString().Trim();
+                            if (!string.IsNullOrEmpty(nextPin)) _state.Pin = nextPin;
                         }
                         SaveState();
                     }
                     RunOnUi(delegate
                     {
                         _txtServerName.Text = _state.ServerName;
-                        _txtPin.Text = _state.Pin;
+                        _txtPin.Text = "";
                     });
                     AppendLog("Updated host configuration.");
                     WriteJson(res, 200, new Dictionary<string, object> { { "ok", true } });
@@ -4042,19 +4103,309 @@ namespace LootStreamHost
             }
         }
 
-        private bool IsAuthorized(HttpListenerRequest req)
+        private bool IsValidToken(HttpListenerRequest req)
         {
             lock (_syncLock)
             {
-                if (string.IsNullOrEmpty(_state.Pin) && _state.ValidTokens.Count == 0) return true;
                 string auth = req.Headers["Authorization"];
                 if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                 {
                     string token = auth.Substring(7).Trim();
-                    if (_state.ValidTokens.Contains(token)) return true;
+                    if (!string.IsNullOrEmpty(token) && _state.ValidTokens.Contains(token)) return true;
                 }
-                return string.IsNullOrEmpty(_state.Pin);
+                return false;
             }
+        }
+
+        private bool IsAuthorized(HttpListenerRequest req)
+        {
+            lock (_syncLock)
+            {
+                string auth = req.Headers["Authorization"];
+                if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string token = auth.Substring(7).Trim();
+                    if (!string.IsNullOrEmpty(token) && _state.ValidTokens.Contains(token)) return true;
+                }
+                return string.IsNullOrEmpty(_state.Pin) && _state.ValidTokens.Count == 0;
+            }
+        }
+
+        private void LoadPrivateMetadataKeys(out string tmdbKey, out string omdbKey)
+        {
+            tmdbKey = (Environment.GetEnvironmentVariable("TMDB_API_KEY") ?? "").Trim();
+            omdbKey = (Environment.GetEnvironmentVariable("OMDB_API_KEY") ?? "").Trim();
+
+            string secretsPath = Path.Combine(SelfInstaller.GetAppDataDir(), "secrets.env");
+            if (File.Exists(secretsPath))
+            {
+                RestrictPathToCurrentUser(secretsPath, false);
+                try
+                {
+                    foreach (string rawLine in File.ReadAllLines(secretsPath, Encoding.UTF8))
+                    {
+                        string line = rawLine.Trim();
+                        if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = line.Substring(0, eq).Trim();
+                        string v = line.Substring(eq + 1).Trim().Trim('"', '\'');
+                        if (string.IsNullOrEmpty(v) || v.EndsWith("_DEFAULT_VALUE")) continue;
+                        if (k == "TMDB_API_KEY" && string.IsNullOrEmpty(tmdbKey)) tmdbKey = v;
+                        else if (k == "OMDB_API_KEY" && string.IsNullOrEmpty(omdbKey)) omdbKey = v;
+                    }
+                }
+                catch { }
+            }
+            if (tmdbKey.EndsWith("_DEFAULT_VALUE")) tmdbKey = "";
+            if (omdbKey.EndsWith("_DEFAULT_VALUE")) omdbKey = "";
+        }
+
+        private bool HasPrivateMetadataKeys()
+        {
+            string tmdbKey;
+            string omdbKey;
+            LoadPrivateMetadataKeys(out tmdbKey, out omdbKey);
+            return !string.IsNullOrEmpty(tmdbKey) || !string.IsNullOrEmpty(omdbKey);
+        }
+
+        private Dictionary<string, object> HttpGetJsonSafe(string url)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                HttpWebRequest webReq = (HttpWebRequest)WebRequest.Create(url);
+                webReq.Method = "GET";
+                webReq.Timeout = 8000;
+                webReq.UserAgent = "LootStream-WindowsHost/1.0";
+                using (HttpWebResponse webRes = (HttpWebResponse)webReq.GetResponse())
+                using (Stream stream = webRes.GetResponseStream())
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    string raw = reader.ReadToEnd();
+                    return ParseJsonObject(raw);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private Dictionary<string, object> LookupPrivateMetadata(string title, int? year, bool isSeries, bool dataSaver, out bool providerConfigured)
+        {
+            string tmdbKey;
+            string omdbKey;
+            LoadPrivateMetadataKeys(out tmdbKey, out omdbKey);
+            providerConfigured = !string.IsNullOrEmpty(tmdbKey) || !string.IsNullOrEmpty(omdbKey);
+            if (!providerConfigured) return null;
+
+            string cleanTitle = (title ?? "").Trim();
+            if (string.IsNullOrEmpty(cleanTitle)) return null;
+
+            string cacheKey = (isSeries ? "tv:" : "mv:") + cleanTitle.ToLowerInvariant() + ":" + (year.HasValue ? year.Value.ToString() : "") + ":" + (dataSaver ? "1" : "0");
+            lock (_syncLock)
+            {
+                Dictionary<string, object> cached;
+                if (_metadataCache.TryGetValue(cacheKey, out cached)) return cached;
+            }
+
+            Dictionary<string, object> result = null;
+            if (!string.IsNullOrEmpty(tmdbKey))
+            {
+                result = LookupTmdbMetadata(tmdbKey, cleanTitle, year, isSeries, dataSaver);
+            }
+            if (result == null && !string.IsNullOrEmpty(omdbKey))
+            {
+                result = LookupOmdbMetadata(omdbKey, cleanTitle, year, isSeries);
+            }
+
+            lock (_syncLock)
+            {
+                _metadataCache[cacheKey] = result;
+            }
+            return result;
+        }
+
+        private Dictionary<string, object> LookupTmdbMetadata(string apiKey, string title, int? year, bool isSeries, bool dataSaver)
+        {
+            string ep = isSeries ? "search/tv" : "search/movie";
+            string yq = year.HasValue ? (isSeries ? "&first_air_date_year=" : "&year=") + year.Value : "";
+            Dictionary<string, object> searchRes = HttpGetJsonSafe(
+                "https://api.themoviedb.org/3/" + ep + "?api_key=" + Uri.EscapeDataString(apiKey) + "&query=" + Uri.EscapeDataString(title) + yq + "&include_adult=false"
+            );
+            System.Collections.ArrayList hits = searchRes != null && searchRes.ContainsKey("results") ? searchRes["results"] as System.Collections.ArrayList : null;
+            string kind = isSeries ? "tv" : "movie";
+
+            if ((hits == null || hits.Count == 0) && year.HasValue)
+            {
+                searchRes = HttpGetJsonSafe(
+                    "https://api.themoviedb.org/3/" + ep + "?api_key=" + Uri.EscapeDataString(apiKey) + "&query=" + Uri.EscapeDataString(title) + "&include_adult=false"
+                );
+                hits = searchRes != null && searchRes.ContainsKey("results") ? searchRes["results"] as System.Collections.ArrayList : null;
+            }
+
+            if (hits == null || hits.Count == 0) return null;
+            Dictionary<string, object> firstHit = hits[0] as Dictionary<string, object>;
+            if (firstHit == null || !firstHit.ContainsKey("id")) return null;
+            string hitId = Convert.ToString(firstHit["id"]);
+
+            Dictionary<string, object> details = HttpGetJsonSafe(
+                "https://api.themoviedb.org/3/" + kind + "/" + Uri.EscapeDataString(hitId) + "?api_key=" + Uri.EscapeDataString(apiKey) + "&append_to_response=credits,external_ids"
+            );
+            if (details == null || details.Count == 0) return null;
+
+            string pSize = dataSaver ? "w342" : "w500";
+            string bSize = dataSaver ? "w500" : "w780";
+            string posterPath = details.ContainsKey("poster_path") && details["poster_path"] != null ? details["poster_path"].ToString() : "";
+            string backdropPath = details.ContainsKey("backdrop_path") && details["backdrop_path"] != null ? details["backdrop_path"].ToString() : "";
+            string dateStr = details.ContainsKey("release_date") && details["release_date"] != null ? details["release_date"].ToString() : "";
+            if (string.IsNullOrEmpty(dateStr) && details.ContainsKey("first_air_date") && details["first_air_date"] != null)
+            {
+                dateStr = details["first_air_date"].ToString();
+            }
+
+            int? releaseYear = null;
+            int parsedYear;
+            if (dateStr.Length >= 4 && int.TryParse(dateStr.Substring(0, 4), out parsedYear)) releaseYear = parsedYear;
+
+            double? rating = null;
+            if (details.ContainsKey("vote_average") && details["vote_average"] != null)
+            {
+                double val = Convert.ToDouble(details["vote_average"]);
+                if (val > 0) rating = Math.Round(val, 1);
+            }
+
+            List<string> genres = new List<string>();
+            System.Collections.ArrayList rawGenres = details.ContainsKey("genres") ? details["genres"] as System.Collections.ArrayList : null;
+            if (rawGenres != null)
+            {
+                foreach (object gObj in rawGenres)
+                {
+                    Dictionary<string, object> gd = gObj as Dictionary<string, object>;
+                    if (gd != null && gd.ContainsKey("name") && gd["name"] != null)
+                    {
+                        string gn = gd["name"].ToString().Trim();
+                        if (!string.IsNullOrEmpty(gn)) genres.Add(gn);
+                    }
+                }
+            }
+
+            List<string> cast = new List<string>();
+            string director = "";
+            Dictionary<string, object> credits = details.ContainsKey("credits") ? details["credits"] as Dictionary<string, object> : null;
+            if (credits != null)
+            {
+                System.Collections.ArrayList rawCast = credits.ContainsKey("cast") ? credits["cast"] as System.Collections.ArrayList : null;
+                if (rawCast != null)
+                {
+                    foreach (object cObj in rawCast)
+                    {
+                        Dictionary<string, object> cd = cObj as Dictionary<string, object>;
+                        if (cd != null && cd.ContainsKey("name") && cd["name"] != null)
+                        {
+                            string cn = cd["name"].ToString().Trim();
+                            if (!string.IsNullOrEmpty(cn) && !cast.Contains(cn)) cast.Add(cn);
+                            if (cast.Count >= 10) break;
+                        }
+                    }
+                }
+                System.Collections.ArrayList rawCrew = credits.ContainsKey("crew") ? credits["crew"] as System.Collections.ArrayList : null;
+                if (rawCrew != null)
+                {
+                    foreach (object crObj in rawCrew)
+                    {
+                        Dictionary<string, object> crd = crObj as Dictionary<string, object>;
+                        if (crd != null && crd.ContainsKey("job") && string.Equals(Convert.ToString(crd["job"]), "Director", StringComparison.OrdinalIgnoreCase))
+                        {
+                            director = crd.ContainsKey("name") ? Convert.ToString(crd["name"] ?? "").Trim() : "";
+                            break;
+                        }
+                    }
+                }
+            }
+
+            string imdbId = "";
+            Dictionary<string, object> extIds = details.ContainsKey("external_ids") ? details["external_ids"] as Dictionary<string, object> : null;
+            if (extIds != null && extIds.ContainsKey("imdb_id") && extIds["imdb_id"] != null)
+            {
+                imdbId = extIds["imdb_id"].ToString().Trim();
+            }
+
+            Dictionary<string, object> outMeta = new Dictionary<string, object>();
+            outMeta["posterUrl"] = !string.IsNullOrEmpty(posterPath) ? "https://image.tmdb.org/t/p/" + pSize + posterPath : "";
+            outMeta["backdropUrl"] = !string.IsNullOrEmpty(backdropPath) ? "https://image.tmdb.org/t/p/" + bSize + backdropPath : "";
+            outMeta["overview"] = details.ContainsKey("overview") && details["overview"] != null ? details["overview"].ToString().Trim() : "";
+            outMeta["releaseYear"] = releaseYear;
+            outMeta["communityRating"] = rating;
+            outMeta["genres"] = genres;
+            outMeta["cast"] = cast;
+            outMeta["director"] = director;
+            outMeta["imdbId"] = imdbId;
+            outMeta["providerName"] = "TMDb";
+            return outMeta;
+        }
+
+        private Dictionary<string, object> LookupOmdbMetadata(string apiKey, string title, int? year, bool isSeries)
+        {
+            string otype = isSeries ? "series" : "movie";
+            string yq = year.HasValue ? "&y=" + year.Value : "";
+            Dictionary<string, object> res = HttpGetJsonSafe(
+                "https://www.omdbapi.com/?apikey=" + Uri.EscapeDataString(apiKey) + "&t=" + Uri.EscapeDataString(title) + "&type=" + otype + yq + "&plot=full"
+            );
+            string okFlag = res != null && res.ContainsKey("Response") && res["Response"] != null ? res["Response"].ToString() : "";
+            if (!string.Equals(okFlag, "True", StringComparison.OrdinalIgnoreCase) && year.HasValue)
+            {
+                res = HttpGetJsonSafe(
+                    "https://www.omdbapi.com/?apikey=" + Uri.EscapeDataString(apiKey) + "&t=" + Uri.EscapeDataString(title) + "&plot=full"
+                );
+                okFlag = res != null && res.ContainsKey("Response") && res["Response"] != null ? res["Response"].ToString() : "";
+            }
+            if (res == null || !string.Equals(okFlag, "True", StringComparison.OrdinalIgnoreCase)) return null;
+
+            string poster = CleanOmdbStr(res, "Poster");
+            if (poster.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) poster = "https://" + poster.Substring(7);
+            string yearStr = CleanOmdbStr(res, "Year");
+            int? yr = null;
+            int yParsed;
+            if (yearStr.Length >= 4 && int.TryParse(yearStr.Substring(0, 4), out yParsed)) yr = yParsed;
+            double? rating = null;
+            double rParsed;
+            if (double.TryParse(CleanOmdbStr(res, "imdbRating"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out rParsed)) rating = rParsed;
+
+            List<string> genres = new List<string>();
+            foreach (string g in CleanOmdbStr(res, "Genre").Split(','))
+            {
+                string gt = g.Trim();
+                if (!string.IsNullOrEmpty(gt)) genres.Add(gt);
+            }
+            List<string> cast = new List<string>();
+            foreach (string a in CleanOmdbStr(res, "Actors").Split(','))
+            {
+                string at = a.Trim();
+                if (!string.IsNullOrEmpty(at)) cast.Add(at);
+                if (cast.Count >= 10) break;
+            }
+
+            Dictionary<string, object> outMeta = new Dictionary<string, object>();
+            outMeta["posterUrl"] = poster;
+            outMeta["backdropUrl"] = "";
+            outMeta["overview"] = CleanOmdbStr(res, "Plot");
+            outMeta["releaseYear"] = yr;
+            outMeta["communityRating"] = rating;
+            outMeta["genres"] = genres;
+            outMeta["cast"] = cast;
+            outMeta["director"] = CleanOmdbStr(res, "Director");
+            outMeta["imdbId"] = CleanOmdbStr(res, "imdbID");
+            outMeta["providerName"] = "OMDb";
+            return outMeta;
+        }
+
+        private static string CleanOmdbStr(Dictionary<string, object> dict, string key)
+        {
+            if (dict == null || !dict.ContainsKey(key) || dict[key] == null) return "";
+            string s = dict[key].ToString().Trim();
+            return string.Equals(s, "N/A", StringComparison.OrdinalIgnoreCase) ? "" : s;
         }
 
         private void ServeFileWithRange(HttpListenerRequest req, HttpListenerResponse res, string filePath, bool headOnly)
@@ -4416,6 +4767,43 @@ namespace LootStreamHost
             {
                 string raw = _json.Serialize(_state);
                 File.WriteAllText(_stateFilePath, raw, Encoding.UTF8);
+                RestrictPathToCurrentUser(_stateFilePath, false);
+            }
+            catch { }
+        }
+
+        private static void RestrictPathToCurrentUser(string path, bool isDirectory)
+        {
+            try
+            {
+                WindowsIdentity current = WindowsIdentity.GetCurrent();
+                if (current == null || current.User == null) return;
+                if (isDirectory && Directory.Exists(path))
+                {
+                    DirectoryInfo di = new DirectoryInfo(path);
+                    DirectorySecurity ds = di.GetAccessControl();
+                    ds.SetAccessRuleProtection(true, false);
+                    ds.AddAccessRule(new FileSystemAccessRule(
+                        current.User,
+                        FileSystemRights.FullControl,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                        PropagationFlags.None,
+                        AccessControlType.Allow
+                    ));
+                    di.SetAccessControl(ds);
+                }
+                else if (!isDirectory && File.Exists(path))
+                {
+                    FileInfo fi = new FileInfo(path);
+                    FileSecurity fs = fi.GetAccessControl();
+                    fs.SetAccessRuleProtection(true, false);
+                    fs.AddAccessRule(new FileSystemAccessRule(
+                        current.User,
+                        FileSystemRights.FullControl,
+                        AccessControlType.Allow
+                    ));
+                    fi.SetAccessControl(fs);
+                }
             }
             catch { }
         }

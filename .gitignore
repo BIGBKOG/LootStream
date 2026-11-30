@@ -23,4 +23,12 @@ debug.keystore.base64
 *.keystore
 *.p12
 *.bks
+*.key
+*.pem
 my-upload-key.jks
+
+# Private Host & Environment Secrets
+secrets.env
+.env.*
+!.env.example
+

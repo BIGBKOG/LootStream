@@ -18,8 +18,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional
-from urllib.parse import unquote
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.request import Request as UrlRequest, urlopen
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts"}
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg"}
@@ -72,7 +73,13 @@ class HostStateStore:
         if not self.state_path:
             return
         try:
-            os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
+            parent_dir = os.path.dirname(self.state_path)
+            if parent_dir:
+                os.makedirs(parent_dir, mode=0o700, exist_ok=True)
+                try:
+                    os.chmod(parent_dir, 0o700)
+                except OSError:
+                    pass
             with open(self.state_path, "w", encoding="utf-8") as f:
                 json.dump(
                     {
@@ -83,6 +90,10 @@ class HostStateStore:
                     f,
                     indent=2,
                 )
+            try:
+                os.chmod(self.state_path, 0o600)
+            except OSError:
+                pass
         except Exception:
             pass
 
@@ -148,15 +159,20 @@ class HostStateStore:
             self.by_id = by_id
         return scanned
 
-    def is_authorized(self, auth_header: Optional[str]) -> bool:
+    def is_valid_token(self, auth_header: Optional[str]) -> bool:
         with self.lock:
-            if not self.pin and not self.tokens:
-                return True
             if auth_header and auth_header.lower().startswith("bearer "):
                 token = auth_header[7:].strip()
-                if token in self.tokens:
+                return bool(token) and token in self.tokens
+            return False
+
+    def is_authorized(self, auth_header: Optional[str]) -> bool:
+        with self.lock:
+            if auth_header and auth_header.lower().startswith("bearer "):
+                token = auth_header[7:].strip()
+                if token and token in self.tokens:
                     return True
-            return not self.pin
+            return (not self.pin) and (len(self.tokens) == 0)
 
 
 class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -235,6 +251,35 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                         "items": items,
                     },
                 )
+            return
+
+        if self.path.startswith("/api/metadata/lookup"):
+            is_local = self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            if not is_local and not self.store.is_valid_token(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            parsed = urlparse(self.path)
+            qs = parse_qs(parsed.query)
+            title = (qs.get("title") or [""])[0].strip()
+            year_raw = (qs.get("year") or [""])[0].strip()
+            year_val = int(year_raw) if year_raw.isdigit() else None
+            media_type = (qs.get("type") or ["movie"])[0].strip().lower()
+            data_saver = (qs.get("dataSaver") or ["0"])[0] == "1"
+            configured, meta = lookup_private_metadata(
+                title=title,
+                year=year_val,
+                is_series=(media_type == "tv"),
+                data_saver=data_saver,
+                state_path=self.store.state_path,
+            )
+            self._send_json(
+                200,
+                {
+                    "providerConfigured": configured,
+                    "matched": meta is not None,
+                    "metadata": meta,
+                },
+            )
             return
 
         if self.path.startswith("/api/stream/"):
@@ -367,6 +412,139 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
 
 class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+
+
+def _load_private_secrets(state_path: Optional[str]) -> Tuple[str, str]:
+    tmdb = (os.environ.get("TMDB_API_KEY") or "").strip()
+    omdb = (os.environ.get("OMDB_API_KEY") or "").strip()
+    secrets_candidates = []
+    if state_path:
+        secrets_candidates.append(os.path.join(os.path.dirname(state_path), "secrets.env"))
+    secrets_candidates.append(os.path.join(os.path.expanduser("~"), ".lootstream_host", "secrets.env"))
+    for spath in secrets_candidates:
+        if os.path.isfile(spath):
+            try:
+                with open(spath, "r", encoding="utf-8") as f:
+                    for raw in f:
+                        line = raw.strip()
+                        if not line or line.startswith("#") or "=" not in line:
+                            continue
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip('"').strip("'")
+                        if not v or v.endswith("_DEFAULT_VALUE"):
+                            continue
+                        if k == "TMDB_API_KEY" and not tmdb:
+                            tmdb = v
+                        elif k == "OMDB_API_KEY" and not omdb:
+                            omdb = v
+            except OSError:
+                pass
+    if tmdb.endswith("_DEFAULT_VALUE"):
+        tmdb = ""
+    if omdb.endswith("_DEFAULT_VALUE"):
+        omdb = ""
+    return tmdb, omdb
+
+
+def _http_get_json(url: str) -> Optional[dict]:
+    try:
+        req = UrlRequest(url, headers={"User-Agent": "LootStream-Host/1.0"})
+        with urlopen(req, timeout=8) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
+def lookup_private_metadata(
+    title: str,
+    year: Optional[int],
+    is_series: bool,
+    data_saver: bool,
+    state_path: Optional[str],
+) -> Tuple[bool, Optional[dict]]:
+    tmdb_key, omdb_key = _load_private_secrets(state_path)
+    if not tmdb_key and not omdb_key:
+        return False, None
+    if not title:
+        return True, None
+
+    meta = None
+    if tmdb_key:
+        ep = "search/tv" if is_series else "search/movie"
+        yq = f"&{'first_air_date_year' if is_series else 'year'}={year}" if year else ""
+        res = _http_get_json(
+            f"https://api.themoviedb.org/3/{ep}?api_key={quote(tmdb_key)}&query={quote(title)}{yq}&include_adult=false"
+        )
+        hits = (res or {}).get("results") or []
+        if not hits and year:
+            res = _http_get_json(
+                f"https://api.themoviedb.org/3/{ep}?api_key={quote(tmdb_key)}&query={quote(title)}&include_adult=false"
+            )
+            hits = (res or {}).get("results") or []
+        if hits:
+            hit_id = hits[0].get("id")
+            detail_kind = "tv" if is_series else "movie"
+            details = _http_get_json(
+                f"https://api.themoviedb.org/3/{detail_kind}/{hit_id}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids"
+            )
+            if details:
+                p_size = "w342" if data_saver else "w500"
+                b_size = "w500" if data_saver else "w780"
+                credits = details.get("credits") or {}
+                cast = [c.get("name", "").strip() for c in (credits.get("cast") or []) if c.get("name")][:10]
+                director = ""
+                for cr in credits.get("crew") or []:
+                    if str(cr.get("job", "")).lower() == "director":
+                        director = str(cr.get("name", "")).strip()
+                        break
+                if not director:
+                    created = details.get("created_by") or []
+                    if created:
+                        director = str(created[0].get("name", "")).strip()
+                date_str = details.get("release_date") or details.get("first_air_date") or ""
+                meta = {
+                    "posterUrl": f"https://image.tmdb.org/t/p/{p_size}{details['poster_path']}" if details.get("poster_path") else "",
+                    "backdropUrl": f"https://image.tmdb.org/t/p/{b_size}{details['backdrop_path']}" if details.get("backdrop_path") else "",
+                    "overview": (details.get("overview") or "").strip(),
+                    "releaseYear": int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None,
+                    "communityRating": round(float(details["vote_average"]), 1) if details.get("vote_average") else None,
+                    "genres": [g.get("name", "").strip() for g in (details.get("genres") or []) if g.get("name")],
+                    "cast": cast,
+                    "director": director,
+                    "imdbId": ((details.get("external_ids") or {}).get("imdb_id") or "").strip(),
+                    "providerName": "TMDb",
+                }
+    if meta is None and omdb_key:
+        otype = "series" if is_series else "movie"
+        yq = f"&y={year}" if year else ""
+        res = _http_get_json(f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&t={quote(title)}&type={otype}{yq}&plot=full")
+        if (not res or str(res.get("Response", "")).lower() != "true") and year:
+            res = _http_get_json(f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&t={quote(title)}&plot=full")
+        if res and str(res.get("Response", "")).lower() == "true":
+            def clean(val):
+                s = str(val or "").strip()
+                return "" if s.upper() == "N/A" else s
+            poster = clean(res.get("Poster"))
+            if poster.lower().startswith("http://"):
+                poster = "https://" + poster[7:]
+            yr = clean(res.get("Year"))[:4]
+            rt = clean(res.get("imdbRating"))
+            meta = {
+                "posterUrl": poster,
+                "backdropUrl": "",
+                "overview": clean(res.get("Plot")),
+                "releaseYear": int(yr) if yr.isdigit() else None,
+                "communityRating": float(rt) if rt.replace(".", "", 1).isdigit() else None,
+                "genres": [x.strip() for x in clean(res.get("Genre")).split(",") if x.strip()],
+                "cast": [x.strip() for x in clean(res.get("Actors")).split(",") if x.strip()][:10],
+                "director": clean(res.get("Director")),
+                "imdbId": clean(res.get("imdbID")),
+                "providerName": "OMDb",
+            }
+    return True, meta
 
 
 def start_server(

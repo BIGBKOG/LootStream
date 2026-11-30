@@ -92,7 +92,7 @@ object MediaBackupManager {
         }
         root.put("preferences", prefsObj)
 
-        // Servers (host metadata + access token so user can restore on their own device cleanly)
+        // Servers (host metadata only; access tokens stay strictly local and are never exported)
         val serversArr = JSONArray()
         for (srv in servers) {
             serversArr.put(
@@ -101,7 +101,6 @@ object MediaBackupManager {
                     put("name", srv.name)
                     put("serverUrl", srv.serverUrl)
                     put("hostPlatform", srv.hostPlatform)
-                    put("accessToken", srv.accessToken)
                     put("deviceId", srv.deviceId)
                     put("serverVersion", srv.serverVersion)
                     put("lastSyncedAt", srv.lastSyncedAt)
@@ -131,6 +130,10 @@ object MediaBackupManager {
                     if (item.releaseYear != null) put("releaseYear", item.releaseYear)
                     if (item.communityRating != null) put("communityRating", item.communityRating)
                     put("genres", JSONArray(item.genres))
+                    put("cast", JSONArray(item.cast))
+                    if (item.director.isNotBlank()) put("director", item.director)
+                    if (item.imdbId.isNotBlank()) put("imdbId", item.imdbId)
+                    if (item.metadataFetchedAt > 0L) put("metadataFetchedAt", item.metadataFetchedAt)
                     put("codecBadge", item.codecBadge)
                     if (item.serverId != null) put("serverId", item.serverId)
                     if (item.remoteItemId != null) put("remoteItemId", item.remoteItemId)
@@ -330,6 +333,16 @@ object MediaBackupManager {
                 }
             }
 
+            val castArr = o.optJSONArray("cast")
+            val cast = buildList {
+                if (castArr != null) {
+                    for (c in 0 until castArr.length()) {
+                        val name = castArr.optString(c).trim()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            }
+
             items.add(
                 MediaItem(
                     id = id,
@@ -346,6 +359,10 @@ object MediaBackupManager {
                     releaseYear = if (o.has("releaseYear") && !o.isNull("releaseYear")) o.optInt("releaseYear") else null,
                     communityRating = if (o.has("communityRating") && !o.isNull("communityRating")) o.optDouble("communityRating") else null,
                     genres = genres,
+                    cast = cast,
+                    director = o.optString("director", ""),
+                    imdbId = o.optString("imdbId", ""),
+                    metadataFetchedAt = o.optLong("metadataFetchedAt", 0L),
                     codecBadge = o.optString("codecBadge", ""),
                     serverId = o.optString("serverId").takeIf { it.isNotBlank() },
                     remoteItemId = o.optString("remoteItemId").takeIf { it.isNotBlank() },

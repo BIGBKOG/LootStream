@@ -31,7 +31,9 @@ object MediaFilterEngine {
                 item.subtitle.lowercase().contains(query) ||
                 item.overview.lowercase().contains(query) ||
                 (item.seriesName?.lowercase()?.contains(query) == true) ||
-                item.genres.any { it.lowercase().contains(query) }
+                item.genres.any { it.lowercase().contains(query) } ||
+                item.cast.any { it.lowercase().contains(query) } ||
+                item.director.lowercase().contains(query)
 
             matchesSource && matchesType && matchesStatus && matchesQuery
         }
@@ -67,7 +69,9 @@ object MediaFilterEngine {
             val matchesQuery = query.isEmpty() ||
                 item.title.lowercase().contains(query) ||
                 item.subtitle.lowercase().contains(query) ||
-                item.genres.any { it.lowercase().contains(query) }
+                item.genres.any { it.lowercase().contains(query) } ||
+                item.cast.any { it.lowercase().contains(query) } ||
+                item.director.lowercase().contains(query)
 
             matchesFilter && matchesQuery
         }.sortedWith(
