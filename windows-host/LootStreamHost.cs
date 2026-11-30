@@ -729,7 +729,7 @@ namespace LootStreamHost
 
             y += 40;
             Label lblFolders = new Label();
-            lblFolders.Text = "Media Folders to Share (pre-selected automatically — change anytime)";
+            lblFolders.Text = "Media Folders to Share (pre-selected automatically - change anytime)";
             lblFolders.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblFolders.ForeColor = textPrimary;
             lblFolders.Location = new Point(22, y);
@@ -826,7 +826,7 @@ namespace LootStreamHost
 
             y += 110;
             _lblProgress = new Label();
-            _lblProgress.Text = "Ready — click " + (isUpdate ? "Update & Launch" : "Install & Launch") + " to finish setup in seconds.";
+            _lblProgress.Text = "Ready - click " + (isUpdate ? "Update & Launch" : "Install & Launch") + " to finish setup in seconds.";
             _lblProgress.Font = new Font("Segoe UI", 9f);
             _lblProgress.ForeColor = textSecondary;
             _lblProgress.Location = new Point(22, y);
@@ -1530,7 +1530,7 @@ namespace LootStreamHost
 
         private void InitializeDesktopAppUi()
         {
-            this.Text = "LootStream — Desktop Media Center";
+            this.Text = "LootStream - Desktop Media Center";
             this.Size = new Size(1220, 800);
             this.MinimumSize = new Size(960, 640);
             this.BackColor = _bg;
@@ -1665,7 +1665,7 @@ namespace LootStreamHost
             lblSearchHint.Location = new Point(192, 21);
             lblSearchHint.AutoSize = true;
 
-            Button btnClearSearch = CreateCyberButton("×", _surfaceAlt, _textSecondary, 28, 28);
+            Button btnClearSearch = CreateCyberButton("X", _surfaceAlt, _textSecondary, 28, 28);
             btnClearSearch.Location = new Point(586, 17);
             btnClearSearch.Click += delegate
             {
@@ -1894,7 +1894,7 @@ namespace LootStreamHost
             _btnFilterAll.Location = new Point(0, 2);
             _btnFilterAll.Click += delegate { _libraryFilter = "ALL"; RenderActiveTab(); };
 
-            _btnFilterFav = CreateCyberButton("Favorites ★", _surfaceAlt, _textPrimary, 104, 30);
+            _btnFilterFav = CreateCyberButton("Favorites", _surfaceAlt, _textPrimary, 104, 30);
             _btnFilterFav.Location = new Point(92, 2);
             _btnFilterFav.Click += delegate { _libraryFilter = "FAV"; RenderActiveTab(); };
 
@@ -1934,7 +1934,7 @@ namespace LootStreamHost
             theaterTop.Height = 56;
             theaterTop.BackColor = _surface;
 
-            Button btnBack = CreateCyberButton("← Library", _surfaceAlt, _textPrimary, 96, 32);
+            Button btnBack = CreateCyberButton("< Library", _surfaceAlt, _textPrimary, 96, 32);
             btnBack.Location = new Point(14, 12);
             btnBack.Click += delegate
             {
@@ -1958,7 +1958,7 @@ namespace LootStreamHost
             _lblTheaterSub.Size = new Size(470, 18);
             _lblTheaterSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            _btnTheaterFav = CreateCyberButton("★ Favorite", _surfaceAlt, _textPrimary, 102, 32);
+            _btnTheaterFav = CreateCyberButton("Favorite", _surfaceAlt, _textPrimary, 102, 32);
             _btnTheaterFav.Location = new Point(628, 12);
             _btnTheaterFav.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterFav.Click += delegate
@@ -1970,7 +1970,7 @@ namespace LootStreamHost
                 }
             };
 
-            _btnTheaterWatched = CreateCyberButton("✓ Watched", _surfaceAlt, _textPrimary, 102, 32);
+            _btnTheaterWatched = CreateCyberButton("Watched", _surfaceAlt, _textPrimary, 102, 32);
             _btnTheaterWatched.Location = new Point(738, 12);
             _btnTheaterWatched.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterWatched.Click += delegate
@@ -1982,7 +1982,7 @@ namespace LootStreamHost
                 }
             };
 
-            _btnTheaterFullscreen = CreateCyberButton("⛶ Fullscreen", _cyan, _bg, 112, 32);
+            _btnTheaterFullscreen = CreateCyberButton("Fullscreen", _cyan, _bg, 112, 32);
             _btnTheaterFullscreen.Location = new Point(848, 12);
             _btnTheaterFullscreen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterFullscreen.Click += delegate { ToggleFullscreen(); };
@@ -2024,7 +2024,7 @@ namespace LootStreamHost
             _lblTheaterTime.Size = new Size(106, 22);
             _lblTheaterTime.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
-            Button btnPrev = CreateCyberButton("⏮ Prev", _surfaceAlt, _textPrimary, 78, 34);
+            Button btnPrev = CreateCyberButton("|< Prev", _surfaceAlt, _textPrimary, 78, 34);
             btnPrev.Location = new Point(18, 48);
             btnPrev.Click += delegate { PlayAdjacentItem(-1); };
 
@@ -2032,7 +2032,7 @@ namespace LootStreamHost
             btnRew.Location = new Point(104, 48);
             btnRew.Click += delegate { SeekRelative(-10.0); };
 
-            _btnTheaterPlayPause = CreateCyberButton("▶ Play", _green, _bg, 108, 34);
+            _btnTheaterPlayPause = CreateCyberButton("Play", _green, _bg, 108, 34);
             _btnTheaterPlayPause.Location = new Point(172, 48);
             _btnTheaterPlayPause.Click += delegate { TogglePlayPauseCurrent(); };
 
@@ -2040,11 +2040,11 @@ namespace LootStreamHost
             btnFwd.Location = new Point(288, 48);
             btnFwd.Click += delegate { SeekRelative(10.0); };
 
-            Button btnNext = CreateCyberButton("Next ⏭", _surfaceAlt, _textPrimary, 78, 34);
+            Button btnNext = CreateCyberButton("Next >|", _surfaceAlt, _textPrimary, 78, 34);
             btnNext.Location = new Point(356, 48);
             btnNext.Click += delegate { PlayAdjacentItem(1); };
 
-            Button btnStop = CreateCyberButton("⏹ Stop", _surfaceAlt, Color.FromArgb(248, 113, 113), 78, 34);
+            Button btnStop = CreateCyberButton("Stop", _surfaceAlt, Color.FromArgb(248, 113, 113), 78, 34);
             btnStop.Location = new Point(442, 48);
             btnStop.Click += delegate { StopCurrentPlayback(); };
 
@@ -2785,9 +2785,9 @@ namespace LootStreamHost
             string metaSub = item.Subtitle ?? "";
             if (item.SeasonNumber.HasValue && item.EpisodeNumber.HasValue)
             {
-                metaSub = string.Format("{0} • S{1:00}E{2:00}", metaSub, item.SeasonNumber.Value, item.EpisodeNumber.Value);
+                metaSub = string.Format("{0} | S{1:00}E{2:00}", metaSub, item.SeasonNumber.Value, item.EpisodeNumber.Value);
             }
-            if (isWatched) metaSub = "✓ " + metaSub;
+            if (isWatched) metaSub = "Watched - " + metaSub;
 
             Label lblSub = new Label();
             lblSub.Text = metaSub;
@@ -2803,11 +2803,11 @@ namespace LootStreamHost
             lblSize.Location = new Point(10, 206);
             lblSize.Size = new Size(206, 18);
 
-            Button btnPlay = CreateCyberButton(isAudio ? "▶ Listen" : "▶ Watch", accent, _bg, 118, 32);
+            Button btnPlay = CreateCyberButton(isAudio ? "Listen" : "Watch", accent, _bg, 118, 32);
             btnPlay.Location = new Point(10, 236);
             btnPlay.Click += delegate { PlayMediaItem(item, playlistContext); };
 
-            Button btnFav = CreateCyberButton("★", isFav ? Color.FromArgb(62, 50, 16) : _surfaceAlt, isFav ? Color.Gold : _textSecondary, 40, 32);
+            Button btnFav = CreateCyberButton("Fav", isFav ? Color.FromArgb(62, 50, 16) : _surfaceAlt, isFav ? Color.Gold : _textSecondary, 40, 32);
             btnFav.Location = new Point(134, 236);
             btnFav.Click += delegate
             {
@@ -2815,7 +2815,7 @@ namespace LootStreamHost
                 RenderActiveTab();
             };
 
-            Button btnWat = CreateCyberButton("✓", isWatched ? Color.FromArgb(16, 58, 42) : _surfaceAlt, isWatched ? _green : _textSecondary, 40, 32);
+            Button btnWat = CreateCyberButton("Seen", isWatched ? Color.FromArgb(16, 58, 42) : _surfaceAlt, isWatched ? _green : _textSecondary, 40, 32);
             btnWat.Location = new Point(178, 236);
             btnWat.Click += delegate
             {
@@ -2901,9 +2901,9 @@ namespace LootStreamHost
             }
 
             _lblTheaterTitle.Text = item.Title;
-            _lblTheaterSub.Text = string.Format("{0}  •  {1}  •  {2}", item.MediaType, item.CodecBadge, item.Subtitle ?? "");
+            _lblTheaterSub.Text = string.Format("{0}  |  {1}  |  {2}", item.MediaType, item.CodecBadge, item.Subtitle ?? "");
             _lblMiniNowPlaying.Text = "Now Playing: " + item.Title;
-            _btnTheaterPlayPause.Text = "⏸ Pause";
+            _btnTheaterPlayPause.Text = "Pause";
             _btnMiniPlayPause.Text = "Pause";
 
             bool isAudio = item.MediaType == "AUDIO";
@@ -2911,7 +2911,7 @@ namespace LootStreamHost
             if (isAudio)
             {
                 _lblAudioStageTitle.Text = item.Title;
-                _lblAudioStageSub.Text = (item.Subtitle ?? "Music") + "  •  " + item.CodecBadge;
+                _lblAudioStageSub.Text = (item.Subtitle ?? "Music") + "  |  " + item.CodecBadge;
                 if (_picAudioArt.Image != null)
                 {
                     _picAudioArt.Image.Dispose();
@@ -2949,14 +2949,14 @@ namespace LootStreamHost
             if (ps == 3)
             {
                 _wmpHost.Pause();
-                _btnTheaterPlayPause.Text = "▶ Play";
+                _btnTheaterPlayPause.Text = "Play";
                 _btnMiniPlayPause.Text = "Play";
                 PersistCurrentPlaybackProgress(false);
             }
             else
             {
                 _wmpHost.Play();
-                _btnTheaterPlayPause.Text = "⏸ Pause";
+                _btnTheaterPlayPause.Text = "Pause";
                 _btnMiniPlayPause.Text = "Pause";
             }
         }
@@ -2970,7 +2970,7 @@ namespace LootStreamHost
             _wmpFallbackPanel.Visible = false;
             _seekBar.Value = 0;
             _lblTheaterTime.Text = "0:00 / 0:00";
-            _btnTheaterPlayPause.Text = "▶ Play";
+            _btnTheaterPlayPause.Text = "Play";
             UpdateMiniPlayerVisibility();
         }
 
@@ -3032,7 +3032,7 @@ namespace LootStreamHost
                 this.WindowState = _savedWindowState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
                 _topBar.Visible = true;
                 _sidebar.Visible = true;
-                _btnTheaterFullscreen.Text = "⛶ Fullscreen";
+                _btnTheaterFullscreen.Text = "Fullscreen";
                 UpdateMiniPlayerVisibility();
             }
         }
@@ -3054,12 +3054,12 @@ namespace LootStreamHost
 
             if (ps == 3)
             {
-                _btnTheaterPlayPause.Text = "⏸ Pause";
+                _btnTheaterPlayPause.Text = "Pause";
                 _btnMiniPlayPause.Text = "Pause";
             }
             else if (ps == 2)
             {
-                _btnTheaterPlayPause.Text = "▶ Play";
+                _btnTheaterPlayPause.Text = "Play";
                 _btnMiniPlayPause.Text = "Play";
             }
 

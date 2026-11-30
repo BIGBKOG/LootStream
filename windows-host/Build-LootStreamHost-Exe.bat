@@ -13,17 +13,7 @@ if not exist "%CSC%" (
     exit /b 1
 )
 
-"%CSC%" /nologo /target:winexe /optimize+ ^
-  /out:"%~dp0LootStreamHost-Setup.exe" ^
-  /reference:System.dll ^
-  /reference:System.Core.dll ^
-  /reference:System.Web.Extensions.dll ^
-  /reference:System.Windows.Forms.dll ^
-  /reference:System.Drawing.dll ^
-  /resource:"%~dp0..\linux-host\web\index.html,index.html" ^
-  /resource:"%~dp0..\linux-host\web\styles.css,styles.css" ^
-  /resource:"%~dp0..\linux-host\web\app.js,app.js" ^
-  "%~dp0LootStreamHost.cs"
+"%CSC%" /nologo /target:winexe /optimize+ /utf8output /codepage:65001 /out:"%~dp0LootStreamHost-Setup.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:"%~dp0..\linux-host\web\index.html,index.html" /resource:"%~dp0..\linux-host\web\styles.css,styles.css" /resource:"%~dp0..\linux-host\web\app.js,app.js" "%~dp0LootStreamHost.cs"
 
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Compilation failed.

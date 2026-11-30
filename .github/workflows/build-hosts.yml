@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-hosts-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows-exe:
     name: Build Windows 1-File Installer (.exe)
@@ -17,20 +21,79 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Compile LootStreamHost-Setup.exe with Embedded Media Center
-        shell: cmd
+        shell: powershell
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ ^
-            /out:"windows-host\LootStreamHost-Setup.exe" ^
-            /reference:System.dll ^
-            /reference:System.Core.dll ^
-            /reference:System.Web.Extensions.dll ^
-            /reference:System.Windows.Forms.dll ^
-            /reference:System.Drawing.dll ^
-            /resource:"linux-host\web\index.html,index.html" ^
-            /resource:"linux-host\web\styles.css,styles.css" ^
-            /resource:"linux-host\web\app.js,app.js" ^
+          $ErrorActionPreference = 'Stop'
+          $candidates = @(
+            "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe",
+            "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+          )
+          $csc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $csc) {
+            $roslyn = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\MSBuild\*\Bin\Roslyn\csc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($roslyn) { $csc = $roslyn.FullName }
+          }
+          if (-not $csc) {
+            throw "Could not locate C# compiler (csc.exe) on runner."
+          }
+          Write-Host "Using compiler: $csc"
+
+          $fxDir = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          if (-not (Test-Path (Join-Path $fxDir "System.Windows.Forms.dll"))) {
+            $fxDir = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319"
+          }
+          if (-not (Test-Path (Join-Path $fxDir "System.Windows.Forms.dll"))) {
+            throw "Could not locate .NET Framework 4.x reference assemblies."
+          }
+
+          $required = @(
+            "windows-host\LootStreamHost.cs",
+            "linux-host\web\index.html",
+            "linux-host\web\styles.css",
+            "linux-host\web\app.js"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) { throw "Missing required input file: $f" }
+          }
+
+          $outExe = Join-Path $PWD "windows-host\LootStreamHost-Setup.exe"
+          if (Test-Path $outExe) { Remove-Item $outExe -Force }
+
+          $cscArgs = @(
+            "/nologo",
+            "/target:winexe",
+            "/optimize+",
+            "/utf8output",
+            "/codepage:65001",
+            "/lib:$fxDir",
+            "/out:$outExe",
+            "/reference:System.dll",
+            "/reference:System.Core.dll",
+            "/reference:System.Web.Extensions.dll",
+            "/reference:System.Windows.Forms.dll",
+            "/reference:System.Drawing.dll",
+            "/resource:linux-host\web\index.html,index.html",
+            "/resource:linux-host\web\styles.css,styles.css",
+            "/resource:linux-host\web\app.js,app.js",
             "windows-host\LootStreamHost.cs"
-          if not exist "windows-host\LootStreamHost-Setup.exe" exit /b 1
+          )
+
+          & $csc @cscArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "csc.exe failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path $outExe)) {
+            throw "LootStreamHost-Setup.exe was not generated."
+          }
+          $item = Get-Item $outExe
+          if ($item.Length -lt 10240) {
+            throw "LootStreamHost-Setup.exe is unexpectedly small ($($item.Length) bytes)."
+          }
+          $hdr = [System.IO.File]::ReadAllBytes($outExe)[0..1]
+          if ($hdr[0] -ne 0x4D -or $hdr[1] -ne 0x5A) {
+            throw "LootStreamHost-Setup.exe is not a valid Windows PE executable."
+          }
+          Write-Host "Successfully built $outExe ($($item.Length) bytes)"
 
       - name: Upload Windows .exe Artifact
         uses: actions/upload-artifact@v4
@@ -78,6 +141,7 @@ jobs:
           if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
             TAG="host-latest"
             gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
+            sleep 2
           else
             gh release delete "$TAG" -y >/dev/null 2>&1 || true
           fi
@@ -85,6 +149,7 @@ jobs:
             dist/LootStreamHost-Setup-Windows/LootStreamHost-Setup.exe \
             dist/LootStreamHost-Linux/LootStreamHost-Linux.deb \
             dist/LootStreamHost-Linux/LootStreamHost-Linux.run \
+            --target "${{ github.sha }}" \
             --title "LootStream Host Installers ($TAG)" \
-            --notes "Direct single-file installers — **LootStreamHost-Setup.exe** (Windows Setup Wizard), **LootStreamHost-Linux.deb** (1-click Ubuntu/Debian/Mint), or **LootStreamHost-Linux.run** (All Linux distros)." \
+            --notes "Direct single-file installers - **LootStreamHost-Setup.exe** (Windows Setup Wizard), **LootStreamHost-Linux.deb** (1-click Ubuntu/Debian/Mint), or **LootStreamHost-Linux.run** (All Linux distros)." \
             --latest
