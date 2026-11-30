@@ -128,6 +128,8 @@ jobs:
     name: Publish Host Installers to GitHub Releases
     needs: [ build-windows-exe, build-linux-installer ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -136,22 +138,42 @@ jobs:
       - name: Create or Update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          ls -laR dist
+
+          WIN_EXE="$(find dist -type f -name 'LootStreamHost-Setup.exe' | head -n 1)"
+          LIN_DEB="$(find dist -type f -name 'LootStreamHost-Linux.deb' | head -n 1)"
+          LIN_RUN="$(find dist -type f -name 'LootStreamHost-Linux.run' | head -n 1)"
+          test -f "$WIN_EXE"
+          test -f "$LIN_DEB"
+          test -f "$LIN_RUN"
+
           TAG="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
             TAG="host-latest"
-            gh release delete "$TAG" -y --cleanup-tag >/dev/null 2>&1 || true
-            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$TAG" >/dev/null 2>&1 || true
-            sleep 2
-          else
-            gh release delete "$TAG" -y >/dev/null 2>&1 || true
           fi
-          gh release create "$TAG" \
-            dist/LootStreamHost-Setup-Windows/LootStreamHost-Setup.exe \
-            dist/LootStreamHost-Linux/LootStreamHost-Linux.deb \
-            dist/LootStreamHost-Linux/LootStreamHost-Linux.run \
-            --target "${{ github.sha }}" \
-            --title "LootStream Host Installers ($TAG)" \
-            --notes "Direct single-file installers - **LootStreamHost-Setup.exe** (Windows Setup Wizard), **LootStreamHost-Linux.deb** (1-click Ubuntu/Debian/Mint), or **LootStreamHost-Linux.run** (All Linux distros)." \
-            --latest
+
+          TITLE="LootStream Host Installers ($TAG)"
+          NOTES="Direct single-file installers - **LootStreamHost-Setup.exe** (Windows Setup Wizard), **LootStreamHost-Linux.deb** (1-click Ubuntu/Debian/Mint), or **LootStreamHost-Linux.run** (All Linux distros)."
+
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            if [[ "$TAG" == "host-latest" ]]; then
+              gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" -f sha="$TARGET_SHA" -F force=true >/dev/null 2>&1 || true
+            fi
+            gh release upload "$TAG" "$WIN_EXE" "$LIN_DEB" "$LIN_RUN" --clobber -R "$REPO"
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest -R "$REPO"
+          else
+            if [[ "$TAG" == "host-latest" ]]; then
+              gh api -X DELETE "repos/$REPO/git/refs/tags/$TAG" >/dev/null 2>&1 || true
+            fi
+            gh release create "$TAG" "$WIN_EXE" "$LIN_DEB" "$LIN_RUN" \
+              -R "$REPO" \
+              --target "$TARGET_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi
+
