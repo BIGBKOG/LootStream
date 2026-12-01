@@ -123,6 +123,9 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _mediaTypeFilter = MutableStateFlow(MediaType.ALL)
     val mediaTypeFilter: StateFlow<MediaType> = _mediaTypeFilter.asStateFlow()
 
+    private val _selectedShowKey = MutableStateFlow<String?>(null)
+    val selectedShowKey: StateFlow<String?> = _selectedShowKey.asStateFlow()
+
     private val _watchStatusFilter = MutableStateFlow<WatchStatus?>(null)
     val watchStatusFilter: StateFlow<WatchStatus?> = _watchStatusFilter.asStateFlow()
 
@@ -388,6 +391,20 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setMediaTypeFilter(type: MediaType) {
         _mediaTypeFilter.value = type
+        if (type != MediaType.SERIES) {
+            _selectedShowKey.value = null
+        }
+    }
+
+    fun selectShowKey(key: String?) {
+        _selectedShowKey.value = key
+    }
+
+    fun openShowSeasons(item: MediaItem) {
+        val showKey = ShowGroupingEngine.normalizeShowKey(ShowGroupingEngine.resolveShowName(item))
+        _selectedTab.value = MainTab.LIBRARY
+        _mediaTypeFilter.value = MediaType.SERIES
+        _selectedShowKey.value = showKey
     }
 
     fun setWatchStatusFilter(status: WatchStatus?) {
@@ -402,6 +419,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _searchQuery.value = ""
         _sourceFilter.value = MediaSourceType.ALL
         _mediaTypeFilter.value = MediaType.ALL
+        _selectedShowKey.value = null
         _watchStatusFilter.value = null
         _sortOption.value = MediaSortOption.RECENTLY_PLAYED
     }
@@ -647,19 +665,10 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             if (!silent) {
-                when {
-                    !result.hostConnected -> {
-                        _errorMessage.value = "Connect your Windows or Linux LootStream Host to fetch metadata privately."
-                    }
-                    !result.providerConfigured -> {
-                        _errorMessage.value = "Set TMDB_API_KEY or OMDB_API_KEY privately on your LootStream Host PC to fetch metadata."
-                    }
-                    result.updatedCount > 0 -> {
-                        _statusMessage.value = "Updated posters, plots & cast for ${result.updatedCount} titles"
-                    }
-                    else -> {
-                        _statusMessage.value = "Library metadata is already up to date"
-                    }
+                if (result.updatedCount > 0) {
+                    _statusMessage.value = "Updated posters, episode names, plots & cast for ${result.updatedCount} titles"
+                } else {
+                    _statusMessage.value = "Library metadata is already up to date"
                 }
             }
         }

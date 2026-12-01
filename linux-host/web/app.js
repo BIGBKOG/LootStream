@@ -3,6 +3,8 @@
     view: "home",
     filter: "ALL",
     search: "",
+    selectedShowKey: null,
+    selectedSeason: null,
     host: null,
     items: [],
     activeVideo: null,
@@ -595,14 +597,75 @@
     return item.mediaType === "SERIES" || item.mediaType === "EPISODE";
   }
 
+  function isGame(item) {
+    return item.mediaType === "GAME";
+  }
+
   function isAudio(item) {
     return item.mediaType === "AUDIO";
   }
 
+  function buildShowGroups(episodes) {
+    const grouped = new Map();
+    episodes.forEach((ep) => {
+      const seriesLabel = (ep.seriesName || ep.subtitle || ep.title || "TV Series").trim();
+      const key = seriesLabel.toLowerCase();
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
+          title: seriesLabel,
+          posterUrl: "",
+          backdropUrl: "",
+          overview: "",
+          genres: [],
+          cast: [],
+          communityRating: null,
+          releaseYear: null,
+          imdbId: "",
+          items: [],
+          seasons: new Map(),
+        });
+      }
+      const g = grouped.get(key);
+      g.items.push(ep);
+      const sPoster = ep.seriesPosterUrl || ep.posterUrl || "";
+      if (!g.posterUrl && sPoster) g.posterUrl = sPoster;
+      if (!g.backdropUrl && (ep.backdropUrl || ep.posterUrl)) g.backdropUrl = ep.backdropUrl || ep.posterUrl;
+      if (!g.overview && (ep.seriesOverview || (!isGenericOverview(ep.overview) ? ep.overview : ""))) {
+        g.overview = ep.seriesOverview || ep.overview;
+      }
+      if (!g.genres.length && ep.genres && ep.genres.length) g.genres = ep.genres;
+      if (!g.cast.length && ep.cast && ep.cast.length) g.cast = ep.cast;
+      if (!g.communityRating && ep.communityRating) g.communityRating = ep.communityRating;
+      if (!g.releaseYear && ep.releaseYear) g.releaseYear = ep.releaseYear;
+      if (!g.imdbId && ep.imdbId) g.imdbId = ep.imdbId;
+
+      const sNum = ep.seasonNumber != null ? Number(ep.seasonNumber) : 1;
+      if (!g.seasons.has(sNum)) g.seasons.set(sNum, []);
+      g.seasons.get(sNum).push(ep);
+    });
+
+    const out = [];
+    grouped.forEach((g) => {
+      g.items.sort((a, b) => (a.seasonNumber || 0) - (b.seasonNumber || 0) || (a.episodeNumber || 0) - (b.episodeNumber || 0));
+      const sortedSeasons = new Map([...g.seasons.entries()].sort((a, b) => a[0] - b[0]));
+      sortedSeasons.forEach((list) => {
+        list.sort((a, b) => (a.episodeNumber || 0) - (b.episodeNumber || 0) || (a.title || "").localeCompare(b.title || ""));
+      });
+      g.seasons = sortedSeasons;
+      out.push(g);
+    });
+    return out.sort((a, b) => a.title.localeCompare(b.title));
+  }
+
   function updateSidebarCounters() {
     document.getElementById("count-movies").textContent = state.items.filter(isMovieOrVideo).length;
-    document.getElementById("count-shows").textContent = state.items.filter(isShowOrEpisode).length;
+    const allShowEps = state.items.filter(isShowOrEpisode);
+    const showGroups = buildShowGroups(allShowEps);
+    document.getElementById("count-shows").textContent = showGroups.length || allShowEps.length;
     document.getElementById("count-music").textContent = state.items.filter(isAudio).length;
+    const gamesEl = document.getElementById("count-games");
+    if (gamesEl) gamesEl.textContent = state.items.filter(isGame).length;
     const platformLabel = ((state.host && state.host.hostPlatform) || "PC").toUpperCase();
     const subEl = document.getElementById("brand-platform-sub");
     if (subEl) subEl.textContent = `${platformLabel} MEDIA HOST`;
@@ -640,7 +703,7 @@
     const prog = item.durationMs > 0 && item.playbackPositionMs > 0
       ? Math.min(100, Math.round((item.playbackPositionMs / item.durationMs) * 100))
       : 0;
-    const typeIcon = isAudio(item) ? "&#9835;" : isShowOrEpisode(item) ? "&#128250;" : "&#127909;";
+    const typeIcon = isAudio(item) ? "&#9835;" : isGame(item) ? "&#127918;" : isShowOrEpisode(item) ? "&#128250;" : "&#127909;";
     const genreLabel = (item.genres || []).filter(Boolean).slice(0, 2).join(", ");
     const subParts = [
       item.releaseYear,
@@ -651,6 +714,7 @@
 
     const card = document.createElement("div");
     card.className = "media-card";
+    card.dataset.mediaType = item.mediaType || "MOVIE";
     card.innerHTML = `
       <div class="card-thumb">
         ${item.posterUrl ? `<img src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)}" />` : `<div class="card-thumb-icon">${typeIcon}</div>`}
@@ -695,6 +759,7 @@
   function renderHomeView() {
     const movies = filteredItems(isMovieOrVideo);
     const shows = filteredItems(isShowOrEpisode);
+    const games = filteredItems(isGame);
     const music = filteredItems(isAudio);
     const continueList = filteredItems(
       (i) => i.playbackPositionMs > 5000 && i.watchStatus !== "WATCHED"
@@ -740,8 +805,9 @@
     stats.innerHTML = `
       <div class="stat-card" data-nav="movies"><div class="stat-value">${movies.length}</div><div class="stat-label">Movies &amp; Videos</div></div>
       <div class="stat-card" data-nav="shows"><div class="stat-value" style="color:var(--purple)">${shows.length}</div><div class="stat-label">TV Episodes</div></div>
+      <div class="stat-card" data-nav="games"><div class="stat-value" style="color:var(--gold)">${games.length}</div><div class="stat-label">Games</div></div>
       <div class="stat-card" data-nav="music"><div class="stat-value" style="color:var(--green)">${music.length}</div><div class="stat-label">Music Tracks</div></div>
-      <div class="stat-card" data-nav="host"><div class="stat-value" style="color:var(--gold)">${(state.host && state.host.pairedDevices && state.host.pairedDevices.length) || 0}</div><div class="stat-label">Paired Android Devices</div></div>
+      <div class="stat-card" data-nav="host"><div class="stat-value" style="color:var(--coral)">${(state.host && state.host.pairedDevices && state.host.pairedDevices.length) || 0}</div><div class="stat-label">Paired Android Devices</div></div>
     `;
     stats.querySelectorAll(".stat-card").forEach((c) => {
       c.addEventListener("click", () => switchView(c.dataset.nav));
@@ -793,45 +859,202 @@
     viewEl.appendChild(grid);
   }
 
+  function renderShowPosterCard(show) {
+    const seasonCount = show.seasons.size;
+    const epCount = show.items.length;
+    const card = document.createElement("div");
+    card.className = "media-card show-poster-card";
+    card.dataset.mediaType = "SERIES";
+    card.innerHTML = `
+      <div class="card-thumb">
+        ${show.posterUrl ? `<img src="${escapeHtml(show.posterUrl)}" alt="${escapeHtml(show.title)}" />` : `<div class="card-thumb-icon">&#128250;</div>`}
+        <div class="card-thumb-scrim"></div>
+        <span class="card-badge-tl">SERIES</span>
+        ${show.communityRating ? `<span class="card-rating-pill">&#9733; ${Number(show.communityRating).toFixed(1)}</span>` : ""}
+        <span class="show-poster-badge">${seasonCount} ${seasonCount === 1 ? "Season" : "Seasons"} &bull; ${epCount} Eps</span>
+        <div class="card-play-overlay">&#9654;</div>
+      </div>
+      <div class="card-body">
+        <div class="card-title" title="${escapeHtml(show.title)}">${escapeHtml(show.title)}</div>
+        <div class="card-sub">${escapeHtml([show.releaseYear, show.genres.slice(0, 2).join(", "), `${seasonCount} Seasons`].filter(Boolean).join(" • "))}</div>
+        <div class="card-overview-mini">${escapeHtml(show.overview || "Click poster icon to browse seasons & IMDb episode names.")}</div>
+        <div class="card-actions">
+          <button class="btn-primary btn-play">Seasons &amp; Episodes</button>
+          ${show.items[0] ? `<button class="icon-square-btn btn-fix" title="Fix Show Match">&#9998;</button>` : ""}
+        </div>
+      </div>
+    `;
+    const openShow = () => {
+      state.selectedShowKey = show.key;
+      const firstSeason = Array.from(show.seasons.keys())[0];
+      state.selectedSeason = firstSeason != null ? firstSeason : 1;
+      renderShowsView();
+    };
+    card.querySelector(".card-thumb").addEventListener("click", openShow);
+    card.querySelector(".card-title").addEventListener("click", openShow);
+    card.querySelector(".btn-play").addEventListener("click", openShow);
+    const fixBtn = card.querySelector(".btn-fix");
+    if (fixBtn && show.items[0]) {
+      fixBtn.addEventListener("click", () => openMetadataModal(show.items[0], "search"));
+    }
+    return card;
+  }
+
   function renderShowsView() {
     const episodes = filteredItems(isShowOrEpisode, true);
     viewEl.innerHTML = "";
+
+    const showGroups = buildShowGroups(episodes);
+    const activeShow = state.selectedShowKey
+      ? showGroups.find((g) => g.key === state.selectedShowKey) || null
+      : null;
+
+    if (activeShow) {
+      const seasonNums = Array.from(activeShow.seasons.keys());
+      if (!activeShow.seasons.has(state.selectedSeason)) {
+        state.selectedSeason = seasonNums[0] != null ? seasonNums[0] : 1;
+      }
+      const seasonEps = activeShow.seasons.get(state.selectedSeason) || activeShow.items;
+
+      const topRow = document.createElement("div");
+      topRow.className = "section-header";
+      topRow.innerHTML = `
+        <button class="btn-outline btn-pill" id="btn-back-all-shows">&#8592; All Shows</button>
+        <div style="font-size:12px;color:var(--text-sec)">${seasonNums.length} Seasons &bull; ${activeShow.items.length} Episodes</div>
+      `;
+      topRow.querySelector("#btn-back-all-shows").addEventListener("click", () => {
+        state.selectedShowKey = null;
+        state.selectedSeason = null;
+        renderShowsView();
+      });
+      viewEl.appendChild(topRow);
+
+      const shell = document.createElement("div");
+      shell.className = "show-detail-shell";
+      const rep = activeShow.items[0];
+      shell.innerHTML = `
+        <div class="show-detail-hero">
+          <div class="show-detail-poster">
+            ${activeShow.posterUrl ? `<img src="${escapeHtml(activeShow.posterUrl)}" alt="${escapeHtml(activeShow.title)}" />` : "&#128250;"}
+          </div>
+          <div class="show-detail-info">
+            <div class="detail-badges">
+              <span class="detail-badge purple">TV SERIES</span>
+              ${activeShow.communityRating ? `<span class="detail-badge gold">&#9733; ${Number(activeShow.communityRating).toFixed(1)} IMDb</span>` : ""}
+              ${activeShow.releaseYear ? `<span class="detail-badge">${activeShow.releaseYear}</span>` : ""}
+            </div>
+            <h2 class="show-detail-title">${escapeHtml(activeShow.title)}</h2>
+            <div class="detail-chips">${activeShow.genres.map((g) => `<span class="detail-chip">${escapeHtml(g)}</span>`).join("")}</div>
+            <p style="font-size:13.5px;color:var(--text-sec);line-height:1.55">${escapeHtml(activeShow.overview || "Select a season below to play episodes.")}</p>
+            <div class="detail-action-row">
+              <button class="btn-primary btn-pill" id="btn-play-season">&#9654; Play Season ${state.selectedSeason}</button>
+              ${rep ? `<button class="btn-secondary btn-pill btn-sm" id="btn-fix-show-match">&#9998; Fix Show Match</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+      shell.querySelector("#btn-play-season").addEventListener("click", () => {
+        if (seasonEps.length) playMedia(seasonEps[0], seasonEps);
+      });
+      const fixShowBtn = shell.querySelector("#btn-fix-show-match");
+      if (fixShowBtn && rep) {
+        fixShowBtn.addEventListener("click", () => openMetadataModal(rep, "search"));
+      }
+
+      const seasonBar = document.createElement("div");
+      seasonBar.className = "season-pills-bar";
+      seasonNums.forEach((sNum) => {
+        const sList = activeShow.seasons.get(sNum) || [];
+        const pill = document.createElement("button");
+        pill.className = `season-pill ${sNum === state.selectedSeason ? "active" : ""}`;
+        pill.textContent = sNum === 0 ? `Specials (${sList.length})` : `Season ${sNum} (${sList.length})`;
+        pill.addEventListener("click", () => {
+          state.selectedSeason = sNum;
+          renderShowsView();
+        });
+        seasonBar.appendChild(pill);
+      });
+      shell.appendChild(seasonBar);
+
+      const epListEl = document.createElement("div");
+      epListEl.className = "episode-list";
+      seasonEps.forEach((ep, idx) => {
+        const epNum = ep.episodeNumber != null ? ep.episodeNumber : idx + 1;
+        const epThumb = ep.backdropUrl || ep.posterUrl || activeShow.posterUrl;
+        const prog = ep.durationMs > 0 && ep.playbackPositionMs > 0
+          ? Math.min(100, Math.round((ep.playbackPositionMs / ep.durationMs) * 100))
+          : 0;
+        const row = document.createElement("div");
+        row.className = "episode-row";
+        row.innerHTML = `
+          <div class="ep-thumb">
+            ${epThumb ? `<img src="${escapeHtml(epThumb)}" alt="${escapeHtml(ep.title)}" />` : "&#128250;"}
+            <span class="ep-num-badge">E${String(epNum).padStart(2, "0")}</span>
+            ${prog > 1 ? `<div class="card-progress-bar"><div class="card-progress-fill" style="width:${prog}%"></div></div>` : ""}
+          </div>
+          <div class="ep-body">
+            <div class="ep-title">${escapeHtml(ep.title || `Episode ${epNum}`)}</div>
+            <div class="ep-meta">${escapeHtml([`S${String(state.selectedSeason).padStart(2, "0")}E${String(epNum).padStart(2, "0")}`, formatDuration(ep.durationMs), ep.communityRating ? `★ ${Number(ep.communityRating).toFixed(1)}` : "", ep.watchStatus === "WATCHED" ? "✓ Watched" : ""].filter(Boolean).join(" • "))}</div>
+            <div class="ep-overview">${escapeHtml(!isGenericOverview(ep.overview) ? ep.overview : "Click Play or Fix Match to refresh IMDb episode info.")}</div>
+          </div>
+          <div class="ep-actions">
+            <button class="btn-primary btn-pill btn-sm ep-play-btn">&#9654; ${prog > 2 && ep.watchStatus !== "WATCHED" ? "Resume" : "Play"}</button>
+            <button class="icon-square-btn ep-info-btn" title="Episode Details">&#9432;</button>
+            <button class="icon-square-btn ep-fix-btn" title="Fix Episode Match">&#9998;</button>
+          </div>
+        `;
+        row.querySelector(".ep-thumb").addEventListener("click", () => playMedia(ep, seasonEps));
+        row.querySelector(".ep-play-btn").addEventListener("click", () => playMedia(ep, seasonEps));
+        row.querySelector(".ep-title").addEventListener("click", () => openDetailModal(ep, seasonEps));
+        row.querySelector(".ep-info-btn").addEventListener("click", () => openDetailModal(ep, seasonEps));
+        row.querySelector(".ep-fix-btn").addEventListener("click", () => openMetadataModal(ep, "search"));
+        epListEl.appendChild(row);
+      });
+      shell.appendChild(epListEl);
+      viewEl.appendChild(shell);
+      return;
+    }
+
     const hdr = document.createElement("div");
     hdr.className = "section-header";
-    hdr.innerHTML = `<h2 class="section-title">TV Shows &amp; Series (${episodes.length} episodes)</h2>`;
+    hdr.innerHTML = `<h2 class="section-title">TV Shows (${showGroups.length} series &bull; ${episodes.length} episodes)</h2>`;
     hdr.appendChild(buildFilterBar());
     viewEl.appendChild(hdr);
 
-    if (episodes.length === 0) {
+    if (showGroups.length === 0) {
       const emp = document.createElement("div");
       emp.className = "empty-card";
-      emp.innerHTML = `No TV shows found. Name episode files like <code>Show.S01E02.mkv</code> or place them inside a <code>TV/</code> or <code>Shows/</code> folder.`;
+      emp.innerHTML = `No TV shows found. Organize files like <code>The Walking Dead/Season 1/01.mkv</code> or <code>Show.S01E02.mkv</code>.`;
       viewEl.appendChild(emp);
       return;
     }
-    const grouped = new Map();
-    episodes.forEach((ep) => {
-      const key = ep.seriesName || ep.subtitle || "TV Series";
-      if (!grouped.has(key)) grouped.set(key, []);
-      grouped.get(key).push(ep);
-    });
 
-    grouped.forEach((epList, seriesTitle) => {
-      epList.sort((a, b) => (a.seasonNumber || 0) - (b.seasonNumber || 0) || (a.episodeNumber || 0) - (b.episodeNumber || 0));
-      const group = document.createElement("div");
-      group.className = "series-group";
-      group.innerHTML = `
-        <div class="series-header">
-          <div class="series-name">${escapeHtml(seriesTitle)}</div>
-          <span class="nav-count">${epList.length} episodes</span>
-        </div>
-      `;
-      const grid = document.createElement("div");
-      grid.className = "media-grid";
-      epList.forEach((ep) => grid.appendChild(renderMediaCard(ep, epList)));
-      group.appendChild(grid);
-      viewEl.appendChild(group);
-    });
+    const grid = document.createElement("div");
+    grid.className = "media-grid";
+    showGroups.forEach((show) => grid.appendChild(renderShowPosterCard(show)));
+    viewEl.appendChild(grid);
+  }
+
+  function renderGamesView() {
+    const games = filteredItems(isGame, true);
+    viewEl.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = "section-header";
+    hdr.innerHTML = `<h2 class="section-title">Games Library (${games.length})</h2>`;
+    hdr.appendChild(buildFilterBar());
+    viewEl.appendChild(hdr);
+
+    if (games.length === 0) {
+      const emp = document.createElement("div");
+      emp.className = "empty-card";
+      emp.innerHTML = `No games found. Place videos inside a <code>Games/</code> folder or set Media Type to <strong>Game</strong> via Fix Match.`;
+      viewEl.appendChild(emp);
+      return;
+    }
+    const grid = document.createElement("div");
+    grid.className = "media-grid";
+    games.forEach((g) => grid.appendChild(renderMediaCard(g, games)));
+    viewEl.appendChild(grid);
   }
 
   function renderMusicView() {
@@ -1179,10 +1402,10 @@
 
     metaSearchTitle.value = cleanQueryTitle(item);
     metaSearchYear.value = item.releaseYear ? String(item.releaseYear) : "";
-    metaSearchType.value = isShowOrEpisode(item) ? "tv" : "movie";
+    metaSearchType.value = isGame(item) ? "game" : isShowOrEpisode(item) ? "tv" : "movie";
     metaSearchImdb.value = item.imdbId || "";
     metaCandidateList.innerHTML = "";
-    metaSearchStatus.textContent = "Searching TMDb / OMDb candidates...";
+    metaSearchStatus.textContent = "Searching IMDb / TMDb / OMDb candidates...";
 
     metaEditTitle.value = item.title || "";
     metaEditYear.value = item.releaseYear ? String(item.releaseYear) : "";
@@ -1212,17 +1435,13 @@
       metaSearchStatus.textContent = "Enter a title or IMDb ID (tt...) to search.";
       return;
     }
-    metaSearchStatus.textContent = "Searching TMDb / OMDb...";
+    metaSearchStatus.textContent = "Searching IMDb / TMDb / OMDb...";
     metaCandidateList.innerHTML = "";
     try {
       const qs = new URLSearchParams({ title, type });
       if (year) qs.set("year", year);
       if (imdbId) qs.set("imdbId", imdbId);
       const res = await apiJson(`/api/metadata/search?${qs.toString()}`);
-      if (!res.providerConfigured) {
-        metaSearchStatus.textContent = "No TMDb or OMDb key configured. Add a key in Host & Folders -> Movie & Show Metadata, or use Manual Edit.";
-        return;
-      }
       const list = res.candidates || [];
       metaSearchStatus.textContent = list.length
         ? `Found ${list.length} possible matches — pick the right one:`
@@ -1236,7 +1455,7 @@
           <div class="candidate-info">
             <div class="candidate-title">${escapeHtml(cand.title || "Untitled")}</div>
             <div class="candidate-meta">${escapeHtml([cand.releaseYear, cand.mediaType, cand.providerName, cand.communityRating ? `★ ${cand.communityRating}` : "", cand.imdbId].filter(Boolean).join(" • "))}</div>
-            <div class="candidate-overview">${escapeHtml(cand.overview || "Click Apply Match to load full plot & cast.")}</div>
+            <div class="candidate-overview">${escapeHtml(cand.overview || "Click Apply Match to load full IMDb/TMDb details.")}</div>
           </div>
           <button class="btn-primary btn-pill btn-sm apply-match-btn">Apply Match</button>
         `;
@@ -1258,7 +1477,7 @@
         metaCandidateList.appendChild(row);
       });
     } catch (_) {
-      metaSearchStatus.textContent = "Metadata search error. Check host network connectivity or keys.";
+      metaSearchStatus.textContent = "Metadata search error. Check host network connectivity.";
     }
   }
 
@@ -1266,11 +1485,16 @@
     if (state.view === "home") renderHomeView();
     else if (state.view === "movies") renderMoviesView();
     else if (state.view === "shows") renderShowsView();
+    else if (state.view === "games") renderGamesView();
     else if (state.view === "music") renderMusicView();
     else if (state.view === "host") renderHostView();
   }
 
   function switchView(view) {
+    if (view !== state.view) {
+      state.selectedShowKey = null;
+      state.selectedSeason = null;
+    }
     state.view = view;
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === view);

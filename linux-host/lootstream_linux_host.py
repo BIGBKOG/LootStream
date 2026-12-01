@@ -278,14 +278,144 @@ def save_private_api_keys(
 
 
 _RELEASE_TAG_RE = re.compile(
-    r"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax)\b.*$"
+    r"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax|reenc)\b.*$"
 )
 _SEASON_EP_RE = re.compile(r"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b.*$")
+_SEASON_DIR_RE = re.compile(r"(?i)^(?:season|series|staffel|temporada|s)[\s._-]*0*(\d{1,2})$")
 _YEAR_RE = re.compile(r"(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)")
 
 
-def _parse_media_query(entry: dict) -> Tuple[str, Optional[int], bool]:
+def _clean_media_fragment(text: str) -> str:
+    work = str(text or "").replace(".", " ").replace("_", " ")
+    work = _RELEASE_TAG_RE.sub(" ", work)
+    work = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", work)
+    work = re.sub(r"\s+", " ", work).strip(" -:|")
+    return work
+
+
+def _parse_episode_path_info(
+    full_path: str,
+    folder_root: str,
+    stem: str,
+    is_audio: bool,
+) -> dict:
+    year_match = _YEAR_RE.search(stem)
+    release_year = int(year_match.group(1)) if year_match else None
+    clean_stem = re.sub(r"[._]+", " ", stem).strip()
+
+    if is_audio:
+        return {
+            "mediaType": "AUDIO",
+            "seriesName": None,
+            "seasonNumber": None,
+            "episodeNumber": None,
+            "cleanTitle": clean_stem,
+            "releaseYear": release_year,
+        }
+
+    # Check explicit game folders or [Game] tags
+    lower_parts = [p.lower() for p in Path(full_path).parts]
+    if any(k in lower_parts for k in ("games", "game", "videogames", "video games", "gameplay", "roms")) or re.search(
+        r"(?i)[\[(]game[\])]", stem
+    ):
+        title_clean = _clean_media_fragment(stem) or clean_stem
+        return {
+            "mediaType": "GAME",
+            "seriesName": None,
+            "seasonNumber": None,
+            "episodeNumber": None,
+            "cleanTitle": title_clean,
+            "releaseYear": release_year,
+        }
+
+    # 1) Explicit SxxExx or SxEE in filename
+    m_se = re.match(r"^(.*?)[.\s_-]+[Ss](\d{1,2})\s*[Ee](\d{1,3})(?:[.\s_-]*(.*))?$", stem)
+    if not m_se:
+        m_se = re.match(r"^(.*?)[.\s_-]+(\d{1,2})[xX](\d{1,3})(?:[.\s_-]*(.*))?$", stem)
+    if m_se:
+        raw_series = _clean_media_fragment(m_se.group(1))
+        season_num = int(m_se.group(2))
+        episode_num = int(m_se.group(3))
+        ep_rest = _clean_media_fragment(m_se.group(4) or "")
+        # Fallback series name from grandparent/parent folder if filename omitted it (e.g. "S01E01 - Days Gone Bye.mkv")
+        if not raw_series:
+            p = Path(full_path)
+            parent_dir = p.parent.name
+            if _SEASON_DIR_RE.match(parent_dir) and p.parent.parent != p.parent:
+                raw_series = _clean_media_fragment(p.parent.parent.name)
+            elif parent_dir.lower() not in ("tv", "shows", "tv shows", "series", "anime"):
+                raw_series = _clean_media_fragment(parent_dir)
+        ep_title = ep_rest if ep_rest else f"Episode {episode_num}"
+        return {
+            "mediaType": "EPISODE",
+            "seriesName": raw_series or clean_stem,
+            "seasonNumber": season_num,
+            "episodeNumber": episode_num,
+            "cleanTitle": ep_title,
+            "releaseYear": release_year,
+        }
+
+    # 2) Folder-hierarchy Season folder: Show Name/Season 1/01 - Episode Name.mkv
+    try:
+        rel_parts = list(Path(full_path).relative_to(Path(folder_root)).parts)
+    except Exception:
+        rel_parts = list(Path(full_path).parts[-4:])
+
+    for idx in range(len(rel_parts) - 2, -1, -1):
+        folder_name = rel_parts[idx]
+        m_dir = _SEASON_DIR_RE.match(folder_name.strip())
+        if m_dir:
+            season_num = int(m_dir.group(1))
+            # Pick nearest non-generic parent as series name
+            cand_series = ""
+            if idx > 0:
+                cand_series = _clean_media_fragment(rel_parts[idx - 1])
+            elif len(Path(folder_root).parts) > 0:
+                cand_series = _clean_media_fragment(Path(folder_root).name)
+            if cand_series.lower() in ("tv", "shows", "tv shows", "series", "anime", ""):
+                cand_series = _clean_media_fragment(Path(full_path).parents[2].name) if len(Path(full_path).parents) > 2 else ""
+
+            m_ep_num = re.match(r"^(?:[Ee](?:p(?:isode)?)?[\s._-]*)?0*(\d{1,3})(?:[\s._-]+(.*))?$", stem.strip())
+            episode_num = int(m_ep_num.group(1)) if m_ep_num else None
+            ep_rest = _clean_media_fragment(m_ep_num.group(2) if (m_ep_num and m_ep_num.group(2)) else "")
+            if not ep_rest and episode_num is None:
+                ep_rest = _clean_media_fragment(stem)
+            ep_title = ep_rest if ep_rest else (f"Episode {episode_num}" if episode_num is not None else clean_stem)
+            return {
+                "mediaType": "EPISODE",
+                "seriesName": cand_series or clean_stem,
+                "seasonNumber": season_num,
+                "episodeNumber": episode_num,
+                "cleanTitle": ep_title,
+                "releaseYear": release_year,
+            }
+
+    # 3) Plain Series directory vs Movie
+    if any(k in lower_parts for k in ("tv", "shows", "tv shows", "series", "anime")):
+        media_type = "SERIES"
+    else:
+        media_type = "MOVIE"
+
+    return {
+        "mediaType": media_type,
+        "seriesName": None,
+        "seasonNumber": None,
+        "episodeNumber": None,
+        "cleanTitle": _clean_media_fragment(stem) or clean_stem,
+        "releaseYear": release_year,
+    }
+
+
+def _parse_media_query(entry: dict) -> Tuple[str, Optional[int], str]:
     mtype = str(entry.get("mediaType") or "MOVIE").upper()
+    if mtype == "GAME":
+        raw_g = str(entry.get("title") or "")
+        work_g = _clean_media_fragment(raw_g)
+        yr_g = entry.get("releaseYear")
+        if yr_g:
+            work_g = re.sub(rf"[\[(\s]*{yr_g}[\])\s]*", " ", work_g).strip()
+        return (work_g or raw_g.strip(), yr_g, "game")
+
     is_series = mtype in ("SERIES", "EPISODE") or bool(entry.get("seriesName"))
     raw = str(entry.get("seriesName") or "") if (mtype == "EPISODE" and entry.get("seriesName")) else str(entry.get("title") or "")
     if _SEASON_EP_RE.search(raw) or _SEASON_EP_RE.search(str(entry.get("title") or "")):
@@ -301,7 +431,7 @@ def _parse_media_query(entry: dict) -> Tuple[str, Optional[int], bool]:
         work = re.sub(rf"[\[(\s]*{yr}[\])\s]*", " ", work)
     work = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", work)
     work = re.sub(r"\s+", " ", work).strip(" -:|")
-    return (work or str(entry.get("seriesName") or entry.get("title") or "").strip(), yr, is_series)
+    return (work or str(entry.get("seriesName") or entry.get("title") or "").strip(), yr, "tv" if is_series else "movie")
 
 
 def _parse_semver_tuple(raw: str) -> Optional[Tuple[int, ...]]:
@@ -373,6 +503,23 @@ def _http_get_json_any_safe(url: str, extra_headers: Optional[Dict[str, str]] = 
         return None
 
 
+def _http_get_text_safe(url: str, extra_headers: Optional[Dict[str, str]] = None) -> Optional[str]:
+    try:
+        hdrs = {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+        if extra_headers:
+            hdrs.update(extra_headers)
+        req = UrlRequest(url, headers=hdrs)
+        with urlopen(req, timeout=10) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            return resp.read().decode("utf-8", errors="replace")
+    except Exception:
+        return None
+
+
 class LinuxHostStore:
     def __init__(
         self,
@@ -399,6 +546,7 @@ class LinuxHostStore:
         self.by_id: Dict[str, dict] = {}
         self.duration_cache: Dict[str, int] = {}
         self.metadata_cache: Dict[str, Optional[dict]] = {}
+        self.season_episodes_cache: Dict[str, Dict[int, dict]] = {}
         self.metadata_by_id: Dict[str, dict] = {}
         self._enrich_thread: Optional[threading.Thread] = None
         self.quick_code: str = f"{secrets.randbelow(1000000):06d}"
@@ -596,28 +744,13 @@ class LinuxHostStore:
                         continue
 
                     stem = Path(fname).stem
-                    year_match = re.search(r"\((\d{4})\)", stem)
-                    release_year = int(year_match.group(1)) if year_match else None
-
-                    series_name = None
-                    season_num = None
-                    episode_num = None
-                    media_type = "AUDIO" if is_audio else "VIDEO"
-
-                    ep_match = re.match(r"^(.*?)[.\s_-]+[Ss](\d{1,2})[Ee](\d{1,2})(?:[.\s_-]*(.*))?$", stem)
-                    if is_video and ep_match:
-                        media_type = "EPISODE"
-                        series_name = re.sub(r"[._]+", " ", ep_match.group(1)).strip(" -")
-                        season_num = int(ep_match.group(2))
-                        episode_num = int(ep_match.group(3))
-                    elif is_video:
-                        lower_parts = [p.lower() for p in Path(full_path).parts]
-                        if any(k in lower_parts for k in ("tv", "shows", "series", "anime")):
-                            media_type = "SERIES"
-                        else:
-                            media_type = "MOVIE"
-
-                    clean_title = re.sub(r"[._]+", " ", stem).strip()
+                    parsed_info = _parse_episode_path_info(full_path, folder, stem, is_audio)
+                    release_year = parsed_info["releaseYear"]
+                    series_name = parsed_info["seriesName"]
+                    season_num = parsed_info["seasonNumber"]
+                    episode_num = parsed_info["episodeNumber"]
+                    media_type = parsed_info["mediaType"]
+                    clean_title = parsed_info["cleanTitle"]
                     parent_name = Path(root).name or "Linux Host"
                     poster_path, backdrop_path = find_local_artwork(full_path)
 
@@ -687,6 +820,288 @@ class LinuxHostStore:
         tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
         return bool(tmdb_key), bool(omdb_key)
 
+    @staticmethod
+    def _resize_imdb_image(url: str, data_saver: bool = False) -> str:
+        u = str(url or "").strip()
+        if not u:
+            return ""
+        if u.lower().startswith("http://"):
+            u = "https://" + u[7:]
+        target_w = "UX380" if data_saver else "UX640"
+        if "_V1_." in u:
+            return u.replace("_V1_.", f"_V1_{target_w}.")
+        return u
+
+    @staticmethod
+    def _imdb_qid_to_media_type(qid: str) -> Optional[str]:
+        q = str(qid or "").strip().lower()
+        if q in ("tvseries", "tvminiseries", "tvspecial"):
+            return "SERIES"
+        if q in ("videogame", "game"):
+            return "GAME"
+        if q == "tvepisode":
+            return "EPISODE"
+        if q in ("movie", "tvmovie", "short", "video"):
+            return "MOVIE"
+        return None
+
+    def _search_imdb_suggestions(
+        self,
+        title: str,
+        media_type: str = "all",
+        year: Optional[int] = None,
+        data_saver: bool = False,
+    ) -> List[dict]:
+        clean = re.sub(r"\s+", " ", (title or "").strip())
+        if not clean:
+            return []
+        first_ch = next((c.lower() for c in clean if c.isalnum()), "x")
+        url = f"https://v3.sg.media-imdb.com/suggestion/{first_ch}/{quote(clean)}.json"
+        res = _http_get_json_safe(url)
+        rows = (res or {}).get("d") or []
+        req_kind = (media_type or "all").strip().lower()
+        preferred: List[dict] = []
+        secondary: List[dict] = []
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            iid = str(item.get("id") or "").strip()
+            if not iid.startswith("tt"):
+                continue
+            mapped_type = self._imdb_qid_to_media_type(str(item.get("qid") or item.get("q") or ""))
+            if not mapped_type:
+                continue
+            yr_val = item.get("y")
+            yr_int = int(yr_val) if isinstance(yr_val, int) or (isinstance(yr_val, str) and yr_val.isdigit()) else None
+            img = self._resize_imdb_image(str(((item.get("i") or {}).get("imageUrl")) or ""), data_saver=data_saver)
+            cast_raw = str(item.get("s") or "")
+            cast_list = [x.strip() for x in cast_raw.split(",") if x.strip()][:8]
+            cand = {
+                "tmdbId": "",
+                "imdbId": iid,
+                "title": str(item.get("l") or "").strip(),
+                "releaseYear": yr_int,
+                "mediaType": mapped_type,
+                "overview": "",
+                "posterUrl": img,
+                "backdropUrl": "",
+                "genres": [],
+                "cast": cast_list,
+                "director": "",
+                "communityRating": None,
+                "providerName": "IMDb",
+            }
+            type_ok = (
+                req_kind in ("all", "", "auto")
+                or (req_kind in ("tv", "series", "episode") and mapped_type == "SERIES")
+                or (req_kind in ("game", "videogame") and mapped_type == "GAME")
+                or (req_kind == "movie" and mapped_type == "MOVIE")
+            )
+            yr_bonus = 1 if (year and yr_int == year) else 0
+            if type_ok and yr_bonus:
+                preferred.insert(0, cand)
+            elif type_ok:
+                preferred.append(cand)
+            else:
+                secondary.append(cand)
+        return (preferred + secondary)[:10]
+
+    def _fetch_imdb_title_page_details(self, imdb_id: str, data_saver: bool = False) -> Optional[dict]:
+        iid = (imdb_id or "").strip()
+        if not iid.startswith("tt"):
+            return None
+        html_text = _http_get_text_safe(f"https://www.imdb.com/title/{quote(iid)}/")
+        if not html_text:
+            return None
+
+        ld_match = re.search(
+            r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+            html_text,
+            re.DOTALL | re.IGNORECASE,
+        )
+        if not ld_match:
+            return None
+        try:
+            ld = json.loads(ld_match.group(1).strip())
+        except Exception:
+            return None
+        if not isinstance(ld, dict):
+            return None
+
+        at_type = str(ld.get("@type") or "").lower()
+        if at_type == "tvseries":
+            mtype = "SERIES"
+        elif at_type == "videogame":
+            mtype = "GAME"
+        elif at_type == "tvepisode":
+            mtype = "EPISODE"
+        else:
+            mtype = "MOVIE"
+
+        def _names_from_people(val: object) -> List[str]:
+            if isinstance(val, dict):
+                val = [val]
+            out: List[str] = []
+            if isinstance(val, list):
+                for p in val:
+                    if isinstance(p, dict) and p.get("name"):
+                        out.append(str(p["name"]).strip())
+            return out
+
+        genres_raw = ld.get("genre")
+        if isinstance(genres_raw, str):
+            genres = [genres_raw.strip()]
+        elif isinstance(genres_raw, list):
+            genres = [str(g).strip() for g in genres_raw if str(g).strip()]
+        else:
+            genres = []
+
+        rating_val = None
+        agg = ld.get("aggregateRating") or {}
+        if isinstance(agg, dict) and agg.get("ratingValue") is not None:
+            try:
+                rating_val = round(float(agg["ratingValue"]), 1)
+            except Exception:
+                rating_val = None
+
+        date_pub = str(ld.get("datePublished") or "")
+        yr = int(date_pub[:4]) if len(date_pub) >= 4 and date_pub[:4].isdigit() else None
+        directors = _names_from_people(ld.get("director") or ld.get("creator"))
+        return {
+            "imdbId": iid,
+            "tmdbId": "",
+            "title": str(ld.get("name") or "").strip(),
+            "mediaType": mtype,
+            "posterUrl": self._resize_imdb_image(str(ld.get("image") or ""), data_saver=data_saver),
+            "backdropUrl": "",
+            "overview": str(ld.get("description") or "").strip(),
+            "releaseYear": yr,
+            "communityRating": rating_val,
+            "genres": genres,
+            "cast": _names_from_people(ld.get("actor"))[:10],
+            "director": directors[0] if directors else "",
+            "providerName": "IMDb",
+        }
+
+    def _fetch_imdb_season_episodes(self, series_imdb_id: str, season: int) -> Dict[int, dict]:
+        iid = (series_imdb_id or "").strip()
+        if not iid.startswith("tt") or season < 0:
+            return {}
+        ckey = f"{iid}:s{season}"
+        with self.lock:
+            if ckey in self.season_episodes_cache:
+                return self.season_episodes_cache[ckey]
+
+        ep_map: Dict[int, dict] = {}
+        html_text = _http_get_text_safe(f"https://www.imdb.com/title/{quote(iid)}/episodes/?season={int(season)}")
+        if html_text:
+            m_next = re.search(
+                r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
+                html_text,
+                re.DOTALL | re.IGNORECASE,
+            )
+            if m_next:
+                try:
+                    data = json.loads(m_next.group(1).strip())
+                    items = (
+                        data.get("props", {})
+                        .get("pageProps", {})
+                        .get("contentData", {})
+                        .get("section", {})
+                        .get("episodes", {})
+                        .get("items", [])
+                    )
+                    for item in items or []:
+                        if not isinstance(item, dict):
+                            continue
+                        raw_ep = item.get("episode")
+                        try:
+                            ep_num = int(str(raw_ep).strip())
+                        except Exception:
+                            continue
+                        vote_raw = (item.get("aggregateRating") or {}).get("voteAverage")
+                        try:
+                            vote_val = round(float(vote_raw), 1) if vote_raw is not None else None
+                        except Exception:
+                            vote_val = None
+                        img_url = self._resize_imdb_image(str(((item.get("image") or {}).get("url")) or ""), data_saver=False)
+                        ep_map[ep_num] = {
+                            "title": str(item.get("titleText") or "").strip(),
+                            "overview": str(item.get("plot") or "").strip(),
+                            "backdropUrl": img_url,
+                            "imdbId": str(item.get("id") or "").strip(),
+                            "communityRating": vote_val,
+                            "releaseYear": item.get("releaseYear") if isinstance(item.get("releaseYear"), int) else (
+                                (item.get("releaseYear") or {}).get("year") if isinstance(item.get("releaseYear"), dict) else None
+                            ),
+                            "providerName": "IMDb",
+                        }
+                except Exception:
+                    pass
+
+        if ep_map:
+            with self.lock:
+                self.season_episodes_cache[ckey] = ep_map
+        return ep_map
+
+    def _fetch_tmdb_episode_details(
+        self,
+        tmdb_key: str,
+        tv_id: str,
+        season: int,
+        episode: int,
+        data_saver: bool = False,
+    ) -> Optional[dict]:
+        details = _http_get_json_safe(
+            f"https://api.themoviedb.org/3/tv/{quote(str(tv_id))}/season/{int(season)}/episode/{int(episode)}?api_key={quote(tmdb_key)}"
+        )
+        if not details or not details.get("name"):
+            return None
+        still_size = "w500" if data_saver else "w780"
+        vote_avg = details.get("vote_average")
+        air_date = str(details.get("air_date") or "")
+        return {
+            "title": str(details.get("name") or "").strip(),
+            "overview": str(details.get("overview") or "").strip(),
+            "backdropUrl": f"https://image.tmdb.org/t/p/{still_size}{details['still_path']}" if details.get("still_path") else "",
+            "releaseYear": int(air_date[:4]) if len(air_date) >= 4 and air_date[:4].isdigit() else None,
+            "communityRating": round(float(vote_avg), 1) if vote_avg else None,
+            "providerName": "TMDb",
+        }
+
+    def _lookup_omdb_episode(
+        self,
+        omdb_key: str,
+        series_title: str,
+        series_imdb_id: str,
+        season: int,
+        episode: int,
+    ) -> Optional[dict]:
+        base = f"i={quote(series_imdb_id)}" if series_imdb_id.startswith("tt") else f"t={quote(series_title)}"
+        res = _http_get_json_safe(
+            f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&{base}&Season={int(season)}&Episode={int(episode)}&plot=full"
+        )
+        parsed = self._parse_omdb_response(res)
+        if parsed and parsed.get("title"):
+            parsed["mediaType"] = "EPISODE"
+            return parsed
+        return None
+
+    def _merge_meta_fields(self, primary: Optional[dict], secondary: Optional[dict]) -> Optional[dict]:
+        if not primary:
+            return secondary
+        if not secondary:
+            return primary
+        out = dict(primary)
+        for fld in ("posterUrl", "backdropUrl", "overview", "director", "imdbId", "tmdbId", "releaseYear", "communityRating", "title"):
+            if not out.get(fld) and secondary.get(fld):
+                out[fld] = secondary[fld]
+        if not out.get("cast") and secondary.get("cast"):
+            out["cast"] = list(secondary["cast"])
+        if not out.get("genres") and secondary.get("genres"):
+            out["genres"] = list(secondary["genres"])
+        return out
+
     def lookup_metadata(
         self,
         title: str,
@@ -695,33 +1110,37 @@ class LinuxHostStore:
         data_saver: bool = False,
         tmdb_id: Optional[str] = None,
         imdb_id: Optional[str] = None,
+        season: Optional[int] = None,
+        episode: Optional[int] = None,
     ) -> Tuple[bool, Optional[dict]]:
         tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
-        if not tmdb_key and not omdb_key:
-            return False, None
-
         clean_title = (title or "").strip()
         clean_imdb = (imdb_id or "").strip()
         clean_tmdb = (str(tmdb_id or "")).strip()
         if not clean_title and not clean_imdb and not clean_tmdb:
             return True, None
 
-        is_series = media_type.lower() in ("tv", "series", "episode")
+        mlower = (media_type or "movie").strip().lower()
+        is_game = mlower in ("game", "videogame")
+        is_series = (not is_game) and (mlower in ("tv", "series", "episode") or (season is not None))
+        kind_tag = "gm" if is_game else ("tv" if is_series else "mv")
         cache_key = (
-            f"{'tv' if is_series else 'mv'}:{clean_title.lower()}:{year or ''}:"
-            f"{clean_tmdb}:{clean_imdb}:{'1' if data_saver else '0'}"
+            f"{kind_tag}:{clean_title.lower()}:{year or ''}:"
+            f"{clean_tmdb}:{clean_imdb}:s{season or ''}:e{episode or ''}:{'1' if data_saver else '0'}"
         )
         with self.lock:
             if cache_key in self.metadata_cache:
                 return True, self.metadata_cache[cache_key]
 
         meta: Optional[dict] = None
-        if clean_tmdb and tmdb_key:
+
+        # 1) Direct ID lookup (TMDb ID or IMDb ID)
+        if clean_tmdb and tmdb_key and not is_game:
             meta = self._fetch_tmdb_details(tmdb_key, "tv" if is_series else "movie", clean_tmdb, data_saver)
             if meta is None:
                 meta = self._fetch_tmdb_details(tmdb_key, "movie" if is_series else "tv", clean_tmdb, data_saver)
         elif clean_imdb:
-            if tmdb_key:
+            if tmdb_key and not is_game:
                 find_res = _http_get_json_safe(
                     f"https://api.themoviedb.org/3/find/{quote(clean_imdb)}?api_key={quote(tmdb_key)}&external_source=imdb_id"
                 ) or {}
@@ -731,24 +1150,94 @@ class LinuxHostStore:
                     meta = self._fetch_tmdb_details(tmdb_key, "movie", str(mv_hits[0].get("id")), data_saver)
                 elif tv_hits:
                     meta = self._fetch_tmdb_details(tmdb_key, "tv", str(tv_hits[0].get("id")), data_saver)
-            if meta is None and omdb_key:
-                meta = self._lookup_omdb_by_id(omdb_key, clean_imdb)
+            if omdb_key and (not meta or not meta.get("overview") or not meta.get("cast")):
+                meta = self._merge_meta_fields(meta, self._lookup_omdb_by_id(omdb_key, clean_imdb))
+            if not meta or not meta.get("posterUrl") or not meta.get("overview"):
+                meta = self._merge_meta_fields(meta, self._fetch_imdb_title_page_details(clean_imdb, data_saver=data_saver))
 
+        # 2) Title-based search across IMDb (zero-key default) + private TMDb/OMDb
         if meta is None and clean_title:
-            if tmdb_key:
-                meta = self._lookup_tmdb(tmdb_key, clean_title, year, is_series, data_saver)
-            if meta is None and omdb_key:
-                meta = self._lookup_omdb(omdb_key, clean_title, year, is_series)
-            elif meta is not None and omdb_key and (not meta.get("posterUrl") or not meta.get("cast") or not meta.get("overview")):
-                gap = self._lookup_omdb(omdb_key, clean_title, year, is_series)
-                if gap:
-                    for fld in ("posterUrl", "overview", "director", "imdbId", "releaseYear", "communityRating"):
-                        if not meta.get(fld) and gap.get(fld):
-                            meta[fld] = gap[fld]
-                    if not meta.get("cast") and gap.get("cast"):
-                        meta["cast"] = gap["cast"]
-                    if not meta.get("genres") and gap.get("genres"):
-                        meta["genres"] = gap["genres"]
+            if is_game:
+                imdb_cands = self._search_imdb_suggestions(clean_title, media_type="game", year=year, data_saver=data_saver)
+                if imdb_cands:
+                    first_g = imdb_cands[0]
+                    detail_g = self._fetch_imdb_title_page_details(first_g["imdbId"], data_saver=data_saver)
+                    meta = self._merge_meta_fields(detail_g, first_g)
+                if omdb_key and (not meta or not meta.get("overview")):
+                    omdb_g = self._lookup_omdb(omdb_key, clean_title, year, False, media_kind="game")
+                    meta = self._merge_meta_fields(meta, omdb_g)
+            else:
+                if tmdb_key:
+                    meta = self._lookup_tmdb(tmdb_key, clean_title, year, is_series, data_saver)
+                if omdb_key and (not meta or not meta.get("posterUrl") or not meta.get("cast") or not meta.get("overview")):
+                    omdb_gap = self._lookup_omdb(omdb_key, clean_title, year, is_series)
+                    meta = self._merge_meta_fields(meta, omdb_gap)
+
+                # Zero-key IMDb fallback & poster/imdbId enrichment (prefer IMDb Suggestion API)
+                if not meta or not meta.get("posterUrl") or not meta.get("imdbId"):
+                    imdb_hits = self._search_imdb_suggestions(
+                        clean_title,
+                        media_type="tv" if is_series else "movie",
+                        year=year,
+                        data_saver=data_saver,
+                    )
+                    if imdb_hits:
+                        best_hit = imdb_hits[0]
+                        if meta is None:
+                            detail = self._fetch_imdb_title_page_details(best_hit["imdbId"], data_saver=data_saver)
+                            meta = self._merge_meta_fields(detail, best_hit)
+                        else:
+                            meta = self._merge_meta_fields(meta, best_hit)
+
+        # 3) If Series resolved AND season/episode provided, fetch official episode title + plot
+        if meta is not None and season is not None and episode is not None:
+            ep_detail: Optional[dict] = None
+            series_poster = str(meta.get("posterUrl") or "")
+            series_overview = str(meta.get("overview") or "")
+            series_imdb = str(meta.get("imdbId") or "")
+            series_tmdb = str(meta.get("tmdbId") or "")
+
+            if not series_imdb and clean_title:
+                # Resolve series IMDb ID via Suggestion endpoint so IMDb season scraping works even when TMDb matched!
+                imdb_hits = self._search_imdb_suggestions(clean_title, media_type="tv", year=year, data_saver=data_saver)
+                if imdb_hits:
+                    series_imdb = str(imdb_hits[0].get("imdbId") or "")
+                    if not series_poster and imdb_hits[0].get("posterUrl"):
+                        series_poster = str(imdb_hits[0]["posterUrl"])
+
+            if series_imdb:
+                ep_map = self._fetch_imdb_season_episodes(series_imdb, season)
+                if episode in ep_map:
+                    ep_detail = dict(ep_map[episode])
+            if (not ep_detail or not ep_detail.get("title")) and tmdb_key and series_tmdb:
+                ep_detail = self._merge_meta_fields(
+                    ep_detail,
+                    self._fetch_tmdb_episode_details(tmdb_key, series_tmdb, season, episode, data_saver=data_saver),
+                )
+            if (not ep_detail or not ep_detail.get("title")) and omdb_key:
+                ep_detail = self._merge_meta_fields(
+                    ep_detail,
+                    self._lookup_omdb_episode(omdb_key, clean_title or str(meta.get("title") or ""), series_imdb, season, episode),
+                )
+
+            out_ep = dict(meta)
+            out_ep["seriesPosterUrl"] = series_poster
+            out_ep["seriesOverview"] = series_overview
+            out_ep["mediaType"] = "EPISODE"
+            if ep_detail:
+                if ep_detail.get("title"):
+                    out_ep["title"] = ep_detail["title"]
+                if ep_detail.get("overview"):
+                    out_ep["overview"] = ep_detail["overview"]
+                if ep_detail.get("backdropUrl"):
+                    out_ep["backdropUrl"] = ep_detail["backdropUrl"]
+                if ep_detail.get("communityRating") is not None:
+                    out_ep["communityRating"] = ep_detail["communityRating"]
+                if ep_detail.get("releaseYear"):
+                    out_ep["releaseYear"] = ep_detail["releaseYear"]
+                if ep_detail.get("providerName"):
+                    out_ep["providerName"] = ep_detail["providerName"]
+            meta = out_ep
 
         with self.lock:
             self.metadata_cache[cache_key] = meta
@@ -763,13 +1252,12 @@ class LinuxHostStore:
         tmdb_id: str = "",
     ) -> Tuple[bool, List[dict]]:
         tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
-        if not tmdb_key and not omdb_key:
-            return False, []
-
         clean_title = (title or "").strip()
         clean_imdb = (imdb_id or "").strip()
         clean_tmdb = (tmdb_id or "").strip()
-        is_series = media_type.lower() in ("tv", "series", "episode")
+        mlower = media_type.lower()
+        is_game = mlower in ("game", "videogame")
+        is_series = (not is_game) and (mlower in ("tv", "series", "episode"))
         results: List[dict] = []
         seen_keys: set = set()
 
@@ -788,7 +1276,19 @@ class LinuxHostStore:
         if not clean_title:
             return True, []
 
-        if tmdb_key:
+        # Always include zero-key IMDb matches first/alongside private providers
+        imdb_cands = self._search_imdb_suggestions(
+            clean_title,
+            media_type="game" if is_game else ("tv" if is_series else "movie"),
+            year=year,
+        )
+        for ic in imdb_cands:
+            iid = str(ic.get("imdbId") or "")
+            if iid and f"imdb:{iid}" not in seen_keys:
+                seen_keys.add(f"imdb:{iid}")
+                results.append(ic)
+
+        if tmdb_key and not is_game:
             ep = "search/tv" if is_series else "search/movie"
             yq = f"&{'first_air_date_year' if is_series else 'year'}={year}" if year else ""
             res = _http_get_json_safe(
@@ -832,7 +1332,7 @@ class LinuxHostStore:
                 )
 
         if omdb_key:
-            otype = "series" if is_series else "movie"
+            otype = "game" if is_game else ("series" if is_series else "movie")
             yq = f"&y={year}" if year else ""
             search_res = _http_get_json_safe(
                 f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&s={quote(clean_title)}&type={otype}{yq}"
@@ -852,13 +1352,15 @@ class LinuxHostStore:
                 elif poster.lower().startswith("http://"):
                     poster = "https://" + poster[7:]
                 yr_raw = str(cand.get("Year") or "")[:4]
+                raw_t = str(cand.get("Type", "")).lower()
+                mapped_omdb_t = "GAME" if raw_t == "game" else ("SERIES" if raw_t == "series" else "MOVIE")
                 results.append(
                     {
                         "tmdbId": "",
                         "imdbId": iid,
                         "title": str(cand.get("Title") or "").strip(),
                         "releaseYear": int(yr_raw) if yr_raw.isdigit() else None,
-                        "mediaType": "SERIES" if str(cand.get("Type", "")).lower() == "series" else "MOVIE",
+                        "mediaType": mapped_omdb_t,
                         "overview": "",
                         "posterUrl": poster,
                         "backdropUrl": "",
@@ -958,9 +1460,10 @@ class LinuxHostStore:
         yr = clean(res.get("Year"))[:4]
         rt = clean(res.get("imdbRating"))
         raw_type = clean(res.get("Type")).lower()
+        mapped_t = "GAME" if raw_type == "game" else ("SERIES" if raw_type == "series" else ("EPISODE" if raw_type == "episode" else "MOVIE"))
         return {
             "title": clean(res.get("Title")),
-            "mediaType": "SERIES" if raw_type == "series" else "MOVIE",
+            "mediaType": mapped_t,
             "posterUrl": poster,
             "backdropUrl": "",
             "overview": clean(res.get("Plot")),
@@ -985,8 +1488,9 @@ class LinuxHostStore:
         title: str,
         year: Optional[int],
         is_series: bool,
+        media_kind: Optional[str] = None,
     ) -> Optional[dict]:
-        otype = "series" if is_series else "movie"
+        otype = media_kind if media_kind else ("series" if is_series else "movie")
         yq = f"&y={year}" if year else ""
         res = _http_get_json_safe(
             f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&t={quote(title)}&type={otype}{yq}&plot=full"
@@ -1015,11 +1519,13 @@ class LinuxHostStore:
         if not force and existing.get("isManualOverride"):
             return True, existing
 
-        query_title, query_year, is_series = _parse_media_query(entry)
+        query_title, query_year, query_kind = _parse_media_query(entry)
         configured, meta = self.lookup_metadata(
             query_title,
             query_year,
-            "tv" if is_series else "movie",
+            query_kind,
+            season=entry.get("seasonNumber"),
+            episode=entry.get("episodeNumber"),
         )
         if not configured:
             return False, None
@@ -1027,10 +1533,10 @@ class LinuxHostStore:
             return True, None
 
         saved = dict(meta)
-        # Keep episode title when item is an episode (override mostly affects series/movie info)
         if entry.get("mediaType") == "EPISODE":
-            saved["title"] = entry.get("title", "")
             saved["mediaType"] = "EPISODE"
+            if not saved.get("title"):
+                saved["title"] = entry.get("title", "")
         saved["isManualOverride"] = False
         saved["updatedAt"] = int(time.time() * 1000)
 
@@ -1040,8 +1546,6 @@ class LinuxHostStore:
         return True, saved
 
     def trigger_background_enrichment(self, force: bool = False) -> None:
-        if not self.has_metadata_keys():
-            return
         with self.lock:
             if self._enrich_thread is not None and self._enrich_thread.is_alive():
                 return
@@ -1057,16 +1561,16 @@ class LinuxHostStore:
                 existing = meta_snapshot.get(iid) or {}
                 if existing.get("isManualOverride"):
                     continue
-                if not force and (existing.get("posterUrl") or existing.get("overview")):
+                if not force and (existing.get("posterUrl") and (entry.get("mediaType") != "EPISODE" or existing.get("title"))):
                     continue
                 configured, matched = self.enrich_item_metadata(iid, force=force)
                 if not configured:
                     break
                 if matched:
                     updated_count += 1
-                time.sleep(0.18)
+                time.sleep(0.15)
             if updated_count > 0:
-                self.log_event(f"Auto-matched TMDb/OMDb metadata for {updated_count} titles")
+                self.log_event(f"Auto-matched IMDb/TMDb/OMDb metadata for {updated_count} titles")
 
         t = threading.Thread(target=worker, daemon=True)
         with self.lock:
@@ -1083,19 +1587,22 @@ class LinuxHostStore:
         # If candidate only has tmdbId / imdbId (from search preview), fetch full details first
         if payload.get("fetchFullDetails") and (payload.get("tmdbId") or payload.get("imdbId")):
             mtype = str(payload.get("mediaType") or entry.get("mediaType") or "MOVIE")
+            kind_str = "game" if mtype.upper() == "GAME" else ("tv" if mtype.upper() in ("SERIES", "EPISODE", "TV") else "movie")
             ok, full = self.lookup_metadata(
                 str(payload.get("title") or entry.get("title") or ""),
                 payload.get("releaseYear"),
-                "tv" if mtype.upper() in ("SERIES", "EPISODE", "TV") else "movie",
+                kind_str,
                 tmdb_id=str(payload.get("tmdbId") or ""),
                 imdb_id=str(payload.get("imdbId") or ""),
+                season=entry.get("seasonNumber"),
+                episode=entry.get("episodeNumber"),
             )
             if ok and full:
                 merged_payload = dict(full)
-                # Preserve user type if EPISODE
                 if entry.get("mediaType") == "EPISODE":
-                    merged_payload["title"] = entry.get("title", "")
                     merged_payload["mediaType"] = "EPISODE"
+                    if not merged_payload.get("title"):
+                        merged_payload["title"] = entry.get("title", "")
                 payload = merged_payload
 
         def as_str_list(val: object) -> List[str]:
@@ -1123,6 +1630,8 @@ class LinuxHostStore:
             "mediaType": str(payload.get("mediaType") or existing.get("mediaType") or entry.get("mediaType") or "").strip(),
             "posterUrl": str(payload.get("posterUrl") if "posterUrl" in payload else existing.get("posterUrl") or "").strip(),
             "backdropUrl": str(payload.get("backdropUrl") if "backdropUrl" in payload else existing.get("backdropUrl") or "").strip(),
+            "seriesPosterUrl": str(payload.get("seriesPosterUrl") if "seriesPosterUrl" in payload else existing.get("seriesPosterUrl") or "").strip(),
+            "seriesOverview": str(payload.get("seriesOverview") if "seriesOverview" in payload else existing.get("seriesOverview") or "").strip(),
             "overview": str(payload.get("overview") if "overview" in payload else existing.get("overview") or "").strip(),
             "releaseYear": yr_val if yr_val is not None else existing.get("releaseYear"),
             "communityRating": rt_val if rt_val is not None else existing.get("communityRating"),
@@ -1149,13 +1658,28 @@ class LinuxHostStore:
                 return None
             self.metadata_by_id.pop(item_id, None)
             self._save_state()
-        if self.has_metadata_keys() and entry.get("mediaType") != "AUDIO":
+        if entry.get("mediaType") != "AUDIO":
             _, fresh = self.enrich_item_metadata(item_id, force=True)
             return fresh
         return None
 
     def build_public_items(self) -> List[dict]:
         with self.lock:
+            # Map seriesName -> shared show poster / overview so episodes share show art seamlessly
+            series_poster_map: Dict[str, str] = {}
+            series_overview_map: Dict[str, str] = {}
+            for e in self.catalog:
+                sn = (e.get("seriesName") or "").strip().lower()
+                if not sn:
+                    continue
+                m = self.metadata_by_id.get(e["id"], {})
+                sp = (m.get("seriesPosterUrl") or m.get("posterUrl") or e.get("posterUrl") or "").strip()
+                so = (m.get("seriesOverview") or "").strip()
+                if sp and sn not in series_poster_map:
+                    series_poster_map[sn] = sp
+                if so and sn not in series_overview_map:
+                    series_overview_map[sn] = so
+
             items = []
             for entry in self.catalog:
                 prog = self.progress.get(entry["id"], {})
@@ -1168,7 +1692,7 @@ class LinuxHostStore:
                 if meta:
                     if meta.get("title"):
                         item_out["title"] = meta["title"]
-                    if meta.get("mediaType") and meta["mediaType"] in ("MOVIE", "SERIES", "EPISODE", "VIDEO"):
+                    if meta.get("mediaType") and meta["mediaType"] in ("MOVIE", "SERIES", "EPISODE", "VIDEO", "GAME"):
                         item_out["mediaType"] = meta["mediaType"]
                     if meta.get("posterUrl"):
                         item_out["posterUrl"] = meta["posterUrl"]
@@ -1199,6 +1723,18 @@ class LinuxHostStore:
                     item_out["metadataProvider"] = ""
                     item_out["isMetadataManual"] = False
                     item_out["metadataUpdatedAt"] = 0
+
+                sn_key = (entry.get("seriesName") or "").strip().lower()
+                if sn_key:
+                    item_out["seriesPosterUrl"] = (
+                        (meta.get("seriesPosterUrl") if meta else "")
+                        or series_poster_map.get(sn_key, "")
+                        or item_out.get("posterUrl", "")
+                    )
+                    if not item_out.get("posterUrl") and item_out["seriesPosterUrl"]:
+                        item_out["posterUrl"] = item_out["seriesPosterUrl"]
+                    if (meta and meta.get("seriesOverview")) or series_overview_map.get(sn_key):
+                        item_out["seriesOverview"] = (meta.get("seriesOverview") if meta else "") or series_overview_map.get(sn_key, "")
 
                 item_out["originalTitle"] = entry.get("title", "")
                 item_out["durationMs"] = prog.get("durationMs") or entry.get("durationMs", 0)
@@ -1680,6 +2216,10 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             data_saver = (qs.get("dataSaver") or ["0"])[0] == "1"
             tmdb_id = (qs.get("tmdbId") or [""])[0].strip()
             imdb_id = (qs.get("imdbId") or [""])[0].strip()
+            season_raw = (qs.get("season") or [""])[0].strip()
+            ep_raw = (qs.get("episode") or [""])[0].strip()
+            season_val = int(season_raw) if season_raw.isdigit() else None
+            ep_val = int(ep_raw) if ep_raw.isdigit() else None
             configured, meta = self.store.lookup_metadata(
                 title,
                 year_val,
@@ -1687,6 +2227,8 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 data_saver=data_saver,
                 tmdb_id=tmdb_id or None,
                 imdb_id=imdb_id or None,
+                season=season_val,
+                episode=ep_val,
             )
             self._send_json(
                 200,
@@ -1736,7 +2278,6 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             lan_ips = get_lan_ipv4_addresses()
             lan_urls = [f"http://{ip}:{self.store.port}" for ip in lan_ips]
             primary_url = lan_urls[0] if lan_urls else f"http://127.0.0.1:{self.store.port}"
-            providers_configured = self.store.has_metadata_keys()
             tmdb_set, omdb_set = self.store.get_metadata_provider_status()
             upd_info = self.store.get_update_status()
             with self.store.lock:
@@ -1755,7 +2296,8 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "hostPlatform": "Linux",
                         "port": self.store.port,
                         "requiresPin": bool(self.store.pin),
-                        "metadataProvidersConfigured": providers_configured,
+                        "metadataProvidersConfigured": True,
+                        "imdbEnabled": True,
                         "tmdbConfigured": tmdb_set,
                         "omdbConfigured": omdb_set,
                         "quickCode": quick_code,
@@ -1957,9 +2499,6 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/host/metadata/enrich-all":
             payload = self._read_json_body()
             force = bool(payload.get("force", False))
-            if not self.store.has_metadata_keys():
-                self._send_json(400, {"ok": False, "error": "No TMDB/OMDb key configured in secrets.env"})
-                return
             self.store.trigger_background_enrichment(force=force)
             self._send_json(200, {"ok": True, "started": True})
             return

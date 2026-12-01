@@ -14,7 +14,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 @JsonClass(generateAdapter = true)
 data class HostMetadataPayload(
+    val title: String? = null,
     val posterUrl: String? = null,
+    val seriesPosterUrl: String? = null,
+    val seriesOverview: String? = null,
     val backdropUrl: String? = null,
     val overview: String? = null,
     val releaseYear: Int? = null,
@@ -41,7 +44,9 @@ interface LootStreamMetadataProxyApi {
         @Query("title") title: String,
         @Query("year") year: Int? = null,
         @Query("type") type: String = "movie",
-        @Query("dataSaver") dataSaver: Int = 0
+        @Query("dataSaver") dataSaver: Int = 0,
+        @Query("season") season: Int? = null,
+        @Query("episode") episode: Int? = null
     ): Response<HostMetadataLookupResponse>
 }
 

@@ -268,7 +268,9 @@ class ExampleUnitTest {
                 title: String,
                 year: Int?,
                 type: String,
-                dataSaver: Int
+                dataSaver: Int,
+                season: Int?,
+                episode: Int?
             ) = retrofit2.Response.success(
                 com.example.data.remote.HostMetadataLookupResponse(
                     providerConfigured = true,

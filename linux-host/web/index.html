@@ -43,6 +43,11 @@
           <span>Music</span>
           <span class="nav-count" id="count-music">0</span>
         </button>
+        <button class="nav-btn" data-view="games">
+          <span class="nav-icon">&#127918;</span>
+          <span>Games</span>
+          <span class="nav-count" id="count-games">0</span>
+        </button>
         <button class="nav-btn" data-view="host">
           <span class="nav-icon">&#9881;</span>
           <span>Host &amp; Folders</span>
@@ -237,6 +242,7 @@
               <select id="meta-search-type">
                 <option value="movie">Movie</option>
                 <option value="tv">TV Show</option>
+                <option value="game">Game</option>
               </select>
             </div>
             <div class="field-group" style="width:130px">
@@ -248,7 +254,7 @@
             <button class="btn-primary btn-pill" id="meta-run-search-btn">&#128269; Find Matches</button>
             <button class="btn-outline btn-pill btn-sm" id="meta-reset-auto-btn">&#8635; Reset Override &amp; Auto-Pick</button>
           </div>
-          <div id="meta-search-status" class="meta-status-text">Enter title or IMDb ID to browse TMDb/OMDb matches.</div>
+          <div id="meta-search-status" class="meta-status-text">Enter title or IMDb ID to browse IMDb / TMDb / OMDb matches.</div>
           <div id="meta-candidate-list" class="candidate-list"></div>
         </div>
 
@@ -269,6 +275,7 @@
                 <option value="MOVIE">Movie</option>
                 <option value="SERIES">TV Series</option>
                 <option value="EPISODE">TV Episode</option>
+                <option value="GAME">Game</option>
                 <option value="VIDEO">Video</option>
               </select>
             </div>

@@ -47,6 +47,7 @@ interface MediaItemDao {
     @Query(
         """
         UPDATE media_items SET
+            title = CASE WHEN :title != '' THEN :title ELSE title END,
             posterUrl = :posterUrl,
             backdropUrl = :backdropUrl,
             overview = :overview,
@@ -62,6 +63,7 @@ interface MediaItemDao {
     )
     suspend fun updateEnrichedMetadata(
         id: String,
+        title: String = "",
         posterUrl: String,
         backdropUrl: String,
         overview: String,

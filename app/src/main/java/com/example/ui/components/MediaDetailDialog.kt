@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +62,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
+import com.example.data.model.MediaType
 import com.example.data.model.WatchStatus
 import com.example.data.model.formatPlayerTimestamp
 import com.example.i18n.LocalAppLanguage
@@ -75,6 +77,7 @@ fun MediaDetailDialog(
     item: MediaItem,
     isRefreshingMetadata: Boolean = false,
     onRefreshMetadata: (() -> Unit)? = null,
+    onBrowseSeasons: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayClick: (Boolean) -> Unit,
     onToggleFavorite: () -> Unit,
@@ -369,6 +372,34 @@ fun MediaDetailDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (item.isWatchlist) s.actionInQueue else s.actionAddToQueue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    if (onBrowseSeasons != null &&
+                        (item.mediaType == MediaType.SERIES || item.mediaType == MediaType.EPISODE || !item.seriesName.isNullOrBlank())
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onBrowseSeasons,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_browse_seasons_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tv,
+                                contentDescription = "Browse Seasons",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val browseLabel = when (language) {
+                                com.example.i18n.AppLanguage.SPANISH -> "Explorar Temporadas y Episodios"
+                                com.example.i18n.AppLanguage.FRENCH -> "Parcourir Saisons & Épisodes"
+                                com.example.i18n.AppLanguage.ENGLISH -> "Browse Seasons & Episodes"
+                            }
+                            Text(browseLabel, fontWeight = FontWeight.SemiBold)
                         }
                     }
 

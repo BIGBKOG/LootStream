@@ -59,6 +59,7 @@ class MediaRepository(private val context: Context) {
     fun computeStats(items: List<MediaItem>, servers: List<HostServerConfig>): MediaLibraryStats {
         var movieCount = 0
         var seriesCount = 0
+        var gameCount = 0
         var audioCount = 0
         var videoCount = 0
         var streamUrlCount = 0
@@ -75,6 +76,7 @@ class MediaRepository(private val context: Context) {
             when (item.mediaType) {
                 MediaType.MOVIE -> movieCount++
                 MediaType.SERIES, MediaType.EPISODE -> seriesCount++
+                MediaType.GAME -> gameCount++
                 MediaType.AUDIO -> audioCount++
                 MediaType.VIDEO -> videoCount++
                 MediaType.LIVE_STREAM, MediaType.ALL -> videoCount++
@@ -101,6 +103,7 @@ class MediaRepository(private val context: Context) {
             totalItems = items.size,
             movieCount = movieCount,
             seriesCount = seriesCount,
+            gameCount = gameCount,
             audioCount = audioCount,
             videoCount = videoCount,
             streamUrlCount = streamUrlCount,
@@ -196,6 +199,7 @@ class MediaRepository(private val context: Context) {
                 val keepPrevEnriched = !hostHasNewerMeta && prev != null && prev.metadataFetchedAt > 0L
                 MediaItemEntity.fromDomain(
                     item.copy(
+                        title = if (keepPrevEnriched && prev!!.title.isNotBlank()) prev.title else item.title,
                         posterUrl = if (keepPrevEnriched && prev!!.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
                         backdropUrl = if (keepPrevEnriched && prev!!.backdropUrl.isNotBlank()) prev.backdropUrl else item.backdropUrl.ifBlank { prev?.backdropUrl.orEmpty() },
                         overview = if (keepPrevEnriched && prev!!.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
@@ -330,32 +334,49 @@ class MediaRepository(private val context: Context) {
                     thumbPath = Uri.fromFile(thumbFile).toString()
                 }
 
-                val mediaType = if (isAudio) MediaType.AUDIO else MediaType.VIDEO
-                val title = metaTitle.ifBlank { cleanFileTitle }
+                val rawTitle = metaTitle.ifBlank { cleanFileTitle }
+                val stableId = "local_${uri.toString().hashCode().toUInt()}"
+                val baseItem = MediaItem(
+                    id = stableId,
+                    title = rawTitle,
+                    subtitle = "",
+                    overview = if (displayName.isNotBlank()) "Imported from device: $displayName" else "Local device media file",
+                    mediaType = if (isAudio) MediaType.AUDIO else MediaType.VIDEO,
+                    sourceType = MediaSourceType.LOCAL,
+                    streamUrl = uri.toString(),
+                    posterUrl = thumbPath,
+                    durationMs = durationMs,
+                    codecBadge = codecBadge,
+                    addedAt = System.currentTimeMillis(),
+                    fileSizeBytes = sizeBytes
+                )
+                val parsed = if (!isAudio) MediaTitleParser.parse(baseItem) else null
+                val mediaType = when {
+                    isAudio -> MediaType.AUDIO
+                    parsed?.isGame == true -> MediaType.GAME
+                    parsed?.seasonNumber != null && parsed.episodeNumber != null -> MediaType.EPISODE
+                    else -> MediaType.VIDEO
+                }
                 val subtitle = when {
                     isAudio -> listOf(artist, album).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Device Audio" }
+                    mediaType == MediaType.EPISODE && parsed != null -> {
+                        val sxe = String.format(java.util.Locale.US, "S%02dE%02d", parsed.seasonNumber, parsed.episodeNumber)
+                        listOfNotNull(parsed.extractedSeriesName, sxe, codecBadge.takeIf { it.isNotBlank() }).joinToString(" • ")
+                    }
                     else -> listOfNotNull(
                         codecBadge.takeIf { it.isNotBlank() },
                         "Device Storage"
                     ).joinToString(" • ")
                 }
 
-                val stableId = "local_${uri.toString().hashCode().toUInt()}"
                 imported.add(
                     MediaItemEntity.fromDomain(
-                        MediaItem(
-                            id = stableId,
-                            title = title,
-                            subtitle = subtitle,
-                            overview = if (displayName.isNotBlank()) "Imported from device: $displayName" else "Local device media file",
+                        baseItem.copy(
                             mediaType = mediaType,
-                            sourceType = MediaSourceType.LOCAL,
-                            streamUrl = uri.toString(),
-                            posterUrl = thumbPath,
-                            durationMs = durationMs,
-                            codecBadge = codecBadge,
-                            addedAt = System.currentTimeMillis(),
-                            fileSizeBytes = sizeBytes
+                            subtitle = subtitle,
+                            seriesName = if (mediaType == MediaType.EPISODE) parsed?.extractedSeriesName else null,
+                            seasonNumber = if (mediaType == MediaType.EPISODE) parsed?.seasonNumber else null,
+                            episodeNumber = if (mediaType == MediaType.EPISODE) parsed?.episodeNumber else null
                         )
                     )
                 )
@@ -516,15 +537,6 @@ class MediaRepository(private val context: Context) {
         forceAll: Boolean = false
     ): MetadataEnrichmentResult = withContext(Dispatchers.IO) {
         val activeHosts = serverDao.getAllOnce().map { it.toDomain() }.filter { it.isActive }
-        if (activeHosts.isEmpty()) {
-            return@withContext MetadataEnrichmentResult(
-                updatedCount = 0,
-                hostConnected = false,
-                providerConfigured = false,
-                attemptedCount = 0
-            )
-        }
-
         val candidates = itemDao.getAllOnce()
             .map { it.toDomain() }
             .filter { metadataEnricher.needsEnrichment(it, forceRefresh = forceAll) }
@@ -538,7 +550,6 @@ class MediaRepository(private val context: Context) {
             )
         }
 
-        val anyConfigured = java.util.concurrent.atomic.AtomicBoolean(false)
         val semaphore = Semaphore(3)
         val updates = coroutineScope {
             candidates.map { item ->
@@ -550,9 +561,6 @@ class MediaRepository(private val context: Context) {
                             dataSaverMode = dataSaverMode,
                             bypassCache = forceAll
                         )
-                        if (outcome.anyHostProviderConfigured) {
-                            anyConfigured.set(true)
-                        }
                         val fetched = outcome.metadata ?: return@withPermit false
                         val enriched = MediaMetadataEnricher.applyToItem(
                             item = item,
@@ -561,6 +569,7 @@ class MediaRepository(private val context: Context) {
                         )
                         itemDao.updateEnrichedMetadata(
                             id = enriched.id,
+                            title = enriched.title,
                             posterUrl = enriched.posterUrl,
                             backdropUrl = enriched.backdropUrl,
                             overview = enriched.overview,
@@ -581,7 +590,7 @@ class MediaRepository(private val context: Context) {
         MetadataEnrichmentResult(
             updatedCount = updates.count { it },
             hostConnected = true,
-            providerConfigured = anyConfigured.get(),
+            providerConfigured = true,
             attemptedCount = candidates.size
         )
     }
@@ -593,9 +602,6 @@ class MediaRepository(private val context: Context) {
     ): Result<MediaItem> = withContext(Dispatchers.IO) {
         runCatching {
             val activeHosts = serverDao.getAllOnce().map { it.toDomain() }.filter { it.isActive }
-            if (activeHosts.isEmpty()) {
-                error("Connect your Windows or Linux LootStream Host to fetch posters, plots, and cast privately.")
-            }
             val current = itemDao.getById(itemId)?.toDomain() ?: error("Media item not found")
             val outcome = metadataEnricher.fetchMetadataForItem(
                 item = current,
@@ -603,16 +609,9 @@ class MediaRepository(private val context: Context) {
                 dataSaverMode = dataSaverMode,
                 bypassCache = forceRefresh
             )
-            val fetched = outcome.metadata ?: run {
-                when {
-                    !outcome.anyHostReached ->
-                        error("Could not reach your LootStream Host on Wi-Fi.")
-                    !outcome.anyHostProviderConfigured ->
-                        error("Set TMDB_API_KEY or OMDB_API_KEY privately on your LootStream Host PC to fetch posters, plots, and cast.")
-                    else ->
-                        error("No TMDb or OMDb match found for \"${MediaTitleParser.parse(current).cleanTitle}\"")
-                }
-            }
+            val fetched = outcome.metadata ?: error(
+                "No IMDb, TMDb, or OMDb match found for \"${MediaTitleParser.parse(current).cleanTitle}\""
+            )
 
             val enriched = MediaMetadataEnricher.applyToItem(
                 item = current,
@@ -621,6 +620,7 @@ class MediaRepository(private val context: Context) {
             )
             itemDao.updateEnrichedMetadata(
                 id = enriched.id,
+                title = enriched.title,
                 posterUrl = enriched.posterUrl,
                 backdropUrl = enriched.backdropUrl,
                 overview = enriched.overview,

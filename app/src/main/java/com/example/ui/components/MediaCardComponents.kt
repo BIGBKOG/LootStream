@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistAddCheck
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
@@ -72,6 +73,7 @@ import java.util.Locale
 fun mediaTypeIcon(type: MediaType): ImageVector = when (type) {
     MediaType.AUDIO -> Icons.Default.MusicNote
     MediaType.SERIES, MediaType.EPISODE -> Icons.Default.Tv
+    MediaType.GAME -> Icons.Default.SportsEsports
     MediaType.LIVE_STREAM -> Icons.Default.LiveTv
     else -> Icons.Default.Movie
 }

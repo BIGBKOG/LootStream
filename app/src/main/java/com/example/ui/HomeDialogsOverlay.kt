@@ -114,6 +114,10 @@ internal fun HomeDialogsOverlay(
             item = item,
             isRefreshingMetadata = enrichingItemId == item.id,
             onRefreshMetadata = { viewModel.refreshItemMetadata(item) },
+            onBrowseSeasons = {
+                viewModel.dismissMediaDetail()
+                viewModel.openShowSeasons(item)
+            },
             onDismiss = { viewModel.dismissMediaDetail() },
             onPlayClick = { fromBeginning ->
                 viewModel.dismissMediaDetail()

@@ -133,7 +133,7 @@ fun AddStreamUrlDialog(
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(MediaType.VIDEO, MediaType.MOVIE, MediaType.AUDIO, MediaType.LIVE_STREAM).forEach { type ->
+                    listOf(MediaType.VIDEO, MediaType.MOVIE, MediaType.SERIES, MediaType.GAME, MediaType.AUDIO, MediaType.LIVE_STREAM).forEach { type ->
                         FilterChip(
                             selected = selectedType == type,
                             onClick = { selectedType = type },

@@ -55,6 +55,7 @@ fun MediaType.localizedLabel(language: AppLanguage): String = when (language) {
         MediaType.EPISODE -> "Episodios"
         MediaType.VIDEO -> "Videos"
         MediaType.AUDIO -> "Audio"
+        MediaType.GAME -> "Juegos"
         MediaType.LIVE_STREAM -> "Streams"
     }
     AppLanguage.FRENCH -> when (this) {
@@ -64,6 +65,7 @@ fun MediaType.localizedLabel(language: AppLanguage): String = when (language) {
         MediaType.EPISODE -> "Épisodes"
         MediaType.VIDEO -> "Vidéos"
         MediaType.AUDIO -> "Audio"
+        MediaType.GAME -> "Jeux"
         MediaType.LIVE_STREAM -> "Flux"
     }
 }

@@ -59,6 +59,37 @@ jobs:
           $outExe = Join-Path $PWD "windows-host\LootStreamHost-Setup.exe"
           if (Test-Path $outExe) { Remove-Item $outExe -Force }
 
+          $wpfDir = Join-Path $fxDir "WPF"
+          $extraRefDirs = @($fxDir, $wpfDir)
+          $wpfRefs = @()
+          foreach ($dllName in @(
+            "System.Xaml.dll",
+            "WindowsBase.dll",
+            "PresentationCore.dll",
+            "PresentationFramework.dll",
+            "WindowsFormsIntegration.dll"
+          )) {
+            $foundDll = $null
+            foreach ($dir in $extraRefDirs) {
+              $cand = Join-Path $dir $dllName
+              if (Test-Path $cand) {
+                $foundDll = $cand
+                break
+              }
+            }
+            if (-not $foundDll) {
+              $refAsmRoot = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework"
+              if (Test-Path $refAsmRoot) {
+                $foundObj = Get-ChildItem -Path $refAsmRoot -Filter $dllName -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+                if ($foundObj) { $foundDll = $foundObj.FullName }
+              }
+            }
+            if (-not $foundDll) {
+              throw "Could not locate required WPF reference assembly: $dllName"
+            }
+            $wpfRefs += "/reference:$foundDll"
+          }
+
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $cscArgs = @(
             "/nologo",
@@ -67,12 +98,14 @@ jobs:
             "/utf8output",
             "/codepage:65001",
             "/lib:$fxDir",
+            "/lib:$wpfDir",
             "/out:$outExe",
             "/reference:System.dll",
             "/reference:System.Core.dll",
             "/reference:System.Web.Extensions.dll",
             "/reference:System.Windows.Forms.dll",
-            "/reference:System.Drawing.dll",
+            "/reference:System.Drawing.dll"
+          ) + $wpfRefs + @(
             "/resource:linux-host\web\index.html,index.html",
             "/resource:linux-host\web\styles.css,styles.css",
             "/resource:linux-host\web\app.js,app.js",

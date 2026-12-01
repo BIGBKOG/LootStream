@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -16,6 +17,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
 namespace LootStreamHost
@@ -32,6 +34,8 @@ namespace LootStreamHost
         public string MediaType { get; set; }
         public string PosterUrl { get; set; }
         public string BackdropUrl { get; set; }
+        public string SeriesPosterUrl { get; set; }
+        public string SeriesOverview { get; set; }
         public string Overview { get; set; }
         public int? ReleaseYear { get; set; }
         public double? CommunityRating { get; set; }
@@ -1195,13 +1199,21 @@ namespace LootStreamHost
         public Color BorderColor { get; set; }
         public int BorderWidth { get; set; }
         public bool ClipToRoundedRegion { get; set; }
+        public Color GradientTopColor { get; set; }
+        public Color GradientBottomColor { get; set; }
+        public Color TopAccentColor { get; set; }
+        public int TopAccentHeight { get; set; }
 
         public RoundedPanel()
         {
             CornerRadius = 18;
-            BorderColor = Color.FromArgb(38, 52, 82);
+            BorderColor = Color.FromArgb(44, 62, 98);
             BorderWidth = 1;
             ClipToRoundedRegion = false;
+            GradientTopColor = Color.Transparent;
+            GradientBottomColor = Color.Transparent;
+            TopAccentColor = Color.Transparent;
+            TopAccentHeight = 3;
             this.DoubleBuffered = true;
             this.ResizeRedraw = true;
         }
@@ -1214,7 +1226,8 @@ namespace LootStreamHost
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(8, 12, 21);
+            Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(7, 11, 20);
+            if (parentBg == Color.Transparent) parentBg = Color.FromArgb(17, 25, 43);
             using (SolidBrush outerBrush = new SolidBrush(parentBg))
             {
                 e.Graphics.FillRectangle(outerBrush, this.ClientRectangle);
@@ -1224,10 +1237,36 @@ namespace LootStreamHost
             Rectangle rect = new Rectangle(0, 0, this.Width - 1, this.Height - 1);
             using (GraphicsPath path = CyberShape.CreateRoundedRect(rect, CornerRadius))
             {
-                using (SolidBrush fillBrush = new SolidBrush(this.BackColor))
+                if (GradientTopColor != Color.Transparent && GradientBottomColor != Color.Transparent)
                 {
-                    e.Graphics.FillPath(fillBrush, path);
+                    using (LinearGradientBrush grad = new LinearGradientBrush(rect, GradientTopColor, GradientBottomColor, LinearGradientMode.Vertical))
+                    {
+                        e.Graphics.FillPath(grad, path);
+                    }
                 }
+                else
+                {
+                    using (SolidBrush fillBrush = new SolidBrush(this.BackColor))
+                    {
+                        e.Graphics.FillPath(fillBrush, path);
+                    }
+                }
+
+                if (TopAccentColor != Color.Transparent && TopAccentHeight > 0)
+                {
+                    GraphicsState saved = e.Graphics.Save();
+                    e.Graphics.SetClip(path);
+                    using (SolidBrush accentBr = new SolidBrush(TopAccentColor))
+                    {
+                        e.Graphics.FillRectangle(accentBr, 0, 0, this.Width, TopAccentHeight);
+                    }
+                    using (Pen sheenPen = new Pen(Color.FromArgb(30, 255, 255, 255), 1f))
+                    {
+                        e.Graphics.DrawLine(sheenPen, 0, TopAccentHeight, this.Width, TopAccentHeight);
+                    }
+                    e.Graphics.Restore(saved);
+                }
+
                 if (BorderWidth > 0 && BorderColor != Color.Transparent)
                 {
                     using (Pen borderPen = new Pen(BorderColor, (float)BorderWidth))
@@ -1246,16 +1285,32 @@ namespace LootStreamHost
         public int CornerRadius { get; set; }
         public Color PillBorderColor { get; set; }
         public bool LeftAlignedText { get; set; }
+        public Color GradientStartColor { get; set; }
+        public Color GradientEndColor { get; set; }
+        public float BorderThickness { get; set; }
 
         public CyberPillButton()
         {
             CornerRadius = 16;
             PillBorderColor = Color.Transparent;
             LeftAlignedText = false;
+            GradientStartColor = Color.Transparent;
+            GradientEndColor = Color.Transparent;
+            BorderThickness = 1.2f;
             this.FlatStyle = FlatStyle.Flat;
             this.FlatAppearance.BorderSize = 0;
             this.Cursor = Cursors.Hand;
             this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        private static Color BrightenColor(Color c, int delta)
+        {
+            return Color.FromArgb(
+                c.A,
+                Math.Min(255, c.R + delta),
+                Math.Min(255, c.G + delta),
+                Math.Min(255, c.B + delta)
+            );
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -1281,34 +1336,60 @@ namespace LootStreamHost
         protected override void OnPaint(PaintEventArgs pevent)
         {
             Graphics g = pevent.Graphics;
-            Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(17, 24, 39);
+            Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(17, 25, 43);
+            if (parentBg == Color.Transparent) parentBg = Color.FromArgb(17, 25, 43);
             using (SolidBrush parentBr = new SolidBrush(parentBg))
             {
                 g.FillRectangle(parentBr, this.ClientRectangle);
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            Color fill = this.BackColor;
-            if (_isHovered && this.Enabled)
-            {
-                int r = Math.Min(255, fill.R + 18);
-                int gr = Math.Min(255, fill.G + 20);
-                int b = Math.Min(255, fill.B + 26);
-                fill = Color.FromArgb(fill.A, r, gr, b);
-            }
-
             Rectangle rect = new Rectangle(0, 0, Math.Max(2, this.Width - 1), Math.Max(2, this.Height - 1));
             using (GraphicsPath path = CyberShape.CreateRoundedRect(rect, CornerRadius))
             {
-                using (SolidBrush br = new SolidBrush(fill))
+                if (GradientStartColor != Color.Transparent && GradientEndColor != Color.Transparent)
                 {
-                    g.FillPath(br, path);
+                    Color gStart = (_isHovered && this.Enabled) ? BrightenColor(GradientStartColor, 20) : GradientStartColor;
+                    Color gEnd = (_isHovered && this.Enabled) ? BrightenColor(GradientEndColor, 20) : GradientEndColor;
+                    using (LinearGradientBrush grad = new LinearGradientBrush(rect, gStart, gEnd, LinearGradientMode.Horizontal))
+                    {
+                        g.FillPath(grad, path);
+                    }
                 }
+                else
+                {
+                    Color fill = this.BackColor;
+                    if (_isHovered && this.Enabled)
+                    {
+                        fill = BrightenColor(fill, 20);
+                    }
+                    using (SolidBrush br = new SolidBrush(fill))
+                    {
+                        g.FillPath(br, path);
+                    }
+                }
+
+                GraphicsState saved = g.Save();
+                g.SetClip(path);
+                using (SolidBrush topGlow = new SolidBrush(Color.FromArgb(20, 255, 255, 255)))
+                {
+                    g.FillRectangle(topGlow, 0, 0, this.Width, Math.Max(2, this.Height / 2));
+                }
+                g.Restore(saved);
+
                 if (PillBorderColor != Color.Transparent)
                 {
-                    using (Pen pen = new Pen(PillBorderColor, 1f))
+                    float w = (_isHovered && this.Enabled) ? Math.Max(1.8f, BorderThickness) : BorderThickness;
+                    using (Pen pen = new Pen(PillBorderColor, w))
                     {
                         g.DrawPath(pen, path);
+                    }
+                }
+                else if (_isHovered && this.Enabled)
+                {
+                    using (Pen hoverPen = new Pen(Color.FromArgb(130, 0, 229, 255), 1.3f))
+                    {
+                        g.DrawPath(hoverPen, path);
                     }
                 }
             }
@@ -1382,14 +1463,39 @@ namespace LootStreamHost
     {
         private object _ocx;
         private bool _initFailed;
+        private double _pendingResumeSec;
+        private string _lastError = "";
 
         public bool IsAvailable
         {
             get { return !_initFailed; }
         }
 
+        public string LastError
+        {
+            get { return _lastError ?? ""; }
+        }
+
         public WmpPlayerHost() : base("6bf52a52-394a-11d3-b153-00c04f79faa6")
         {
+        }
+
+        private void SafeConfigureOcx(object ocx)
+        {
+            if (ocx == null) return;
+            try { SetProp(ocx, "uiMode", "none"); } catch { }
+            try { SetProp(ocx, "stretchToFit", true); } catch { }
+            try { SetProp(ocx, "enableContextMenu", false); } catch { }
+            try
+            {
+                object settings = GetProp(ocx, "settings");
+                if (settings != null)
+                {
+                    try { SetProp(settings, "autoStart", true); } catch { }
+                    try { SetProp(settings, "volume", 85); } catch { }
+                }
+            }
+            catch { }
         }
 
         protected override void AttachInterfaces()
@@ -1399,19 +1505,13 @@ namespace LootStreamHost
                 _ocx = this.GetOcx();
                 if (_ocx != null)
                 {
-                    SetProp(_ocx, "uiMode", "none");
-                    SetProp(_ocx, "stretchToFit", true);
-                    SetProp(_ocx, "enableContextMenu", false);
-                    object settings = GetProp(_ocx, "settings");
-                    if (settings != null)
-                    {
-                        SetProp(settings, "autoStart", true);
-                        SetProp(settings, "volume", 85);
-                    }
+                    _initFailed = false;
+                    SafeConfigureOcx(_ocx);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                _lastError = ex.Message;
                 _initFailed = true;
             }
         }
@@ -1422,17 +1522,24 @@ namespace LootStreamHost
             {
                 try
                 {
-                    if (!this.IsHandleCreated) this.CreateControl();
+                    if (!this.IsHandleCreated)
+                    {
+                        this.CreateControl();
+                    }
                     _ocx = this.GetOcx();
                     if (_ocx != null)
                     {
-                        SetProp(_ocx, "uiMode", "none");
-                        SetProp(_ocx, "stretchToFit", true);
-                        SetProp(_ocx, "enableContextMenu", false);
+                        SafeConfigureOcx(_ocx);
+                    }
+                    else
+                    {
+                        _initFailed = true;
+                        _lastError = "Windows Media Player ActiveX host returned null OCX.";
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    _lastError = ex.Message;
                     _initFailed = true;
                 }
             }
@@ -1442,21 +1549,23 @@ namespace LootStreamHost
         {
             try
             {
+                _pendingResumeSec = (resumeSeconds > 2.0) ? resumeSeconds : 0.0;
                 EnsureOcx();
                 if (_ocx == null) return false;
-                object settings = GetProp(_ocx, "settings");
-                if (settings != null) SetProp(settings, "autoStart", true);
-                SetProp(_ocx, "URL", filePath);
-                if (resumeSeconds > 2.0)
+                try
                 {
-                    object controls = GetProp(_ocx, "controls");
-                    if (controls != null) SetProp(controls, "currentPosition", resumeSeconds);
+                    object settings = GetProp(_ocx, "settings");
+                    if (settings != null) SetProp(settings, "autoStart", true);
                 }
+                catch { }
+                SetProp(_ocx, "URL", filePath);
                 Play();
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                _lastError = ex.Message;
+                _pendingResumeSec = 0.0;
                 return false;
             }
         }
@@ -1487,6 +1596,7 @@ namespace LootStreamHost
 
         public void StopPlayback()
         {
+            _pendingResumeSec = 0.0;
             try
             {
                 if (_ocx == null) return;
@@ -1554,6 +1664,13 @@ namespace LootStreamHost
                     object dur = GetProp(media, "duration");
                     if (dur != null) durationSec = Convert.ToDouble(dur);
                 }
+                if (_pendingResumeSec > 2.0 && playState == 3 && durationSec > 0.0 && _pendingResumeSec < durationSec - 2.0)
+                {
+                    double jumpTo = _pendingResumeSec;
+                    _pendingResumeSec = 0.0;
+                    SeekToSeconds(jumpTo);
+                    positionSec = jumpTo;
+                }
             }
             catch { }
         }
@@ -1574,11 +1691,220 @@ namespace LootStreamHost
         }
     }
 
+    internal sealed class WpfMediaPlayerHost : Control
+    {
+        private readonly ElementHost _host;
+        private readonly System.Windows.Controls.MediaElement _media;
+        private bool _initFailed;
+        private bool _isOpened;
+        private bool _isPlaying;
+        private bool _isPaused;
+        private bool _isEnded;
+        private double _pendingResumeSec;
+        private string _lastError = "";
+
+        public event Action<string> MediaFailedOccurred;
+
+        public bool IsAvailable
+        {
+            get { return !_initFailed && _media != null; }
+        }
+
+        public string LastError
+        {
+            get { return _lastError ?? ""; }
+        }
+
+        public WpfMediaPlayerHost()
+        {
+            this.BackColor = Color.Black;
+            try
+            {
+                _host = new ElementHost();
+                _host.Dock = DockStyle.Fill;
+                _host.BackColor = Color.Black;
+
+                _media = new System.Windows.Controls.MediaElement();
+                _media.LoadedBehavior = System.Windows.Controls.MediaState.Manual;
+                _media.UnloadedBehavior = System.Windows.Controls.MediaState.Manual;
+                _media.ScrubbingEnabled = true;
+                _media.Stretch = System.Windows.Media.Stretch.Uniform;
+                _media.Volume = 0.85;
+                _media.IsMuted = false;
+
+                _media.MediaOpened += delegate(object sender, System.Windows.RoutedEventArgs e)
+                {
+                    _isOpened = true;
+                    _initFailed = false;
+                    if (_pendingResumeSec > 2.0)
+                    {
+                        double jump = _pendingResumeSec;
+                        _pendingResumeSec = 0.0;
+                        try
+                        {
+                            if (_media.NaturalDuration.HasTimeSpan && jump < _media.NaturalDuration.TimeSpan.TotalSeconds - 2.0)
+                            {
+                                _media.Position = TimeSpan.FromSeconds(jump);
+                            }
+                        }
+                        catch { }
+                    }
+                };
+
+                _media.MediaEnded += delegate(object sender, System.Windows.RoutedEventArgs e)
+                {
+                    _isEnded = true;
+                    _isPlaying = false;
+                    _isPaused = false;
+                };
+
+                _media.MediaFailed += delegate(object sender, System.Windows.ExceptionRoutedEventArgs e)
+                {
+                    _lastError = (e != null && e.ErrorException != null) ? e.ErrorException.Message : "Unsupported codec or container";
+                    _isPlaying = false;
+                    _isOpened = false;
+                    Action<string> handler = MediaFailedOccurred;
+                    if (handler != null) handler(_lastError);
+                };
+
+                _host.Child = _media;
+                this.Controls.Add(_host);
+            }
+            catch (Exception ex)
+            {
+                _initFailed = true;
+                _lastError = ex.Message;
+            }
+        }
+
+        public bool TryLoad(string filePath, double resumeSeconds)
+        {
+            if (_initFailed || _media == null) return false;
+            try
+            {
+                _lastError = "";
+                _isOpened = false;
+                _isEnded = false;
+                _isPaused = false;
+                _isPlaying = false;
+                _pendingResumeSec = (resumeSeconds > 2.0) ? resumeSeconds : 0.0;
+
+                _media.Stop();
+                _media.Close();
+                string fullPath = Path.GetFullPath(filePath);
+                _media.Source = new Uri(fullPath);
+                _media.Play();
+                _isPlaying = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _lastError = ex.Message;
+                _isPlaying = false;
+                return false;
+            }
+        }
+
+        public void Play()
+        {
+            if (_initFailed || _media == null) return;
+            try
+            {
+                _media.Play();
+                _isPlaying = true;
+                _isPaused = false;
+                _isEnded = false;
+            }
+            catch { }
+        }
+
+        public void Pause()
+        {
+            if (_initFailed || _media == null) return;
+            try
+            {
+                _media.Pause();
+                _isPlaying = false;
+                _isPaused = true;
+            }
+            catch { }
+        }
+
+        public void StopPlayback()
+        {
+            _pendingResumeSec = 0.0;
+            _isPlaying = false;
+            _isPaused = false;
+            _isEnded = false;
+            _isOpened = false;
+            if (_initFailed || _media == null) return;
+            try
+            {
+                _media.Stop();
+                _media.Close();
+                _media.Source = null;
+            }
+            catch { }
+        }
+
+        public void SeekToSeconds(double sec)
+        {
+            if (_initFailed || _media == null) return;
+            try
+            {
+                _media.Position = TimeSpan.FromSeconds(Math.Max(0.0, sec));
+            }
+            catch { }
+        }
+
+        public void SetVolume(int volumePercent)
+        {
+            if (_initFailed || _media == null) return;
+            try
+            {
+                double v = Math.Max(0, Math.Min(100, volumePercent)) / 100.0;
+                _media.Volume = v;
+            }
+            catch { }
+        }
+
+        public void SetMute(bool muted)
+        {
+            if (_initFailed || _media == null) return;
+            try
+            {
+                _media.IsMuted = muted;
+            }
+            catch { }
+        }
+
+        public void GetStateSnapshot(out int playState, out double positionSec, out double durationSec)
+        {
+            playState = 0;
+            positionSec = 0.0;
+            durationSec = 0.0;
+            if (_initFailed || _media == null) return;
+            try
+            {
+                if (_isEnded) playState = 8;
+                else if (_isPlaying) playState = 3;
+                else if (_isPaused || _isOpened) playState = 2;
+
+                positionSec = Math.Max(0.0, _media.Position.TotalSeconds);
+                if (_media.NaturalDuration.HasTimeSpan)
+                {
+                    durationSec = Math.Max(0.0, _media.NaturalDuration.TimeSpan.TotalSeconds);
+                }
+            }
+            catch { }
+        }
+    }
+
     public class MainForm : Form
     {
         private static readonly HashSet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".ogv"
+            ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".ogv", ".wmv"
         };
 
         private static readonly HashSet<string> AudioExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -1591,21 +1917,30 @@ namespace LootStreamHost
             Home,
             Movies,
             TvShows,
+            Games,
             Music,
             Theater,
             Folders
         }
 
-        private readonly Color _bg = Color.FromArgb(8, 12, 21);
-        private readonly Color _surface = Color.FromArgb(17, 24, 39);
-        private readonly Color _surfaceAlt = Color.FromArgb(27, 37, 58);
-        private readonly Color _border = Color.FromArgb(38, 52, 82);
+        private readonly Color _bg = Color.FromArgb(7, 11, 20);
+        private readonly Color _surface = Color.FromArgb(17, 25, 43);
+        private readonly Color _surfaceAlt = Color.FromArgb(27, 38, 64);
+        private readonly Color _border = Color.FromArgb(44, 62, 98);
         private readonly Color _cyan = Color.FromArgb(0, 229, 255);
+        private readonly Color _sky = Color.FromArgb(56, 189, 248);
         private readonly Color _green = Color.FromArgb(0, 255, 135);
         private readonly Color _purple = Color.FromArgb(176, 102, 255);
+        private readonly Color _indigo = Color.FromArgb(129, 140, 248);
         private readonly Color _gold = Color.FromArgb(251, 191, 36);
-        private readonly Color _textPrimary = Color.FromArgb(241, 245, 249);
-        private readonly Color _textSecondary = Color.FromArgb(148, 163, 184);
+        private readonly Color _coral = Color.FromArgb(251, 113, 133);
+        private readonly Color _tintCyan = Color.FromArgb(16, 36, 62);
+        private readonly Color _tintPurple = Color.FromArgb(30, 22, 56);
+        private readonly Color _tintGold = Color.FromArgb(38, 30, 17);
+        private readonly Color _tintGreen = Color.FromArgb(14, 42, 36);
+        private readonly Color _tintCoral = Color.FromArgb(42, 22, 42);
+        private readonly Color _textPrimary = Color.FromArgb(248, 250, 252);
+        private readonly Color _textSecondary = Color.FromArgb(165, 180, 207);
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
         private readonly object _syncLock = new object();
@@ -1628,6 +1963,8 @@ namespace LootStreamHost
         private AppTab _activeTab = AppTab.Home;
         private string _libraryFilter = "ALL"; // ALL, FAV, UNWATCHED, NEEDSMETA
         private string _searchQuery = "";
+        private string _selectedSeriesKey = null;
+        private int? _selectedSeasonNumber = null;
         private bool _isFullscreen = false;
         private FormBorderStyle _savedBorderStyle;
         private FormWindowState _savedWindowState;
@@ -1642,6 +1979,7 @@ namespace LootStreamHost
         private Button _navHome;
         private Button _navMovies;
         private Button _navTv;
+        private Button _navGames;
         private Button _navMusic;
         private Button _navTheater;
         private Button _navFolders;
@@ -1682,12 +2020,17 @@ namespace LootStreamHost
         // Theater Player & Now Playing Mini-Bar
         private Panel _theaterPage;
         private Panel _theaterVideoFrame;
+        private WpfMediaPlayerHost _wpfHost;
         private WmpPlayerHost _wmpHost;
+        private bool _useWpfEngine = true;
+        private double _lastLoadResumeSec = 0.0;
+        private bool _triedWmpFallbackForCurrent = false;
         private Panel _audioStagePanel;
         private PictureBox _picAudioArt;
         private Label _lblAudioStageTitle;
         private Label _lblAudioStageSub;
         private Panel _wmpFallbackPanel;
+        private Label _lblFallbackReason;
         private Label _lblTheaterTitle;
         private Label _lblTheaterSub;
         private Label _lblTheaterTime;
@@ -1711,6 +2054,7 @@ namespace LootStreamHost
         private long _lastProgressPersistMs;
         private Icon _appIcon;
         private readonly Dictionary<string, Dictionary<string, object>> _metadataCache = new Dictionary<string, Dictionary<string, object>>();
+        private readonly Dictionary<string, Dictionary<int, Dictionary<string, object>>> _seasonEpisodesCache = new Dictionary<string, Dictionary<int, Dictionary<string, object>>>();
         private readonly Dictionary<string, Image> _remotePosterCache = new Dictionary<string, Image>();
         private readonly HashSet<string> _remotePosterInFlight = new HashSet<string>();
 
@@ -1898,6 +2242,7 @@ namespace LootStreamHost
                 {
                     if (_playbackTimer != null) _playbackTimer.Stop();
                     PersistCurrentPlaybackProgress(false);
+                    if (_wpfHost != null) _wpfHost.StopPlayback();
                     if (_wmpHost != null) _wmpHost.StopPlayback();
                 }
                 catch { }
@@ -1918,36 +2263,42 @@ namespace LootStreamHost
             RoundedPanel topInner = new RoundedPanel();
             topInner.Dock = DockStyle.Fill;
             topInner.BackColor = _surface;
+            topInner.GradientTopColor = Color.FromArgb(21, 32, 56);
+            topInner.GradientBottomColor = _surface;
+            topInner.TopAccentColor = _cyan;
+            topInner.TopAccentHeight = 3;
             topInner.CornerRadius = 18;
-            topInner.BorderColor = _border;
+            topInner.BorderColor = Color.FromArgb(30, 86, 122);
 
             RoundedPanel logoBox = new RoundedPanel();
-            logoBox.Size = new Size(36, 36);
-            logoBox.Location = new Point(14, 11);
-            logoBox.BackColor = Color.FromArgb(16, 40, 62);
-            logoBox.CornerRadius = 11;
-            logoBox.BorderColor = _cyan;
+            logoBox.Size = new Size(38, 38);
+            logoBox.Location = new Point(14, 10);
+            logoBox.BackColor = _cyan;
+            logoBox.GradientTopColor = _cyan;
+            logoBox.GradientBottomColor = _purple;
+            logoBox.CornerRadius = 12;
+            logoBox.BorderColor = Color.FromArgb(190, 240, 255);
             logoBox.Paint += delegate(object s, PaintEventArgs e)
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                Point[] tri = new Point[] { new Point(13, 10), new Point(26, 18), new Point(13, 26) };
-                using (SolidBrush br = new SolidBrush(_green)) e.Graphics.FillPolygon(br, tri);
+                Point[] tri = new Point[] { new Point(14, 10), new Point(28, 19), new Point(14, 28) };
+                using (SolidBrush br = new SolidBrush(Color.White)) e.Graphics.FillPolygon(br, tri);
             };
 
             Label lblBrand = new Label();
             lblBrand.Text = "LOOTSTREAM";
             lblBrand.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
             lblBrand.ForeColor = _cyan;
-            lblBrand.BackColor = _surface;
-            lblBrand.Location = new Point(58, 8);
+            lblBrand.BackColor = Color.Transparent;
+            lblBrand.Location = new Point(60, 8);
             lblBrand.AutoSize = true;
 
             Label lblTag = new Label();
             lblTag.Text = "Desktop Media App";
-            lblTag.Font = new Font("Segoe UI", 8.5f);
-            lblTag.ForeColor = _textSecondary;
-            lblTag.BackColor = _surface;
-            lblTag.Location = new Point(59, 32);
+            lblTag.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            lblTag.ForeColor = _purple;
+            lblTag.BackColor = Color.Transparent;
+            lblTag.Location = new Point(61, 32);
             lblTag.AutoSize = true;
 
             RoundedPanel searchWrap = new RoundedPanel();
@@ -1955,7 +2306,7 @@ namespace LootStreamHost
             searchWrap.Size = new Size(188, 36);
             searchWrap.BackColor = _surfaceAlt;
             searchWrap.CornerRadius = 18;
-            searchWrap.BorderColor = _border;
+            searchWrap.BorderColor = Color.FromArgb(40, 84, 128);
 
             _txtSearch = new TextBox();
             _txtSearch.Location = new Point(14, 7);
@@ -1967,7 +2318,7 @@ namespace LootStreamHost
             _txtSearch.TextChanged += delegate
             {
                 _searchQuery = (_txtSearch.Text ?? "").Trim();
-                if (_activeTab == AppTab.Home || _activeTab == AppTab.Movies || _activeTab == AppTab.TvShows || _activeTab == AppTab.Music)
+                if (_activeTab == AppTab.Home || _activeTab == AppTab.Movies || _activeTab == AppTab.TvShows || _activeTab == AppTab.Games || _activeTab == AppTab.Music)
                 {
                     RenderActiveTab();
                 }
@@ -2005,21 +2356,15 @@ namespace LootStreamHost
                 catch { }
             };
 
-            CyberPillButton btnAutoMatchTop = CreatePillButton("Match Metadata", _surfaceAlt, _cyan, 118, 34, 17, Color.FromArgb(24, 92, 120));
+            CyberPillButton btnAutoMatchTop = CreatePillButton("Match Metadata", _tintPurple, Color.FromArgb(233, 213, 255), 118, 34, 17, _purple);
             btnAutoMatchTop.Location = new Point(872, 12);
             btnAutoMatchTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnAutoMatchTop.Click += delegate
             {
-                if (!HasPrivateMetadataKeys())
-                {
-                    MessageBox.Show(this, "Save a private TMDb or OMDb API key in Folders & Server settings first.", "LootStream Metadata", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    SwitchTab(AppTab.Folders);
-                    return;
-                }
                 TriggerBackgroundEnrichment(false);
             };
 
-            CyberPillButton btnRescanTop = CreatePillButton("Rescan", _surfaceAlt, _purple, 82, 34, 17, Color.FromArgb(72, 48, 120));
+            CyberPillButton btnRescanTop = CreatePillButton("Rescan", _tintCyan, _sky, 82, 34, 17, _sky);
             btnRescanTop.Location = new Point(998, 12);
             btnRescanTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRescanTop.Click += delegate
@@ -2028,7 +2373,9 @@ namespace LootStreamHost
                 RenderActiveTab();
             };
 
-            CyberPillButton btnQrTop = CreatePillButton("QR Login", _green, _bg, 92, 34, 17, _green);
+            CyberPillButton btnQrTop = CreatePillButton("QR Login", _green, _bg, 92, 34, 17, _cyan);
+            btnQrTop.GradientStartColor = _green;
+            btnQrTop.GradientEndColor = _cyan;
             btnQrTop.Location = new Point(1088, 12);
             btnQrTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnQrTop.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
@@ -2058,6 +2405,9 @@ namespace LootStreamHost
             RoundedPanel bannerCard = new RoundedPanel();
             bannerCard.Dock = DockStyle.Fill;
             bannerCard.BackColor = Color.FromArgb(14, 34, 52);
+            bannerCard.GradientTopColor = Color.FromArgb(15, 42, 52);
+            bannerCard.GradientBottomColor = Color.FromArgb(15, 26, 46);
+            bannerCard.TopAccentColor = _green;
             bannerCard.CornerRadius = 16;
             bannerCard.BorderColor = _green;
 
@@ -2065,7 +2415,7 @@ namespace LootStreamHost
             _lblUpdateBannerTitle.Text = "GitHub Update Available";
             _lblUpdateBannerTitle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             _lblUpdateBannerTitle.ForeColor = _green;
-            _lblUpdateBannerTitle.BackColor = bannerCard.BackColor;
+            _lblUpdateBannerTitle.BackColor = Color.Transparent;
             _lblUpdateBannerTitle.Location = new Point(16, 6);
             _lblUpdateBannerTitle.Size = new Size(760, 18);
             _lblUpdateBannerTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -2074,7 +2424,7 @@ namespace LootStreamHost
             _lblUpdateBannerSub.Text = "A newer LootStream Host release is ready on GitHub.";
             _lblUpdateBannerSub.Font = new Font("Segoe UI", 8.5f);
             _lblUpdateBannerSub.ForeColor = _textSecondary;
-            _lblUpdateBannerSub.BackColor = bannerCard.BackColor;
+            _lblUpdateBannerSub.BackColor = Color.Transparent;
             _lblUpdateBannerSub.Location = new Point(16, 26);
             _lblUpdateBannerSub.Size = new Size(760, 16);
             _lblUpdateBannerSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -2113,14 +2463,17 @@ namespace LootStreamHost
             RoundedPanel sideInner = new RoundedPanel();
             sideInner.Dock = DockStyle.Fill;
             sideInner.BackColor = _surface;
+            sideInner.GradientTopColor = Color.FromArgb(20, 29, 52);
+            sideInner.GradientBottomColor = Color.FromArgb(14, 18, 34);
+            sideInner.TopAccentColor = _purple;
             sideInner.CornerRadius = 22;
-            sideInner.BorderColor = _border;
+            sideInner.BorderColor = Color.FromArgb(46, 68, 112);
 
             Label lblNav = new Label();
             lblNav.Text = "LIBRARY & HOST";
             lblNav.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
-            lblNav.ForeColor = _textSecondary;
-            lblNav.BackColor = _surface;
+            lblNav.ForeColor = _cyan;
+            lblNav.BackColor = Color.Transparent;
             lblNav.Location = new Point(18, 16);
             lblNav.AutoSize = true;
             sideInner.Controls.Add(lblNav);
@@ -2128,13 +2481,15 @@ namespace LootStreamHost
             _navHome = CreateSidebarButton("  Home & QR Login", 42, delegate { SwitchTab(AppTab.Home); });
             _navMovies = CreateSidebarButton("  Movies", 88, delegate { SwitchTab(AppTab.Movies); });
             _navTv = CreateSidebarButton("  TV Shows", 134, delegate { SwitchTab(AppTab.TvShows); });
-            _navMusic = CreateSidebarButton("  Music", 180, delegate { SwitchTab(AppTab.Music); });
-            _navTheater = CreateSidebarButton("  Theater Player", 226, delegate { SwitchTab(AppTab.Theater); });
-            _navFolders = CreateSidebarButton("  Folders & Server", 272, delegate { SwitchTab(AppTab.Folders); });
+            _navGames = CreateSidebarButton("  Games", 180, delegate { SwitchTab(AppTab.Games); });
+            _navMusic = CreateSidebarButton("  Music", 226, delegate { SwitchTab(AppTab.Music); });
+            _navTheater = CreateSidebarButton("  Theater Player", 272, delegate { SwitchTab(AppTab.Theater); });
+            _navFolders = CreateSidebarButton("  Folders & Server", 318, delegate { SwitchTab(AppTab.Folders); });
 
             sideInner.Controls.Add(_navHome);
             sideInner.Controls.Add(_navMovies);
             sideInner.Controls.Add(_navTv);
+            sideInner.Controls.Add(_navGames);
             sideInner.Controls.Add(_navMusic);
             sideInner.Controls.Add(_navTheater);
             sideInner.Controls.Add(_navFolders);
@@ -2144,15 +2499,18 @@ namespace LootStreamHost
             sideCard.Size = new Size(188, 104);
             sideCard.Location = new Point(12, 520);
             sideCard.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            sideCard.BackColor = _surfaceAlt;
+            sideCard.BackColor = _tintCyan;
+            sideCard.GradientTopColor = _tintCyan;
+            sideCard.GradientBottomColor = _tintGreen;
+            sideCard.TopAccentColor = _green;
             sideCard.CornerRadius = 18;
-            sideCard.BorderColor = _border;
+            sideCard.BorderColor = Color.FromArgb(24, 132, 128);
 
             Label lblSideHdr = new Label();
             lblSideHdr.Text = "ANDROID EASY LOGIN";
             lblSideHdr.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-            lblSideHdr.ForeColor = _textSecondary;
-            lblSideHdr.BackColor = _surfaceAlt;
+            lblSideHdr.ForeColor = _cyan;
+            lblSideHdr.BackColor = Color.Transparent;
             lblSideHdr.Location = new Point(12, 10);
             lblSideHdr.AutoSize = true;
 
@@ -2160,11 +2518,13 @@ namespace LootStreamHost
             _lblSidebarQuickCode.Text = "Easy Code: " + FormatSixDigitCode(_quickCode);
             _lblSidebarQuickCode.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
             _lblSidebarQuickCode.ForeColor = _green;
-            _lblSidebarQuickCode.BackColor = _surfaceAlt;
+            _lblSidebarQuickCode.BackColor = Color.Transparent;
             _lblSidebarQuickCode.Location = new Point(12, 32);
             _lblSidebarQuickCode.AutoSize = true;
 
             CyberPillButton btnSideQr = CreatePillButton("Open QR Popup", _cyan, _bg, 164, 30, 15, _cyan);
+            btnSideQr.GradientStartColor = _cyan;
+            btnSideQr.GradientEndColor = _indigo;
             btnSideQr.Location = new Point(12, 62);
             btnSideQr.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             btnSideQr.Click += delegate { ShowQrLoginDialog(); };
@@ -2185,7 +2545,7 @@ namespace LootStreamHost
             btn.CornerRadius = 20;
             btn.LeftAlignedText = true;
             btn.PillBorderColor = Color.Transparent;
-            btn.BackColor = _surface;
+            btn.BackColor = Color.FromArgb(20, 29, 49);
             btn.ForeColor = _textPrimary;
             btn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             btn.Click += onClick;
@@ -2221,15 +2581,18 @@ namespace LootStreamHost
 
             RoundedPanel miniInner = new RoundedPanel();
             miniInner.Dock = DockStyle.Fill;
-            miniInner.BackColor = Color.FromArgb(14, 21, 35);
+            miniInner.BackColor = _tintGreen;
+            miniInner.GradientTopColor = Color.FromArgb(14, 34, 38);
+            miniInner.GradientBottomColor = Color.FromArgb(20, 22, 44);
+            miniInner.TopAccentColor = _green;
             miniInner.CornerRadius = 18;
-            miniInner.BorderColor = _border;
+            miniInner.BorderColor = Color.FromArgb(30, 140, 110);
 
             _lblMiniNowPlaying = new Label();
             _lblMiniNowPlaying.Text = "Not playing";
             _lblMiniNowPlaying.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
             _lblMiniNowPlaying.ForeColor = _green;
-            _lblMiniNowPlaying.BackColor = miniInner.BackColor;
+            _lblMiniNowPlaying.BackColor = Color.Transparent;
             _lblMiniNowPlaying.Location = new Point(18, 14);
             _lblMiniNowPlaying.Size = new Size(560, 24);
             _lblMiniNowPlaying.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -2244,7 +2607,9 @@ namespace LootStreamHost
             btnMiniStop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMiniStop.Click += delegate { StopCurrentPlayback(); };
 
-            Button btnMiniOpen = CreateCyberButton("Open Theater", _purple, Color.White, 124, 32);
+            CyberPillButton btnMiniOpen = CreatePillButton("Open Theater", _purple, Color.White, 124, 32, 16, _coral);
+            btnMiniOpen.GradientStartColor = _purple;
+            btnMiniOpen.GradientEndColor = _indigo;
             btnMiniOpen.Location = new Point(1032, 10);
             btnMiniOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMiniOpen.Click += delegate { SwitchTab(AppTab.Theater); };
@@ -2272,7 +2637,7 @@ namespace LootStreamHost
             _lblPageHeading = new Label();
             _lblPageHeading.Text = "Home";
             _lblPageHeading.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            _lblPageHeading.ForeColor = _textPrimary;
+            _lblPageHeading.ForeColor = _cyan;
             _lblPageHeading.Location = new Point(14, 10);
             _lblPageHeading.AutoSize = true;
 
@@ -2289,19 +2654,19 @@ namespace LootStreamHost
             _filterBar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _filterBar.BackColor = _bg;
 
-            _btnFilterAll = CreatePillButton("All", _cyan, _bg, 76, 32, 16, _border);
+            _btnFilterAll = CreatePillButton("All", _cyan, _bg, 76, 32, 16, _cyan);
             _btnFilterAll.Location = new Point(0, 2);
             _btnFilterAll.Click += delegate { _libraryFilter = "ALL"; RenderActiveTab(); };
 
-            _btnFilterFav = CreatePillButton("Favorites", _surfaceAlt, _textPrimary, 98, 32, 16, _border);
+            _btnFilterFav = CreatePillButton("Favorites", _surfaceAlt, _gold, 98, 32, 16, _border);
             _btnFilterFav.Location = new Point(84, 2);
             _btnFilterFav.Click += delegate { _libraryFilter = "FAV"; RenderActiveTab(); };
 
-            _btnFilterUnwatched = CreatePillButton("Unwatched", _surfaceAlt, _textPrimary, 104, 32, 16, _border);
+            _btnFilterUnwatched = CreatePillButton("Unwatched", _surfaceAlt, _purple, 104, 32, 16, _border);
             _btnFilterUnwatched.Location = new Point(190, 2);
             _btnFilterUnwatched.Click += delegate { _libraryFilter = "UNWATCHED"; RenderActiveTab(); };
 
-            _btnFilterNeedsMeta = CreatePillButton("Needs Metadata", _surfaceAlt, _textPrimary, 134, 32, 16, _border);
+            _btnFilterNeedsMeta = CreatePillButton("Needs Metadata", _surfaceAlt, _coral, 134, 32, 16, _border);
             _btnFilterNeedsMeta.Location = new Point(302, 2);
             _btnFilterNeedsMeta.Click += delegate { _libraryFilter = "NEEDSMETA"; RenderActiveTab(); };
 
@@ -2362,8 +2727,8 @@ namespace LootStreamHost
             _lblTheaterSub.Size = new Size(470, 18);
             _lblTheaterSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            _btnTheaterFav = CreateCyberButton("Favorite", _surfaceAlt, _textPrimary, 102, 32);
-            _btnTheaterFav.Location = new Point(628, 12);
+            _btnTheaterFav = CreateCyberButton("Favorite", _surfaceAlt, _textPrimary, 92, 32);
+            _btnTheaterFav.Location = new Point(530, 12);
             _btnTheaterFav.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterFav.Click += delegate
             {
@@ -2374,8 +2739,8 @@ namespace LootStreamHost
                 }
             };
 
-            _btnTheaterWatched = CreateCyberButton("Watched", _surfaceAlt, _textPrimary, 102, 32);
-            _btnTheaterWatched.Location = new Point(738, 12);
+            _btnTheaterWatched = CreateCyberButton("Watched", _surfaceAlt, _textPrimary, 92, 32);
+            _btnTheaterWatched.Location = new Point(628, 12);
             _btnTheaterWatched.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterWatched.Click += delegate
             {
@@ -2385,6 +2750,11 @@ namespace LootStreamHost
                     UpdateTheaterActionBadges();
                 }
             };
+
+            Button btnWebTheater = CreateCyberButton("Web Theater", _surfaceAlt, _purple, 114, 32);
+            btnWebTheater.Location = new Point(726, 12);
+            btnWebTheater.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnWebTheater.Click += delegate { OpenCurrentInWebTheater(); };
 
             _btnTheaterFullscreen = CreateCyberButton("Fullscreen", _cyan, _bg, 112, 32);
             _btnTheaterFullscreen.Location = new Point(848, 12);
@@ -2396,6 +2766,7 @@ namespace LootStreamHost
             theaterTop.Controls.Add(_lblTheaterSub);
             theaterTop.Controls.Add(_btnTheaterFav);
             theaterTop.Controls.Add(_btnTheaterWatched);
+            theaterTop.Controls.Add(btnWebTheater);
             theaterTop.Controls.Add(_btnTheaterFullscreen);
 
             // Theater Bottom Controls
@@ -2458,6 +2829,7 @@ namespace LootStreamHost
             _btnTheaterMute.Click += delegate
             {
                 _isMuted = !_isMuted;
+                if (_wpfHost != null) _wpfHost.SetMute(_isMuted);
                 if (_wmpHost != null) _wmpHost.SetMute(_isMuted);
                 _btnTheaterMute.Text = _isMuted ? "Muted" : "Vol";
                 _btnTheaterMute.ForeColor = _isMuted ? Color.FromArgb(248, 113, 113) : _cyan;
@@ -2474,6 +2846,7 @@ namespace LootStreamHost
             _volumeBar.BackColor = _surface;
             _volumeBar.Scroll += delegate
             {
+                if (_wpfHost != null) _wpfHost.SetVolume(_volumeBar.Value);
                 if (_wmpHost != null) _wmpHost.SetVolume(_volumeBar.Value);
             };
 
@@ -2493,8 +2866,27 @@ namespace LootStreamHost
             _theaterVideoFrame.Dock = DockStyle.Fill;
             _theaterVideoFrame.BackColor = Color.Black;
 
+            _wpfHost = new WpfMediaPlayerHost();
+            _wpfHost.Dock = DockStyle.Fill;
+            _wpfHost.Visible = false;
+            _wpfHost.MediaFailedOccurred += delegate(string errMsg)
+            {
+                RunOnUi(delegate
+                {
+                    if (_currentItem != null && _useWpfEngine && !_triedWmpFallbackForCurrent)
+                    {
+                        _triedWmpFallbackForCurrent = true;
+                        AppendLog("Built-in Media Foundation decoder fallback -> trying Legacy WMP: " + errMsg);
+                        TryFallbackToLegacyWmp();
+                    }
+                });
+            };
+
             _wmpHost = new WmpPlayerHost();
             _wmpHost.Dock = DockStyle.Fill;
+            _wmpHost.Visible = false;
+
+            _theaterVideoFrame.Controls.Add(_wpfHost);
             _theaterVideoFrame.Controls.Add(_wmpHost);
 
             // Music Cover Stage overlay (shown during AUDIO playback cleanly above hidden video frame)
@@ -2531,23 +2923,37 @@ namespace LootStreamHost
             _audioStagePanel.Controls.Add(_lblAudioStageSub);
             _theaterVideoFrame.Controls.Add(_audioStagePanel);
 
-            // External Player Fallback Panel (only shown if ActiveX WMP isn't available on host OS)
+            // External / Web Player Fallback Panel (shown if a codec/container cannot be decoded natively)
             _wmpFallbackPanel = new DoubleBufferedPanel();
             _wmpFallbackPanel.Dock = DockStyle.Fill;
             _wmpFallbackPanel.BackColor = _bg;
             _wmpFallbackPanel.Visible = false;
 
             Label lblNoWmp = new Label();
-            lblNoWmp.Text = "Embedded Windows Media component is disabled on this PC.\nLaunch the file directly in your installed desktop media player:";
+            lblNoWmp.Text = "Built-in Windows decoder could not play this file format directly.\nOpen it in LootStream Web Theater or your installed PC player (VLC / Media Player):";
             lblNoWmp.ForeColor = _textSecondary;
             lblNoWmp.Font = new Font("Segoe UI", 11f);
             lblNoWmp.TextAlign = ContentAlignment.MiddleCenter;
-            lblNoWmp.Location = new Point(180, 210);
-            lblNoWmp.Size = new Size(620, 60);
+            lblNoWmp.Location = new Point(160, 188);
+            lblNoWmp.Size = new Size(660, 56);
             lblNoWmp.Anchor = AnchorStyles.None;
 
-            Button btnOpenExternal = CreateCyberButton("Open in Windows Media Player", _green, _bg, 260, 42);
-            btnOpenExternal.Location = new Point(360, 286);
+            _lblFallbackReason = new Label();
+            _lblFallbackReason.Text = "";
+            _lblFallbackReason.ForeColor = _gold;
+            _lblFallbackReason.Font = new Font("Segoe UI", 8.5f);
+            _lblFallbackReason.TextAlign = ContentAlignment.MiddleCenter;
+            _lblFallbackReason.Location = new Point(160, 248);
+            _lblFallbackReason.Size = new Size(660, 24);
+            _lblFallbackReason.Anchor = AnchorStyles.None;
+
+            Button btnOpenWebPlayer = CreateCyberButton("Open in Web Theater", _cyan, _bg, 210, 42);
+            btnOpenWebPlayer.Location = new Point(256, 286);
+            btnOpenWebPlayer.Anchor = AnchorStyles.None;
+            btnOpenWebPlayer.Click += delegate { OpenCurrentInWebTheater(); };
+
+            Button btnOpenExternal = CreateCyberButton("Open in External PC Player", _green, _bg, 224, 42);
+            btnOpenExternal.Location = new Point(482, 286);
             btnOpenExternal.Anchor = AnchorStyles.None;
             btnOpenExternal.Click += delegate
             {
@@ -2558,8 +2964,22 @@ namespace LootStreamHost
                 }
             };
 
+            Button btnRetryBuiltIn = CreateCyberButton("Retry Built-in Player", _surfaceAlt, _textPrimary, 190, 36);
+            btnRetryBuiltIn.Location = new Point(390, 344);
+            btnRetryBuiltIn.Anchor = AnchorStyles.None;
+            btnRetryBuiltIn.Click += delegate
+            {
+                if (_currentItem != null)
+                {
+                    PlayMediaItem(_currentItem, _activePlaylist);
+                }
+            };
+
             _wmpFallbackPanel.Controls.Add(lblNoWmp);
+            _wmpFallbackPanel.Controls.Add(_lblFallbackReason);
+            _wmpFallbackPanel.Controls.Add(btnOpenWebPlayer);
             _wmpFallbackPanel.Controls.Add(btnOpenExternal);
+            _wmpFallbackPanel.Controls.Add(btnRetryBuiltIn);
             _theaterVideoFrame.Controls.Add(_wmpFallbackPanel);
 
             _theaterPage.Controls.Add(_theaterVideoFrame);
@@ -2579,7 +2999,7 @@ namespace LootStreamHost
             Label lblHdr = new Label();
             lblHdr.Text = "Shared Folders, Pairing & Private Metadata Settings";
             lblHdr.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            lblHdr.ForeColor = _textPrimary;
+            lblHdr.ForeColor = _coral;
             lblHdr.Location = new Point(16, 12);
             lblHdr.AutoSize = true;
 
@@ -2588,24 +3008,29 @@ namespace LootStreamHost
             cfgCard.Size = new Size(920, 142);
             cfgCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             cfgCard.BackColor = _surface;
+            cfgCard.GradientTopColor = Color.FromArgb(20, 32, 56);
+            cfgCard.GradientBottomColor = _surface;
+            cfgCard.TopAccentColor = _cyan;
             cfgCard.CornerRadius = 20;
-            cfgCard.BorderColor = _border;
+            cfgCard.BorderColor = Color.FromArgb(30, 90, 130);
 
             Label lblName = MakeLabel("Host Name:", 18, 14, _textSecondary);
-            lblName.BackColor = _surface;
+            lblName.BackColor = Color.Transparent;
             _txtServerName = MakeTextBox(_state.ServerName, 18, 36, 240, _surfaceAlt, _textPrimary);
 
             Label lblPort = MakeLabel("Port:", 274, 14, _textSecondary);
-            lblPort.BackColor = _surface;
+            lblPort.BackColor = Color.Transparent;
             _txtPort = MakeTextBox(_state.Port.ToString(), 274, 36, 82, _surfaceAlt, _textPrimary);
 
             string pinLabel = string.IsNullOrEmpty(_state.Pin) ? "Pairing PIN (optional):" : "New PIN (blank keeps):";
             Label lblPin = MakeLabel(pinLabel, 372, 14, _textSecondary);
-            lblPin.BackColor = _surface;
+            lblPin.BackColor = Color.Transparent;
             _txtPin = MakeTextBox("", 372, 36, 140, _surfaceAlt, _textPrimary);
             _txtPin.UseSystemPasswordChar = true;
 
-            Button btnSaveCfg = CreateCyberButton("Save Config", _purple, Color.White, 118, 34);
+            CyberPillButton btnSaveCfg = CreatePillButton("Save Config", _purple, Color.White, 118, 34, 17, _coral);
+            btnSaveCfg.GradientStartColor = _purple;
+            btnSaveCfg.GradientEndColor = _indigo;
             btnSaveCfg.Location = new Point(528, 32);
             btnSaveCfg.Click += delegate
             {
@@ -2642,7 +3067,7 @@ namespace LootStreamHost
             _lblQuickCode.Text = "Code: " + FormatSixDigitCode(_quickCode);
             _lblQuickCode.Font = new Font("Consolas", 13f, FontStyle.Bold);
             _lblQuickCode.ForeColor = _cyan;
-            _lblQuickCode.BackColor = _surface;
+            _lblQuickCode.BackColor = Color.Transparent;
             _lblQuickCode.Location = new Point(18, 90);
             _lblQuickCode.Size = new Size(170, 30);
 
@@ -2650,7 +3075,7 @@ namespace LootStreamHost
             _lblLanUrl.Text = GetLanUrl();
             _lblLanUrl.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
             _lblLanUrl.ForeColor = _green;
-            _lblLanUrl.BackColor = _surface;
+            _lblLanUrl.BackColor = Color.Transparent;
             _lblLanUrl.Location = new Point(196, 94);
             _lblLanUrl.Size = new Size(240, 26);
 
@@ -2658,7 +3083,9 @@ namespace LootStreamHost
             btnNewCode.Location = new Point(448, 88);
             btnNewCode.Click += delegate { RefreshQuickCode(); };
 
-            Button btnShowQr = CreateCyberButton("Show QR Code", _green, _bg, 124, 32);
+            CyberPillButton btnShowQr = CreatePillButton("Show QR Code", _green, _bg, 124, 32, 16, _cyan);
+            btnShowQr.GradientStartColor = _green;
+            btnShowQr.GradientEndColor = _cyan;
             btnShowQr.Location = new Point(556, 88);
             btnShowQr.Click += delegate { ShowQrLoginDialog(); };
 
@@ -2666,7 +3093,7 @@ namespace LootStreamHost
             _lblMediaCount.Text = "0 items";
             _lblMediaCount.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
             _lblMediaCount.ForeColor = _purple;
-            _lblMediaCount.BackColor = _surface;
+            _lblMediaCount.BackColor = Color.Transparent;
             _lblMediaCount.TextAlign = ContentAlignment.MiddleRight;
             _lblMediaCount.Location = new Point(760, 92);
             _lblMediaCount.Size = new Size(142, 26);
@@ -2693,23 +3120,26 @@ namespace LootStreamHost
             metaKeysCard.Size = new Size(920, 102);
             metaKeysCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             metaKeysCard.BackColor = _surface;
+            metaKeysCard.GradientTopColor = _tintPurple;
+            metaKeysCard.GradientBottomColor = _surface;
+            metaKeysCard.TopAccentColor = _purple;
             metaKeysCard.CornerRadius = 20;
-            metaKeysCard.BorderColor = _border;
+            metaKeysCard.BorderColor = Color.FromArgb(88, 58, 138);
 
             _lblMetaKeyStatus = new Label();
             _lblMetaKeyStatus.Location = new Point(18, 12);
             _lblMetaKeyStatus.Size = new Size(640, 22);
             _lblMetaKeyStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            _lblMetaKeyStatus.ForeColor = _cyan;
-            _lblMetaKeyStatus.BackColor = _surface;
+            _lblMetaKeyStatus.ForeColor = Color.FromArgb(221, 214, 254);
+            _lblMetaKeyStatus.BackColor = Color.Transparent;
 
             Label lblTmdb = MakeLabel("TMDb Key (private):", 18, 42, _textSecondary);
-            lblTmdb.BackColor = _surface;
+            lblTmdb.BackColor = Color.Transparent;
             _txtTmdbKey = MakeTextBox("", 18, 62, 236, _surfaceAlt, _textPrimary);
             _txtTmdbKey.UseSystemPasswordChar = true;
 
             Label lblOmdb = MakeLabel("OMDb Key (private):", 270, 42, _textSecondary);
-            lblOmdb.BackColor = _surface;
+            lblOmdb.BackColor = Color.Transparent;
             _txtOmdbKey = MakeTextBox("", 270, 62, 210, _surfaceAlt, _textPrimary);
             _txtOmdbKey.UseSystemPasswordChar = true;
 
@@ -2740,16 +3170,11 @@ namespace LootStreamHost
                 AppendLog("Cleared stored metadata API keys.");
             };
 
-            Button btnMatchAll = CreateCyberButton("Auto-Match Library", _surfaceAlt, _cyan, 140, 32);
+            CyberPillButton btnMatchAll = CreatePillButton("Auto-Match Library", _tintCyan, _cyan, 140, 32, 16, _cyan);
             btnMatchAll.Location = new Point(768, 56);
             btnMatchAll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMatchAll.Click += delegate
             {
-                if (!HasPrivateMetadataKeys())
-                {
-                    MessageBox.Show(this, "Enter and save a private TMDb or OMDb key first.", "LootStream Metadata", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
                 TriggerBackgroundEnrichment(false);
             };
 
@@ -2769,22 +3194,25 @@ namespace LootStreamHost
             updatesCard.Size = new Size(920, 96);
             updatesCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             updatesCard.BackColor = _surface;
+            updatesCard.GradientTopColor = _tintGreen;
+            updatesCard.GradientBottomColor = _surface;
+            updatesCard.TopAccentColor = _green;
             updatesCard.CornerRadius = 20;
-            updatesCard.BorderColor = _border;
+            updatesCard.BorderColor = Color.FromArgb(24, 118, 86);
 
             _lblUpdateCardStatus = new Label();
             _lblUpdateCardStatus.Location = new Point(18, 12);
             _lblUpdateCardStatus.Size = new Size(880, 22);
             _lblUpdateCardStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblUpdateCardStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            _lblUpdateCardStatus.ForeColor = _cyan;
-            _lblUpdateCardStatus.BackColor = _surface;
+            _lblUpdateCardStatus.ForeColor = _green;
+            _lblUpdateCardStatus.BackColor = Color.Transparent;
 
             _chkAutoCheckUpdates = new CheckBox();
             _chkAutoCheckUpdates.Text = "Automatically check GitHub Releases on launch";
             _chkAutoCheckUpdates.Checked = (!_state.AutoCheckUpdates.HasValue || _state.AutoCheckUpdates.Value);
             _chkAutoCheckUpdates.ForeColor = _textPrimary;
-            _chkAutoCheckUpdates.BackColor = _surface;
+            _chkAutoCheckUpdates.BackColor = Color.Transparent;
             _chkAutoCheckUpdates.Location = new Point(18, 48);
             _chkAutoCheckUpdates.Size = new Size(330, 24);
             _chkAutoCheckUpdates.CheckedChanged += delegate
@@ -2796,7 +3224,9 @@ namespace LootStreamHost
                 }
             };
 
-            Button btnCheckUpdatesNow = CreateCyberButton("Check GitHub Releases", _cyan, _bg, 168, 32);
+            CyberPillButton btnCheckUpdatesNow = CreatePillButton("Check GitHub Releases", _cyan, _bg, 168, 32, 16, _cyan);
+            btnCheckUpdatesNow.GradientStartColor = _cyan;
+            btnCheckUpdatesNow.GradientEndColor = _sky;
             btnCheckUpdatesNow.Location = new Point(366, 44);
             btnCheckUpdatesNow.Click += delegate { TriggerBackgroundUpdateCheck(true, 0); };
 
@@ -2822,12 +3252,15 @@ namespace LootStreamHost
             foldersCard.Size = new Size(584, 184);
             foldersCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             foldersCard.BackColor = _surface;
+            foldersCard.GradientTopColor = _tintGold;
+            foldersCard.GradientBottomColor = _surface;
+            foldersCard.TopAccentColor = _gold;
             foldersCard.CornerRadius = 20;
-            foldersCard.BorderColor = _border;
+            foldersCard.BorderColor = Color.FromArgb(124, 96, 34);
 
-            Label lblFolders = MakeLabel("Shared Media Folders (Movies, TV Shows, Music):", 18, 12, _textPrimary);
+            Label lblFolders = MakeLabel("Shared Media Folders (Movies, TV Shows, Games, Music):", 18, 12, _gold);
             lblFolders.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            lblFolders.BackColor = _surface;
+            lblFolders.BackColor = Color.Transparent;
 
             _lstFolders = new ListBox();
             _lstFolders.Location = new Point(18, 38);
@@ -2848,7 +3281,7 @@ namespace LootStreamHost
             btnRemoveFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRemoveFolder.Click += delegate { RemoveSelectedFolder(); };
 
-            Button btnRescan = CreateCyberButton("Rescan Library", _surfaceAlt, _purple, 126, 34);
+            CyberPillButton btnRescan = CreatePillButton("Rescan Library", _tintPurple, Color.FromArgb(221, 214, 254), 126, 34, 17, _purple);
             btnRescan.Location = new Point(444, 122);
             btnRescan.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRescan.Click += delegate { RescanLibrary(); };
@@ -2864,12 +3297,15 @@ namespace LootStreamHost
             pairedCard.Size = new Size(324, 184);
             pairedCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             pairedCard.BackColor = _surface;
+            pairedCard.GradientTopColor = _tintCoral;
+            pairedCard.GradientBottomColor = _surface;
+            pairedCard.TopAccentColor = _coral;
             pairedCard.CornerRadius = 20;
-            pairedCard.BorderColor = _border;
+            pairedCard.BorderColor = Color.FromArgb(132, 58, 78);
 
-            Label lblPaired = MakeLabel("Paired Android Devices:", 16, 12, _textPrimary);
+            Label lblPaired = MakeLabel("Paired Android Devices:", 16, 12, _coral);
             lblPaired.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            lblPaired.BackColor = _surface;
+            lblPaired.BackColor = Color.Transparent;
 
             _lstPairedDevices = new ListBox();
             _lstPairedDevices.Location = new Point(16, 38);
@@ -2912,17 +3348,22 @@ namespace LootStreamHost
             bool tmdbSet, omdbSet;
             GetMetadataProviderStatus(out tmdbSet, out omdbSet);
             _lblMetaKeyStatus.Text = string.Format(
-                "Movie & TV Auto-Metadata (Stored Privately Locally)  |  TMDb: {0}  |  OMDb: {1}",
-                tmdbSet ? "Configured" : "Not Set",
-                omdbSet ? "Configured" : "Not Set"
+                "Metadata Providers: IMDb (Built-in Active)  |  TMDb: {0}  |  OMDb: {1}",
+                tmdbSet ? "Configured" : "Optional",
+                omdbSet ? "Configured" : "Optional"
             );
         }
 
         private void SwitchTab(AppTab tab)
         {
             _activeTab = tab;
+            if (tab != AppTab.TvShows)
+            {
+                _selectedSeriesKey = null;
+                _selectedSeasonNumber = null;
+            }
             UpdateSidebarSelection();
-            _libraryPage.Visible = (tab == AppTab.Home || tab == AppTab.Movies || tab == AppTab.TvShows || tab == AppTab.Music);
+            _libraryPage.Visible = (tab == AppTab.Home || tab == AppTab.Movies || tab == AppTab.TvShows || tab == AppTab.Games || tab == AppTab.Music);
             _theaterPage.Visible = (tab == AppTab.Theater);
             _foldersPage.Visible = (tab == AppTab.Folders);
             UpdateMiniPlayerVisibility();
@@ -2936,18 +3377,43 @@ namespace LootStreamHost
 
         private void UpdateSidebarSelection()
         {
-            Button[] all = new Button[] { _navHome, _navMovies, _navTv, _navMusic, _navTheater, _navFolders };
-            AppTab[] tabs = new AppTab[] { AppTab.Home, AppTab.Movies, AppTab.TvShows, AppTab.Music, AppTab.Theater, AppTab.Folders };
+            Button[] all = new Button[] { _navHome, _navMovies, _navTv, _navGames, _navMusic, _navTheater, _navFolders };
+            AppTab[] tabs = new AppTab[] { AppTab.Home, AppTab.Movies, AppTab.TvShows, AppTab.Games, AppTab.Music, AppTab.Theater, AppTab.Folders };
+            Color[] accents = new Color[] { _cyan, _sky, _purple, _gold, _green, _coral, _indigo };
+            Color[] gradStarts = new Color[]
+            {
+                Color.FromArgb(14, 54, 82),
+                Color.FromArgb(16, 48, 86),
+                Color.FromArgb(44, 24, 78),
+                Color.FromArgb(62, 44, 16),
+                Color.FromArgb(14, 58, 44),
+                Color.FromArgb(66, 26, 48),
+                Color.FromArgb(30, 34, 78)
+            };
+            Color[] gradEnds = new Color[]
+            {
+                Color.FromArgb(18, 30, 56),
+                Color.FromArgb(18, 28, 54),
+                Color.FromArgb(24, 20, 50),
+                Color.FromArgb(30, 26, 36),
+                Color.FromArgb(14, 34, 42),
+                Color.FromArgb(32, 20, 40),
+                Color.FromArgb(20, 22, 48)
+            };
             for (int i = 0; i < all.Length; i++)
             {
                 if (all[i] == null) continue;
                 bool active = (_activeTab == tabs[i]);
-                all[i].BackColor = active ? Color.FromArgb(24, 44, 74) : _surface;
-                all[i].ForeColor = active ? _cyan : _textPrimary;
+                Color ac = accents[i];
+                all[i].BackColor = active ? gradStarts[i] : Color.FromArgb(20, 29, 49);
+                all[i].ForeColor = active ? ac : _textPrimary;
                 CyberPillButton pb = all[i] as CyberPillButton;
                 if (pb != null)
                 {
-                    pb.PillBorderColor = active ? _cyan : Color.Transparent;
+                    pb.GradientStartColor = active ? gradStarts[i] : Color.Empty;
+                    pb.GradientEndColor = active ? gradEnds[i] : Color.Empty;
+                    pb.PillBorderColor = active ? ac : Color.Transparent;
+                    pb.BorderThickness = active ? 2 : 1;
                     pb.Invalidate();
                 }
             }
@@ -2957,6 +3423,7 @@ namespace LootStreamHost
         {
             int movies = 0;
             int tv = 0;
+            int games = 0;
             int music = 0;
             lock (_syncLock)
             {
@@ -2967,12 +3434,14 @@ namespace LootStreamHost
                         : null;
                     string mt = (m != null && !string.IsNullOrEmpty(m.MediaType)) ? m.MediaType : e.MediaType;
                     if (mt == "AUDIO") music++;
+                    else if (mt == "GAME") games++;
                     else if (mt == "EPISODE" || mt == "SERIES") tv++;
                     else movies++;
                 }
             }
             if (_navMovies != null) _navMovies.Text = "  Movies (" + movies + ")";
             if (_navTv != null) _navTv.Text = "  TV Shows (" + tv + ")";
+            if (_navGames != null) _navGames.Text = "  Games (" + games + ")";
             if (_navMusic != null) _navMusic.Text = "  Music (" + music + ")";
         }
 
@@ -3012,6 +3481,7 @@ namespace LootStreamHost
             {
                 _filterBar.Visible = false;
                 _lblPageHeading.Text = "Home & Easy Wi-Fi Login";
+                _lblPageHeading.ForeColor = _cyan;
                 _lblPageSubheading.Text = _catalog.Count + " indexed media items ready to play locally or stream to Android";
                 RenderHomeDashboard(snapshot, progSnapshot, metaSnapshot);
                 _mediaGrid.ResumeLayout();
@@ -3019,14 +3489,16 @@ namespace LootStreamHost
             }
 
             _filterBar.Visible = true;
-            _btnFilterAll.BackColor = _libraryFilter == "ALL" ? _cyan : _surfaceAlt;
-            _btnFilterAll.ForeColor = _libraryFilter == "ALL" ? _bg : _textPrimary;
-            _btnFilterFav.BackColor = _libraryFilter == "FAV" ? _cyan : _surfaceAlt;
-            _btnFilterFav.ForeColor = _libraryFilter == "FAV" ? _bg : _textPrimary;
-            _btnFilterUnwatched.BackColor = _libraryFilter == "UNWATCHED" ? _cyan : _surfaceAlt;
-            _btnFilterUnwatched.ForeColor = _libraryFilter == "UNWATCHED" ? _bg : _textPrimary;
-            _btnFilterNeedsMeta.BackColor = _libraryFilter == "NEEDSMETA" ? _cyan : _surfaceAlt;
-            _btnFilterNeedsMeta.ForeColor = _libraryFilter == "NEEDSMETA" ? _bg : _textPrimary;
+            Color tabAccent = _activeTab == AppTab.Movies ? _sky
+                : (_activeTab == AppTab.TvShows ? _purple
+                : (_activeTab == AppTab.Games ? _gold
+                : _green));
+            _lblPageHeading.ForeColor = tabAccent;
+
+            StyleFilterButton(_btnFilterAll as CyberPillButton, _libraryFilter == "ALL", _cyan, Color.FromArgb(0, 229, 255), _indigo, _bg, _textPrimary);
+            StyleFilterButton(_btnFilterFav as CyberPillButton, _libraryFilter == "FAV", _gold, Color.FromArgb(251, 191, 36), Color.FromArgb(245, 158, 11), _bg, _gold);
+            StyleFilterButton(_btnFilterUnwatched as CyberPillButton, _libraryFilter == "UNWATCHED", _purple, Color.FromArgb(176, 102, 255), Color.FromArgb(236, 72, 153), Color.White, _purple);
+            StyleFilterButton(_btnFilterNeedsMeta as CyberPillButton, _libraryFilter == "NEEDSMETA", _coral, Color.FromArgb(251, 113, 133), Color.FromArgb(244, 63, 94), Color.White, _coral);
 
             List<MediaEntry> filtered = new List<MediaEntry>();
             string q = (_searchQuery ?? "").ToLowerInvariant();
@@ -3037,6 +3509,7 @@ namespace LootStreamHost
                 bool matchesTab = false;
                 if (_activeTab == AppTab.Movies) matchesTab = (effType == "MOVIE" || effType == "VIDEO");
                 else if (_activeTab == AppTab.TvShows) matchesTab = (effType == "EPISODE" || effType == "SERIES");
+                else if (_activeTab == AppTab.Games) matchesTab = (effType == "GAME");
                 else if (_activeTab == AppTab.Music) matchesTab = (effType == "AUDIO");
                 if (!matchesTab) continue;
 
@@ -3065,8 +3538,16 @@ namespace LootStreamHost
 
             if (_activeTab == AppTab.Movies) _lblPageHeading.Text = "Movies";
             else if (_activeTab == AppTab.TvShows) _lblPageHeading.Text = "TV Shows";
+            else if (_activeTab == AppTab.Games) _lblPageHeading.Text = "Games";
             else _lblPageHeading.Text = "Music";
             _lblPageSubheading.Text = filtered.Count + " items matching";
+
+            if (_activeTab == AppTab.TvShows && filtered.Count > 0)
+            {
+                RenderTvShowsHierarchy(filtered, progSnapshot, metaSnapshot);
+                _mediaGrid.ResumeLayout();
+                return;
+            }
 
             if (filtered.Count == 0)
             {
@@ -3077,7 +3558,7 @@ namespace LootStreamHost
                 emptyBox.CornerRadius = 20;
                 emptyBox.BorderColor = _border;
                 Label lblEmpty = new Label();
-                lblEmpty.Text = "No matching media files here yet.\nClick '+ Add Media Folder' on Home or Folders & Server to add Movies, TV Shows, or Music folders.";
+                lblEmpty.Text = "No matching media files here yet.\nClick '+ Add Media Folder' on Home or Folders & Server to add Movies, TV Shows, Games, or Music folders.";
                 lblEmpty.ForeColor = _textSecondary;
                 lblEmpty.BackColor = _surface;
                 lblEmpty.Font = new Font("Segoe UI", 10.5f);
@@ -3099,16 +3580,576 @@ namespace LootStreamHost
             _mediaGrid.ResumeLayout();
         }
 
+        private void StyleFilterButton(CyberPillButton btn, bool active, Color borderColor, Color gStart, Color gEnd, Color activeFg, Color idleFg)
+        {
+            if (btn == null) return;
+            btn.BackColor = active ? gStart : _surfaceAlt;
+            btn.ForeColor = active ? activeFg : idleFg;
+            btn.GradientStartColor = active ? gStart : Color.Empty;
+            btn.GradientEndColor = active ? gEnd : Color.Empty;
+            btn.PillBorderColor = active ? borderColor : Color.FromArgb(borderColor.R / 2, borderColor.G / 2, borderColor.B / 2);
+            btn.BorderThickness = active ? 2 : 1;
+            btn.Invalidate();
+        }
+
+        private void RenderTvShowsHierarchy(
+            List<MediaEntry> filtered,
+            Dictionary<string, ItemProgress> progSnapshot,
+            Dictionary<string, MediaMetadataInfo> metaSnapshot)
+        {
+            Dictionary<string, List<MediaEntry>> groupsByKey = new Dictionary<string, List<MediaEntry>>();
+            Dictionary<string, string> displayNameByKey = new Dictionary<string, string>();
+            List<string> orderedKeys = new List<string>();
+
+            foreach (MediaEntry item in filtered)
+            {
+                string showName = !string.IsNullOrEmpty(item.SeriesName)
+                    ? item.SeriesName.Trim()
+                    : (!string.IsNullOrEmpty(item.Subtitle) ? item.Subtitle.Trim() : item.Title);
+                if (string.IsNullOrEmpty(showName)) showName = "TV Series";
+                string showKey = showName.ToLowerInvariant();
+                if (!groupsByKey.ContainsKey(showKey))
+                {
+                    groupsByKey[showKey] = new List<MediaEntry>();
+                    displayNameByKey[showKey] = showName;
+                    orderedKeys.Add(showKey);
+                }
+                groupsByKey[showKey].Add(item);
+            }
+            orderedKeys.Sort(delegate(string a, string b)
+            {
+                return string.Compare(displayNameByKey[a], displayNameByKey[b], StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (!string.IsNullOrEmpty(_selectedSeriesKey) && groupsByKey.ContainsKey(_selectedSeriesKey))
+            {
+                List<MediaEntry> showItems = new List<MediaEntry>(groupsByKey[_selectedSeriesKey]);
+                string showTitle = displayNameByKey[_selectedSeriesKey];
+                Dictionary<int, List<MediaEntry>> bySeason = new Dictionary<int, List<MediaEntry>>();
+                string showPoster = "";
+                string showLocalPoster = "";
+                string showOverview = "";
+                double? bestRating = null;
+
+                foreach (MediaEntry ep in showItems)
+                {
+                    MediaMetadataInfo m = metaSnapshot.ContainsKey(ep.Id) ? metaSnapshot[ep.Id] : null;
+                    if (string.IsNullOrEmpty(showLocalPoster) && !string.IsNullOrEmpty(ep.PosterPath)) showLocalPoster = ep.PosterPath;
+                    if (m != null)
+                    {
+                        if (string.IsNullOrEmpty(showPoster))
+                        {
+                            if (!string.IsNullOrEmpty(m.SeriesPosterUrl)) showPoster = m.SeriesPosterUrl;
+                            else if (!string.IsNullOrEmpty(m.PosterUrl)) showPoster = m.PosterUrl;
+                        }
+                        if (string.IsNullOrEmpty(showOverview))
+                        {
+                            if (!string.IsNullOrEmpty(m.SeriesOverview)) showOverview = m.SeriesOverview;
+                            else if (!string.IsNullOrEmpty(m.Overview)) showOverview = m.Overview;
+                        }
+                        if (!bestRating.HasValue && m.CommunityRating.HasValue) bestRating = m.CommunityRating;
+                    }
+                    int sNum = ep.SeasonNumber.HasValue ? ep.SeasonNumber.Value : 1;
+                    if (!bySeason.ContainsKey(sNum)) bySeason[sNum] = new List<MediaEntry>();
+                    bySeason[sNum].Add(ep);
+                }
+
+                List<int> seasons = new List<int>(bySeason.Keys);
+                seasons.Sort();
+                int activeSeason = (_selectedSeasonNumber.HasValue && bySeason.ContainsKey(_selectedSeasonNumber.Value))
+                    ? _selectedSeasonNumber.Value
+                    : seasons[0];
+                _selectedSeasonNumber = activeSeason;
+
+                List<MediaEntry> seasonEps = new List<MediaEntry>(bySeason[activeSeason]);
+                seasonEps.Sort(delegate(MediaEntry a, MediaEntry b)
+                {
+                    int ea = a.EpisodeNumber.HasValue ? a.EpisodeNumber.Value : 9999;
+                    int eb = b.EpisodeNumber.HasValue ? b.EpisodeNumber.Value : 9999;
+                    if (ea != eb) return ea.CompareTo(eb);
+                    return string.Compare(a.Title ?? "", b.Title ?? "", StringComparison.OrdinalIgnoreCase);
+                });
+
+                _lblPageHeading.Text = showTitle;
+                _lblPageSubheading.Text = seasons.Count + (seasons.Count == 1 ? " Season" : " Seasons") + "  |  Season " + activeSeason + " (" + seasonEps.Count + " episodes)";
+
+                int stageWidth = Math.Max(680, _mediaGrid.ClientSize.Width - 40);
+                RoundedPanel hero = new RoundedPanel();
+                hero.Size = new Size(stageWidth, 184);
+                hero.Margin = new Padding(6, 4, 6, 12);
+                hero.BackColor = _surface;
+                hero.GradientTopColor = _tintPurple;
+                hero.GradientBottomColor = _surface;
+                hero.TopAccentColor = _purple;
+                hero.TopAccentHeight = 4;
+                hero.CornerRadius = 20;
+                hero.BorderColor = Color.FromArgb(118, 72, 182);
+
+                CyberPillButton btnBackShows = CreatePillButton("< All TV Shows", _surfaceAlt, _cyan, 134, 32, 16, _cyan);
+                btnBackShows.Location = new Point(16, 14);
+                btnBackShows.Click += delegate
+                {
+                    _selectedSeriesKey = null;
+                    _selectedSeasonNumber = null;
+                    RenderActiveTab();
+                };
+                hero.Controls.Add(btnBackShows);
+
+                RoundedPanel heroPosterBox = new RoundedPanel();
+                heroPosterBox.Size = new Size(92, 122);
+                heroPosterBox.Location = new Point(16, 52);
+                heroPosterBox.BackColor = Color.FromArgb(22, 24, 50);
+                heroPosterBox.CornerRadius = 12;
+                heroPosterBox.BorderColor = _purple;
+                heroPosterBox.ClipToRoundedRegion = true;
+
+                PictureBox heroPic = new PictureBox();
+                heroPic.Dock = DockStyle.Fill;
+                heroPic.SizeMode = PictureBoxSizeMode.Zoom;
+                Label heroGlyph = new Label();
+                heroGlyph.Text = "TV SHOW";
+                heroGlyph.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+                heroGlyph.ForeColor = _purple;
+                heroGlyph.BackColor = Color.FromArgb(22, 24, 50);
+                heroGlyph.TextAlign = ContentAlignment.MiddleCenter;
+                heroGlyph.Dock = DockStyle.Fill;
+                Image localHeroImg = CyberUiAssets.LoadImageUnlocked(showLocalPoster);
+                if (localHeroImg != null)
+                {
+                    _cardBitmaps.Add(localHeroImg);
+                    heroPic.Image = localHeroImg;
+                    heroPosterBox.Controls.Add(heroPic);
+                }
+                else if (!string.IsNullOrEmpty(showPoster) && showPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    Image cachedHero = TryGetOrFetchRemotePoster(showPoster, heroPic, heroGlyph);
+                    if (cachedHero != null)
+                    {
+                        heroPic.Image = cachedHero;
+                        heroGlyph.Visible = false;
+                    }
+                    heroPosterBox.Controls.Add(heroPic);
+                    heroPosterBox.Controls.Add(heroGlyph);
+                    if (cachedHero == null) heroGlyph.BringToFront();
+                }
+                else
+                {
+                    heroPosterBox.Controls.Add(heroGlyph);
+                }
+                hero.Controls.Add(heroPosterBox);
+
+                Label lblHeroShow = new Label();
+                lblHeroShow.Text = showTitle + (bestRating.HasValue ? ("   * " + string.Format("{0:0.0}", bestRating.Value)) : "");
+                lblHeroShow.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
+                lblHeroShow.ForeColor = _textPrimary;
+                lblHeroShow.BackColor = Color.Transparent;
+                lblHeroShow.Location = new Point(124, 52);
+                lblHeroShow.Size = new Size(stageWidth - 290, 30);
+                hero.Controls.Add(lblHeroShow);
+
+                Label lblHeroDesc = new Label();
+                lblHeroDesc.Text = !string.IsNullOrEmpty(showOverview) ? showOverview : "Select Season 1, Season 2, Season 3... below to browse episodes with IMDb titles and posters.";
+                lblHeroDesc.Font = new Font("Segoe UI", 9f);
+                lblHeroDesc.ForeColor = _textSecondary;
+                lblHeroDesc.BackColor = Color.Transparent;
+                lblHeroDesc.Location = new Point(124, 86);
+                lblHeroDesc.Size = new Size(stageWidth - 290, 48);
+                hero.Controls.Add(lblHeroDesc);
+
+                CyberPillButton btnPlaySeason = CreatePillButton("Play Season " + activeSeason, _green, _bg, 146, 36, 18, _cyan);
+                btnPlaySeason.GradientStartColor = _green;
+                btnPlaySeason.GradientEndColor = _cyan;
+                btnPlaySeason.Location = new Point(stageWidth - 164, 54);
+                btnPlaySeason.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                btnPlaySeason.Click += delegate
+                {
+                    if (seasonEps.Count > 0) PlayMediaItem(seasonEps[0], seasonEps);
+                };
+                hero.Controls.Add(btnPlaySeason);
+
+                // Season selector pill bar inside hero
+                FlowLayoutPanel seasonBar = new FlowLayoutPanel();
+                seasonBar.Location = new Point(120, 140);
+                seasonBar.Size = new Size(stageWidth - 140, 38);
+                seasonBar.BackColor = Color.Transparent;
+                seasonBar.WrapContents = true;
+                foreach (int sNum in seasons)
+                {
+                    int capturedSeason = sNum;
+                    bool isSel = (sNum == activeSeason);
+                    CyberPillButton sBtn = CreatePillButton(
+                        "Season " + sNum + " (" + bySeason[sNum].Count + ")",
+                        isSel ? _purple : _surfaceAlt,
+                        isSel ? Color.White : Color.FromArgb(216, 195, 255),
+                        126,
+                        32,
+                        16,
+                        isSel ? Color.FromArgb(236, 72, 153) : Color.FromArgb(88, 64, 138)
+                    );
+                    if (isSel)
+                    {
+                        sBtn.GradientStartColor = _purple;
+                        sBtn.GradientEndColor = Color.FromArgb(219, 39, 119);
+                        sBtn.BorderThickness = 2;
+                    }
+                    sBtn.Margin = new Padding(0, 0, 8, 4);
+                    sBtn.Click += delegate
+                    {
+                        _selectedSeasonNumber = capturedSeason;
+                        RenderActiveTab();
+                    };
+                    seasonBar.Controls.Add(sBtn);
+                }
+                hero.Controls.Add(seasonBar);
+                _mediaGrid.Controls.Add(hero);
+
+                foreach (MediaEntry ep in seasonEps)
+                {
+                    ItemProgress prog = progSnapshot.ContainsKey(ep.Id) ? progSnapshot[ep.Id] : null;
+                    MediaMetadataInfo meta = metaSnapshot.ContainsKey(ep.Id) ? metaSnapshot[ep.Id] : null;
+                    _mediaGrid.Controls.Add(CreateEpisodeRowCard(ep, prog, meta, seasonEps, stageWidth));
+                }
+                return;
+            }
+
+            _lblPageSubheading.Text = orderedKeys.Count + " TV Shows (" + filtered.Count + " episodes)  |  Click any show poster to open Seasons & Episodes";
+            foreach (string key in orderedKeys)
+            {
+                _mediaGrid.Controls.Add(CreateShowPosterCard(key, displayNameByKey[key], groupsByKey[key], progSnapshot, metaSnapshot));
+            }
+        }
+
+        private Panel CreateShowPosterCard(
+            string seriesKey,
+            string showName,
+            List<MediaEntry> showItems,
+            Dictionary<string, ItemProgress> progSnapshot,
+            Dictionary<string, MediaMetadataInfo> metaSnapshot)
+        {
+            HashSet<int> seasons = new HashSet<int>();
+            string remotePoster = "";
+            string localPoster = "";
+            string overview = "";
+            double? rating = null;
+            int watchedCount = 0;
+
+            foreach (MediaEntry item in showItems)
+            {
+                seasons.Add(item.SeasonNumber.HasValue ? item.SeasonNumber.Value : 1);
+                if (string.IsNullOrEmpty(localPoster) && !string.IsNullOrEmpty(item.PosterPath)) localPoster = item.PosterPath;
+                MediaMetadataInfo m = metaSnapshot.ContainsKey(item.Id) ? metaSnapshot[item.Id] : null;
+                if (m != null)
+                {
+                    if (string.IsNullOrEmpty(remotePoster))
+                    {
+                        if (!string.IsNullOrEmpty(m.SeriesPosterUrl)) remotePoster = m.SeriesPosterUrl;
+                        else if (!string.IsNullOrEmpty(m.PosterUrl)) remotePoster = m.PosterUrl;
+                    }
+                    if (string.IsNullOrEmpty(overview))
+                    {
+                        if (!string.IsNullOrEmpty(m.SeriesOverview)) overview = m.SeriesOverview;
+                        else if (!string.IsNullOrEmpty(m.Overview)) overview = m.Overview;
+                    }
+                    if (!rating.HasValue && m.CommunityRating.HasValue) rating = m.CommunityRating;
+                }
+                ItemProgress p = progSnapshot.ContainsKey(item.Id) ? progSnapshot[item.Id] : null;
+                if (p != null && p.WatchStatus == "WATCHED") watchedCount++;
+            }
+
+            List<int> seasonList = new List<int>(seasons);
+            seasonList.Sort();
+
+            RoundedPanel card = new RoundedPanel();
+            card.Size = new Size(242, 370);
+            card.Margin = new Padding(8);
+            card.BackColor = _surface;
+            card.GradientTopColor = _tintPurple;
+            card.GradientBottomColor = _surface;
+            card.TopAccentColor = _purple;
+            card.TopAccentHeight = 4;
+            card.CornerRadius = 20;
+            card.BorderColor = Color.FromArgb(108, 68, 174);
+            card.Cursor = Cursors.Hand;
+
+            Action openShow = delegate
+            {
+                _selectedSeriesKey = seriesKey;
+                _selectedSeasonNumber = seasonList.Count > 0 ? (int?)seasonList[0] : null;
+                RenderActiveTab();
+            };
+
+            RoundedPanel posterBox = new RoundedPanel();
+            posterBox.Size = new Size(226, 220);
+            posterBox.Location = new Point(8, 10);
+            posterBox.BackColor = Color.FromArgb(22, 24, 52);
+            posterBox.CornerRadius = 14;
+            posterBox.BorderColor = Color.FromArgb(84, 58, 140);
+            posterBox.ClipToRoundedRegion = true;
+            posterBox.Cursor = Cursors.Hand;
+
+            Image localImg = CyberUiAssets.LoadImageUnlocked(localPoster);
+            PictureBox pic = new PictureBox();
+            pic.Dock = DockStyle.Fill;
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            pic.BackColor = Color.FromArgb(18, 22, 46);
+            pic.Cursor = Cursors.Hand;
+            pic.Click += delegate { openShow(); };
+
+            Label lblGlyph = new Label();
+            lblGlyph.Text = "TV SHOW";
+            lblGlyph.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
+            lblGlyph.ForeColor = _purple;
+            lblGlyph.BackColor = Color.FromArgb(22, 24, 52);
+            lblGlyph.TextAlign = ContentAlignment.MiddleCenter;
+            lblGlyph.Dock = DockStyle.Fill;
+            lblGlyph.Cursor = Cursors.Hand;
+            lblGlyph.Click += delegate { openShow(); };
+
+            if (localImg != null)
+            {
+                _cardBitmaps.Add(localImg);
+                pic.Image = localImg;
+                posterBox.Controls.Add(pic);
+            }
+            else if (!string.IsNullOrEmpty(remotePoster) && remotePoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                Image cached = TryGetOrFetchRemotePoster(remotePoster, pic, lblGlyph);
+                if (cached != null)
+                {
+                    pic.Image = cached;
+                    lblGlyph.Visible = false;
+                }
+                posterBox.Controls.Add(pic);
+                posterBox.Controls.Add(lblGlyph);
+                if (cached == null) lblGlyph.BringToFront();
+            }
+            else
+            {
+                posterBox.Controls.Add(lblGlyph);
+            }
+
+            Label lblSeasonsBadge = new Label();
+            lblSeasonsBadge.Text = seasonList.Count + (seasonList.Count == 1 ? " SEASON" : " SEASONS");
+            lblSeasonsBadge.Font = new Font("Consolas", 7.5f, FontStyle.Bold);
+            lblSeasonsBadge.ForeColor = Color.White;
+            lblSeasonsBadge.BackColor = _purple;
+            lblSeasonsBadge.TextAlign = ContentAlignment.MiddleCenter;
+            lblSeasonsBadge.Size = new Size(76, 18);
+            lblSeasonsBadge.Location = new Point(142, 8);
+            posterBox.Controls.Add(lblSeasonsBadge);
+            lblSeasonsBadge.BringToFront();
+
+            if (rating.HasValue && rating.Value > 0)
+            {
+                Label lblRate = new Label();
+                lblRate.Text = string.Format("* {0:0.0}", rating.Value);
+                lblRate.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+                lblRate.ForeColor = _gold;
+                lblRate.BackColor = Color.FromArgb(30, 26, 48);
+                lblRate.TextAlign = ContentAlignment.MiddleCenter;
+                lblRate.Size = new Size(44, 18);
+                lblRate.Location = new Point(8, 8);
+                posterBox.Controls.Add(lblRate);
+                lblRate.BringToFront();
+            }
+
+            Label lblTitle = new Label();
+            lblTitle.Text = showName;
+            lblTitle.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            lblTitle.ForeColor = _textPrimary;
+            lblTitle.BackColor = Color.Transparent;
+            lblTitle.Location = new Point(12, 238);
+            lblTitle.Size = new Size(218, 24);
+            lblTitle.Cursor = Cursors.Hand;
+            lblTitle.Click += delegate { openShow(); };
+
+            Label lblStats = new Label();
+            lblStats.Text = showItems.Count + " Episodes  |  " + watchedCount + " Watched";
+            lblStats.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            lblStats.ForeColor = _cyan;
+            lblStats.BackColor = Color.Transparent;
+            lblStats.Location = new Point(12, 264);
+            lblStats.Size = new Size(218, 18);
+
+            Label lblDesc = new Label();
+            lblDesc.Text = !string.IsNullOrEmpty(overview) ? overview : "Click to choose Season 1, Season 2, Season 3... and watch episodes.";
+            lblDesc.Font = new Font("Segoe UI", 8f);
+            lblDesc.ForeColor = _textSecondary;
+            lblDesc.BackColor = Color.Transparent;
+            lblDesc.Location = new Point(12, 284);
+            lblDesc.Size = new Size(218, 36);
+
+            CyberPillButton btnOpen = CreatePillButton("Browse Seasons & Episodes", _purple, Color.White, 218, 32, 16, Color.FromArgb(216, 180, 254));
+            btnOpen.GradientStartColor = _purple;
+            btnOpen.GradientEndColor = _indigo;
+            btnOpen.Location = new Point(12, 326);
+            btnOpen.Click += delegate { openShow(); };
+
+            card.Click += delegate { openShow(); };
+            card.Controls.Add(posterBox);
+            card.Controls.Add(lblTitle);
+            card.Controls.Add(lblStats);
+            card.Controls.Add(lblDesc);
+            card.Controls.Add(btnOpen);
+            return card;
+        }
+
+        private Panel CreateEpisodeRowCard(
+            MediaEntry ep,
+            ItemProgress prog,
+            MediaMetadataInfo meta,
+            List<MediaEntry> seasonPlaylist,
+            int stageWidth)
+        {
+            string effTitle = (meta != null && !string.IsNullOrEmpty(meta.Title)) ? meta.Title : ep.Title;
+            string effPlot = (meta != null && !string.IsNullOrEmpty(meta.Overview)) ? meta.Overview : "";
+            string effArt = (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl))
+                ? meta.BackdropUrl
+                : ((meta != null && !string.IsNullOrEmpty(meta.PosterUrl)) ? meta.PosterUrl : "");
+            double? effRating = meta != null ? meta.CommunityRating : null;
+            bool isWatched = prog != null && prog.WatchStatus == "WATCHED";
+
+            RoundedPanel row = new RoundedPanel();
+            row.Size = new Size(stageWidth, 108);
+            row.Margin = new Padding(6, 0, 6, 10);
+            row.BackColor = _surface;
+            row.GradientTopColor = isWatched ? _tintGreen : _tintPurple;
+            row.GradientBottomColor = _surface;
+            row.TopAccentColor = isWatched ? _green : _purple;
+            row.TopAccentHeight = 3;
+            row.CornerRadius = 18;
+            row.BorderColor = isWatched ? Color.FromArgb(26, 122, 86) : Color.FromArgb(92, 64, 152);
+
+            RoundedPanel thumb = new RoundedPanel();
+            thumb.Size = new Size(156, 88);
+            thumb.Location = new Point(10, 10);
+            thumb.BackColor = Color.FromArgb(22, 26, 52);
+            thumb.CornerRadius = 12;
+            thumb.BorderColor = Color.FromArgb(84, 58, 140);
+            thumb.ClipToRoundedRegion = true;
+            thumb.Cursor = Cursors.Hand;
+
+            PictureBox pic = new PictureBox();
+            pic.Dock = DockStyle.Fill;
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            pic.Cursor = Cursors.Hand;
+            pic.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
+
+            Label glyph = new Label();
+            glyph.Text = ep.EpisodeNumber.HasValue ? ("EP " + ep.EpisodeNumber.Value) : "EPISODE";
+            glyph.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+            glyph.ForeColor = _purple;
+            glyph.BackColor = Color.FromArgb(22, 26, 52);
+            glyph.TextAlign = ContentAlignment.MiddleCenter;
+            glyph.Dock = DockStyle.Fill;
+            glyph.Cursor = Cursors.Hand;
+            glyph.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
+
+            Image localThumb = CyberUiAssets.LoadImageUnlocked(ep.PosterPath);
+            if (localThumb != null)
+            {
+                _cardBitmaps.Add(localThumb);
+                pic.Image = localThumb;
+                thumb.Controls.Add(pic);
+            }
+            else if (!string.IsNullOrEmpty(effArt) && effArt.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                Image cachedThumb = TryGetOrFetchRemotePoster(effArt, pic, glyph);
+                if (cachedThumb != null)
+                {
+                    pic.Image = cachedThumb;
+                    glyph.Visible = false;
+                }
+                thumb.Controls.Add(pic);
+                thumb.Controls.Add(glyph);
+                if (cachedThumb == null) glyph.BringToFront();
+            }
+            else
+            {
+                thumb.Controls.Add(glyph);
+            }
+
+            string epCode = (ep.SeasonNumber.HasValue && ep.EpisodeNumber.HasValue)
+                ? string.Format("S{0:00}E{1:00}", ep.SeasonNumber.Value, ep.EpisodeNumber.Value)
+                : "Episode";
+
+            Label lblEpTitle = new Label();
+            lblEpTitle.Text = epCode + " - " + effTitle;
+            lblEpTitle.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            lblEpTitle.ForeColor = _textPrimary;
+            lblEpTitle.BackColor = Color.Transparent;
+            lblEpTitle.Location = new Point(180, 12);
+            lblEpTitle.Size = new Size(Math.Max(220, stageWidth - 460), 22);
+            lblEpTitle.Cursor = Cursors.Hand;
+            lblEpTitle.Click += delegate { ShowMediaDetailsDialog(ep); };
+
+            Label lblEpMeta = new Label();
+            lblEpMeta.Text = ep.CodecBadge +
+                (effRating.HasValue ? ("  |  * " + string.Format("{0:0.0}", effRating.Value)) : "") +
+                (isWatched ? "  |  Watched" : "");
+            lblEpMeta.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            lblEpMeta.ForeColor = isWatched ? _green : _cyan;
+            lblEpMeta.BackColor = Color.Transparent;
+            lblEpMeta.Location = new Point(180, 36);
+            lblEpMeta.Size = new Size(Math.Max(220, stageWidth - 460), 18);
+
+            Label lblEpPlot = new Label();
+            lblEpPlot.Text = !string.IsNullOrEmpty(effPlot) ? effPlot : ("File: " + Path.GetFileName(ep.FilePath));
+            lblEpPlot.Font = new Font("Segoe UI", 8.5f);
+            lblEpPlot.ForeColor = _textSecondary;
+            lblEpPlot.BackColor = Color.Transparent;
+            lblEpPlot.Location = new Point(180, 56);
+            lblEpPlot.Size = new Size(Math.Max(220, stageWidth - 460), 40);
+
+            CyberPillButton btnPlay = CreatePillButton("Watch", _green, _bg, 84, 34, 17, _cyan);
+            btnPlay.GradientStartColor = _green;
+            btnPlay.GradientEndColor = _cyan;
+            btnPlay.Location = new Point(stageWidth - 266, 36);
+            btnPlay.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnPlay.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
+
+            CyberPillButton btnInfo = CreatePillButton("Info", _surfaceAlt, _textPrimary, 54, 34, 17, Color.FromArgb(72, 96, 146));
+            btnInfo.Location = new Point(stageWidth - 174, 36);
+            btnInfo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnInfo.Click += delegate { ShowMediaDetailsDialog(ep); };
+
+            CyberPillButton btnFix = CreatePillButton("Fix", _tintCyan, _cyan, 50, 34, 17, Color.FromArgb(24, 130, 172));
+            btnFix.Location = new Point(stageWidth - 112, 36);
+            btnFix.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnFix.Click += delegate { ShowFixMetadataDialog(ep); };
+
+            CyberPillButton btnSeen = CreatePillButton("Seen", isWatched ? Color.FromArgb(16, 68, 48) : _surfaceAlt, isWatched ? _green : _textSecondary, 48, 34, 17, isWatched ? _green : _border);
+            btnSeen.Location = new Point(stageWidth - 56, 36);
+            btnSeen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSeen.Click += delegate
+            {
+                ToggleWatchedItem(ep.Id);
+                RenderActiveTab();
+            };
+
+            row.Controls.Add(thumb);
+            row.Controls.Add(lblEpTitle);
+            row.Controls.Add(lblEpMeta);
+            row.Controls.Add(lblEpPlot);
+            row.Controls.Add(btnPlay);
+            row.Controls.Add(btnInfo);
+            row.Controls.Add(btnFix);
+            row.Controls.Add(btnSeen);
+            return row;
+        }
+
         private void RenderHomeDashboard(List<MediaEntry> snapshot, Dictionary<string, ItemProgress> progSnapshot, Dictionary<string, MediaMetadataInfo> metaSnapshot)
         {
             int movies = 0;
             int tv = 0;
+            int games = 0;
             int music = 0;
             foreach (MediaEntry e in snapshot)
             {
                 MediaMetadataInfo m = metaSnapshot.ContainsKey(e.Id) ? metaSnapshot[e.Id] : null;
                 string mt = (m != null && !string.IsNullOrEmpty(m.MediaType)) ? m.MediaType : e.MediaType;
                 if (mt == "AUDIO") music++;
+                else if (mt == "GAME") games++;
                 else if (mt == "EPISODE" || mt == "SERIES") tv++;
                 else movies++;
             }
@@ -3124,34 +4165,41 @@ namespace LootStreamHost
             heroCard.Size = new Size(Math.Max(420, topBand.Width - 294), 270);
             heroCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             heroCard.BackColor = _surface;
+            heroCard.GradientTopColor = _tintCyan;
+            heroCard.GradientBottomColor = _tintPurple;
+            heroCard.TopAccentColor = _cyan;
+            heroCard.TopAccentHeight = 4;
             heroCard.CornerRadius = 22;
-            heroCard.BorderColor = _border;
+            heroCard.BorderColor = Color.FromArgb(40, 114, 162);
 
             Label lblHeroTitle = new Label();
             lblHeroTitle.Text = _state.ServerName;
             lblHeroTitle.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
             lblHeroTitle.ForeColor = _textPrimary;
-            lblHeroTitle.BackColor = _surface;
+            lblHeroTitle.BackColor = Color.Transparent;
             lblHeroTitle.Location = new Point(22, 16);
             lblHeroTitle.AutoSize = true;
 
             Label lblHeroSub = new Label();
-            lblHeroSub.Text = "Play Movies, TV Shows & Music directly inside LootStream, edit TMDb/OMDb metadata matches, or stream over Wi-Fi.";
+            lblHeroSub.Text = "Play Movies, TV Shows, Games & Music in LootStream with automatic IMDb posters & episode names.";
             lblHeroSub.Font = new Font("Segoe UI", 9.5f);
             lblHeroSub.ForeColor = _textSecondary;
-            lblHeroSub.BackColor = _surface;
+            lblHeroSub.BackColor = Color.Transparent;
             lblHeroSub.Location = new Point(22, 48);
             lblHeroSub.Size = new Size(heroCard.Width - 44, 38);
 
-            Panel stat1 = CreateStatTile("Movies", movies.ToString(), _cyan, 22, 98, delegate { SwitchTab(AppTab.Movies); });
-            Panel stat2 = CreateStatTile("TV Shows", tv.ToString(), _purple, 180, 98, delegate { SwitchTab(AppTab.TvShows); });
-            Panel stat3 = CreateStatTile("Music Tracks", music.ToString(), _green, 338, 98, delegate { SwitchTab(AppTab.Music); });
+            Panel stat1 = CreateStatTile("Movies", movies.ToString(), _sky, _tintCyan, 22, 98, delegate { SwitchTab(AppTab.Movies); });
+            Panel stat2 = CreateStatTile("TV Shows", tv.ToString(), _purple, _tintPurple, 152, 98, delegate { SwitchTab(AppTab.TvShows); });
+            Panel stat3 = CreateStatTile("Games", games.ToString(), _gold, _tintGold, 282, 98, delegate { SwitchTab(AppTab.Games); });
+            Panel stat4 = CreateStatTile("Music", music.ToString(), _green, _tintGreen, 412, 98, delegate { SwitchTab(AppTab.Music); });
 
-            Button btnHeroAddFolder = CreateCyberButton("+ Add Media Folder", _green, _bg, 164, 36);
+            CyberPillButton btnHeroAddFolder = CreatePillButton("+ Add Media Folder", _green, _bg, 164, 36, 18, _cyan);
+            btnHeroAddFolder.GradientStartColor = _green;
+            btnHeroAddFolder.GradientEndColor = _cyan;
             btnHeroAddFolder.Location = new Point(22, 208);
             btnHeroAddFolder.Click += delegate { AddFolder(); RenderActiveTab(); };
 
-            Button btnHeroRescan = CreateCyberButton("Rescan Library", _surfaceAlt, _cyan, 134, 36);
+            CyberPillButton btnHeroRescan = CreatePillButton("Rescan Library", _tintCyan, _sky, 134, 36, 18, _sky);
             btnHeroRescan.Location = new Point(194, 208);
             btnHeroRescan.Click += delegate
             {
@@ -3159,7 +4207,7 @@ namespace LootStreamHost
                 RenderActiveTab();
             };
 
-            Button btnHeroSettings = CreateCyberButton("Metadata & Keys", _surfaceAlt, _textPrimary, 138, 36);
+            CyberPillButton btnHeroSettings = CreatePillButton("Metadata & Keys", _tintPurple, Color.FromArgb(221, 214, 254), 138, 36, 18, _purple);
             btnHeroSettings.Location = new Point(336, 208);
             btnHeroSettings.Click += delegate { SwitchTab(AppTab.Folders); };
 
@@ -3168,6 +4216,7 @@ namespace LootStreamHost
             heroCard.Controls.Add(stat1);
             heroCard.Controls.Add(stat2);
             heroCard.Controls.Add(stat3);
+            heroCard.Controls.Add(stat4);
             heroCard.Controls.Add(btnHeroAddFolder);
             heroCard.Controls.Add(btnHeroRescan);
             heroCard.Controls.Add(btnHeroSettings);
@@ -3178,14 +4227,18 @@ namespace LootStreamHost
             qrCard.Size = new Size(276, 270);
             qrCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             qrCard.BackColor = _surface;
+            qrCard.GradientTopColor = _tintGreen;
+            qrCard.GradientBottomColor = _surface;
+            qrCard.TopAccentColor = _green;
+            qrCard.TopAccentHeight = 4;
             qrCard.CornerRadius = 22;
-            qrCard.BorderColor = _border;
+            qrCard.BorderColor = Color.FromArgb(24, 136, 108);
 
             Label lblQrHdr = new Label();
             lblQrHdr.Text = "Easy Wi-Fi Android Login";
             lblQrHdr.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-            lblQrHdr.ForeColor = _cyan;
-            lblQrHdr.BackColor = _surface;
+            lblQrHdr.ForeColor = _green;
+            lblQrHdr.BackColor = Color.Transparent;
             lblQrHdr.TextAlign = ContentAlignment.MiddleCenter;
             lblQrHdr.Location = new Point(12, 10);
             lblQrHdr.Size = new Size(252, 22);
@@ -3201,7 +4254,7 @@ namespace LootStreamHost
             _lblHomeQuickCode.Text = FormatSixDigitCode(_quickCode);
             _lblHomeQuickCode.Font = new Font("Consolas", 17f, FontStyle.Bold);
             _lblHomeQuickCode.ForeColor = _green;
-            _lblHomeQuickCode.BackColor = _surface;
+            _lblHomeQuickCode.BackColor = Color.Transparent;
             _lblHomeQuickCode.TextAlign = ContentAlignment.MiddleCenter;
             _lblHomeQuickCode.Location = new Point(12, 178);
             _lblHomeQuickCode.Size = new Size(252, 30);
@@ -3209,13 +4262,13 @@ namespace LootStreamHost
             _lblHomeLanUrl = new Label();
             _lblHomeLanUrl.Text = GetLanUrl();
             _lblHomeLanUrl.Font = new Font("Consolas", 8.5f);
-            _lblHomeLanUrl.ForeColor = _textSecondary;
-            _lblHomeLanUrl.BackColor = _surface;
+            _lblHomeLanUrl.ForeColor = _cyan;
+            _lblHomeLanUrl.BackColor = Color.Transparent;
             _lblHomeLanUrl.TextAlign = ContentAlignment.MiddleCenter;
             _lblHomeLanUrl.Location = new Point(12, 208);
             _lblHomeLanUrl.Size = new Size(252, 18);
 
-            Button btnHomeNewCode = CreateCyberButton("New 6-Digit Code", _surfaceAlt, _cyan, 168, 30);
+            CyberPillButton btnHomeNewCode = CreatePillButton("New 6-Digit Code", _tintCyan, _cyan, 168, 30, 15, _cyan);
             btnHomeNewCode.Location = new Point(54, 232);
             btnHomeNewCode.Click += delegate { RefreshQuickCode(); };
 
@@ -3293,30 +4346,38 @@ namespace LootStreamHost
             }
         }
 
-        private Panel CreateStatTile(string label, string count, Color accent, int x, int y, Action onClick)
+        private Panel CreateStatTile(string label, string count, Color accent, Color tintBg, int x, int y, Action onClick)
         {
             RoundedPanel p = new RoundedPanel();
-            p.Size = new Size(148, 88);
+            p.Size = new Size(122, 88);
             p.Location = new Point(x, y);
-            p.BackColor = _surfaceAlt;
+            p.BackColor = tintBg;
+            p.GradientTopColor = tintBg;
+            p.GradientBottomColor = _surface;
+            p.TopAccentColor = accent;
+            p.TopAccentHeight = 3;
             p.CornerRadius = 16;
-            p.BorderColor = _border;
+            p.BorderColor = Color.FromArgb(
+                Math.Min(255, (accent.R + _surface.R) / 2),
+                Math.Min(255, (accent.G + _surface.G) / 2),
+                Math.Min(255, (accent.B + _surface.B) / 2)
+            );
             p.Cursor = Cursors.Hand;
 
             Label lblCount = new Label();
             lblCount.Text = count;
             lblCount.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
             lblCount.ForeColor = accent;
-            lblCount.BackColor = _surfaceAlt;
-            lblCount.Location = new Point(14, 12);
+            lblCount.BackColor = Color.Transparent;
+            lblCount.Location = new Point(14, 14);
             lblCount.AutoSize = true;
 
             Label lblName = new Label();
             lblName.Text = label;
-            lblName.Font = new Font("Segoe UI", 9f);
-            lblName.ForeColor = _textSecondary;
-            lblName.BackColor = _surfaceAlt;
-            lblName.Location = new Point(16, 52);
+            lblName.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            lblName.ForeColor = _textPrimary;
+            lblName.BackColor = Color.Transparent;
+            lblName.Location = new Point(16, 54);
             lblName.AutoSize = true;
 
             EventHandler clickHandler = delegate { onClick(); };
@@ -3336,12 +4397,17 @@ namespace LootStreamHost
             int? effYear = (meta != null && meta.ReleaseYear.HasValue) ? meta.ReleaseYear : item.ReleaseYear;
             double? effRating = meta != null ? meta.CommunityRating : null;
             string effOverview = (meta != null && !string.IsNullOrEmpty(meta.Overview)) ? meta.Overview : "";
-            string effRemotePoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl)) ? meta.PosterUrl : "";
+            string effRemotePoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
+                ? meta.PosterUrl
+                : (meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl) ? meta.SeriesPosterUrl : "");
             bool isManual = meta != null && meta.IsManualOverride;
 
             bool isAudio = effType == "AUDIO";
+            bool isGame = effType == "GAME";
             bool isTv = effType == "EPISODE" || effType == "SERIES";
-            Color accent = isAudio ? _green : (isTv ? _purple : _cyan);
+            Color accent = isAudio ? _green : (isGame ? _gold : (isTv ? _purple : _sky));
+            Color cardTint = isAudio ? _tintGreen : (isGame ? _tintGold : (isTv ? _tintPurple : _tintCyan));
+            Color ctaEnd = isAudio ? _cyan : (isGame ? _coral : (isTv ? _indigo : _indigo));
             bool isFav = prog != null && prog.IsFavorite;
             bool isWatched = prog != null && prog.WatchStatus == "WATCHED";
 
@@ -3349,15 +4415,27 @@ namespace LootStreamHost
             card.Size = new Size(272, 336);
             card.Margin = new Padding(8);
             card.BackColor = _surface;
+            card.GradientTopColor = cardTint;
+            card.GradientBottomColor = _surface;
+            card.TopAccentColor = accent;
+            card.TopAccentHeight = 4;
             card.CornerRadius = 20;
-            card.BorderColor = _border;
+            card.BorderColor = Color.FromArgb(
+                Math.Min(255, (accent.R + _surface.R * 2) / 3),
+                Math.Min(255, (accent.G + _surface.G * 2) / 3),
+                Math.Min(255, (accent.B + _surface.B * 2) / 3)
+            );
 
             RoundedPanel thumbBox = new RoundedPanel();
-            thumbBox.Size = new Size(256, 146);
-            thumbBox.Location = new Point(8, 8);
-            thumbBox.BackColor = Color.FromArgb(20, 29, 46);
+            thumbBox.Size = new Size(256, 144);
+            thumbBox.Location = new Point(8, 10);
+            thumbBox.BackColor = cardTint;
             thumbBox.CornerRadius = 14;
-            thumbBox.BorderColor = Color.Transparent;
+            thumbBox.BorderColor = Color.FromArgb(
+                Math.Min(255, (accent.R + _surface.R) / 2),
+                Math.Min(255, (accent.G + _surface.G) / 2),
+                Math.Min(255, (accent.B + _surface.B) / 2)
+            );
             thumbBox.ClipToRoundedRegion = true;
             thumbBox.Cursor = Cursors.Hand;
 
@@ -3365,15 +4443,15 @@ namespace LootStreamHost
             PictureBox pic = new PictureBox();
             pic.Dock = DockStyle.Fill;
             pic.SizeMode = PictureBoxSizeMode.Zoom;
-            pic.BackColor = Color.FromArgb(16, 24, 38);
+            pic.BackColor = Color.FromArgb(14, 21, 38);
             pic.Cursor = Cursors.Hand;
             pic.Click += delegate { PlayMediaItem(item, playlistContext); };
 
             Label lblGlyph = new Label();
-            lblGlyph.Text = isAudio ? "AUDIO" : (isTv ? "TV SHOW" : "MOVIE");
+            lblGlyph.Text = isAudio ? "AUDIO" : (isGame ? "GAME" : (isTv ? "TV SHOW" : "MOVIE"));
             lblGlyph.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold);
             lblGlyph.ForeColor = accent;
-            lblGlyph.BackColor = Color.FromArgb(20, 29, 46);
+            lblGlyph.BackColor = cardTint;
             lblGlyph.TextAlign = ContentAlignment.MiddleCenter;
             lblGlyph.Dock = DockStyle.Fill;
             lblGlyph.Cursor = Cursors.Hand;
@@ -3405,7 +4483,7 @@ namespace LootStreamHost
             Label lblCodec = new Label();
             lblCodec.Text = item.CodecBadge;
             lblCodec.Font = new Font("Consolas", 7.5f, FontStyle.Bold);
-            lblCodec.ForeColor = _bg;
+            lblCodec.ForeColor = isTv ? Color.White : _bg;
             lblCodec.BackColor = accent;
             lblCodec.TextAlign = ContentAlignment.MiddleCenter;
             lblCodec.Size = new Size(44, 18);
@@ -3419,7 +4497,7 @@ namespace LootStreamHost
                 lblRate.Text = string.Format("* {0:0.0}", effRating.Value);
                 lblRate.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
                 lblRate.ForeColor = _gold;
-                lblRate.BackColor = Color.FromArgb(22, 30, 48);
+                lblRate.BackColor = Color.FromArgb(24, 30, 50);
                 lblRate.TextAlign = ContentAlignment.MiddleCenter;
                 lblRate.Size = new Size(44, 18);
                 lblRate.Location = new Point(8, 8);
@@ -3446,7 +4524,7 @@ namespace LootStreamHost
                 double pct = Math.Min(1.0, Math.Max(0.0, (double)prog.PlaybackPositionMs / (double)prog.DurationMs));
                 Panel barBg = new Panel();
                 barBg.Size = new Size(256, 4);
-                barBg.Location = new Point(0, 142);
+                barBg.Location = new Point(0, 140);
                 barBg.BackColor = Color.FromArgb(40, 50, 70);
                 Panel barFill = new Panel();
                 barFill.Size = new Size(Math.Max(6, (int)(256.0 * pct)), 4);
@@ -3461,7 +4539,7 @@ namespace LootStreamHost
             lblTitle.Text = effTitle;
             lblTitle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblTitle.ForeColor = _textPrimary;
-            lblTitle.BackColor = _surface;
+            lblTitle.BackColor = Color.Transparent;
             lblTitle.Location = new Point(12, 162);
             lblTitle.Size = new Size(248, 38);
             lblTitle.Cursor = Cursors.Hand;
@@ -3479,9 +4557,9 @@ namespace LootStreamHost
 
             Label lblSub = new Label();
             lblSub.Text = string.Join(" | ", metaParts.ToArray());
-            lblSub.Font = new Font("Segoe UI", 8.5f);
-            lblSub.ForeColor = isWatched ? _green : _cyan;
-            lblSub.BackColor = _surface;
+            lblSub.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            lblSub.ForeColor = isWatched ? _green : accent;
+            lblSub.BackColor = Color.Transparent;
             lblSub.Location = new Point(12, 202);
             lblSub.Size = new Size(248, 20);
 
@@ -3491,23 +4569,25 @@ namespace LootStreamHost
                 : (FormatBytes(item.FileSizeBytes) + "  |  Click Info or Fix to match metadata");
             lblPlot.Font = new Font("Segoe UI", 8f);
             lblPlot.ForeColor = _textSecondary;
-            lblPlot.BackColor = _surface;
+            lblPlot.BackColor = Color.Transparent;
             lblPlot.Location = new Point(12, 224);
             lblPlot.Size = new Size(248, 54);
 
-            Button btnPlay = CreatePillButton(isAudio ? "Listen" : "Watch", accent, _bg, 74, 32, 16, accent);
+            CyberPillButton btnPlay = CreatePillButton(isAudio ? "Listen" : "Watch", accent, isTv ? Color.White : _bg, 74, 32, 16, accent);
+            btnPlay.GradientStartColor = accent;
+            btnPlay.GradientEndColor = ctaEnd;
             btnPlay.Location = new Point(10, 290);
             btnPlay.Click += delegate { PlayMediaItem(item, playlistContext); };
 
-            Button btnInfo = CreatePillButton("Info", _surfaceAlt, _textPrimary, 44, 32, 16, _border);
+            CyberPillButton btnInfo = CreatePillButton("Info", _surfaceAlt, _textPrimary, 44, 32, 16, Color.FromArgb(72, 96, 146));
             btnInfo.Location = new Point(88, 290);
             btnInfo.Click += delegate { ShowMediaDetailsDialog(item); };
 
-            Button btnFix = CreatePillButton("Fix", _surfaceAlt, _cyan, 40, 32, 16, _border);
+            CyberPillButton btnFix = CreatePillButton("Fix", _tintCyan, _cyan, 40, 32, 16, Color.FromArgb(24, 130, 172));
             btnFix.Location = new Point(136, 290);
             btnFix.Click += delegate { ShowFixMetadataDialog(item); };
 
-            Button btnFav = CreatePillButton("Fav", isFav ? Color.FromArgb(62, 50, 16) : _surfaceAlt, isFav ? Color.Gold : _textSecondary, 38, 32, 16, _border);
+            CyberPillButton btnFav = CreatePillButton("Fav", isFav ? Color.FromArgb(68, 52, 16) : _surfaceAlt, isFav ? Color.Gold : _textSecondary, 38, 32, 16, isFav ? _gold : _border);
             btnFav.Location = new Point(180, 290);
             btnFav.Click += delegate
             {
@@ -3515,7 +4595,7 @@ namespace LootStreamHost
                 RenderActiveTab();
             };
 
-            Button btnWat = CreatePillButton("Seen", isWatched ? Color.FromArgb(16, 58, 42) : _surfaceAlt, isWatched ? _green : _textSecondary, 40, 32, 16, _border);
+            CyberPillButton btnWat = CreatePillButton("Seen", isWatched ? Color.FromArgb(16, 68, 48) : _surfaceAlt, isWatched ? _green : _textSecondary, 40, 32, 16, isWatched ? _green : _border);
             btnWat.Location = new Point(222, 290);
             btnWat.Click += delegate
             {
@@ -3629,6 +4709,81 @@ namespace LootStreamHost
             return h > 0 ? string.Format("{0}:{1:00}:{2:00}", h, m, s) : string.Format("{0}:{1:00}", m, s);
         }
 
+        private void OpenCurrentInWebTheater()
+        {
+            string url = "http://127.0.0.1:" + _state.Port + "/";
+            if (_currentItem != null)
+            {
+                url += "#play=" + Uri.EscapeDataString(_currentItem.Id);
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        private void TryFallbackToLegacyWmp()
+        {
+            if (_currentItem == null) return;
+            _useWpfEngine = false;
+            if (_wpfHost != null)
+            {
+                _wpfHost.StopPlayback();
+                _wpfHost.Visible = false;
+            }
+            bool ok = (_wmpHost != null && _wmpHost.TryLoad(_currentItem.FilePath, _lastLoadResumeSec));
+            if (ok)
+            {
+                _wmpHost.SetVolume(_volumeBar != null ? _volumeBar.Value : 85);
+                _wmpHost.SetMute(_isMuted);
+                _wmpFallbackPanel.Visible = false;
+                if (_currentItem.MediaType != "AUDIO")
+                {
+                    _wmpHost.Visible = true;
+                    _wmpHost.BringToFront();
+                }
+                else
+                {
+                    _audioStagePanel.Visible = true;
+                    _audioStagePanel.BringToFront();
+                }
+                AppendLog("Switched playback to Legacy Windows Media Player engine.");
+            }
+            else
+            {
+                string reason = "";
+                if (_wpfHost != null && !string.IsNullOrEmpty(_wpfHost.LastError)) reason = "WPF: " + _wpfHost.LastError;
+                if (_wmpHost != null && !string.IsNullOrEmpty(_wmpHost.LastError))
+                {
+                    if (!string.IsNullOrEmpty(reason)) reason += "  |  ";
+                    reason += "WMP: " + _wmpHost.LastError;
+                }
+                if (_lblFallbackReason != null) _lblFallbackReason.Text = reason;
+                _audioStagePanel.Visible = false;
+                if (_wmpHost != null) _wmpHost.Visible = false;
+                _wmpFallbackPanel.Visible = true;
+                _wmpFallbackPanel.BringToFront();
+            }
+        }
+
+        private void ActiveGetSnapshot(out int playState, out double positionSec, out double durationSec)
+        {
+            if (_useWpfEngine && _wpfHost != null)
+            {
+                _wpfHost.GetStateSnapshot(out playState, out positionSec, out durationSec);
+                return;
+            }
+            if (_wmpHost != null)
+            {
+                _wmpHost.GetStateSnapshot(out playState, out positionSec, out durationSec);
+                return;
+            }
+            playState = 0;
+            positionSec = 0.0;
+            durationSec = 0.0;
+        }
+
         private void PlayMediaItem(MediaEntry item, List<MediaEntry> playlistContext)
         {
             if (item == null || !File.Exists(item.FilePath))
@@ -3690,44 +4845,94 @@ namespace LootStreamHost
                     _picAudioArt.Image = null;
                 }
                 _picAudioArt.Image = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
-                _audioStagePanel.BringToFront();
             }
 
             SwitchTab(AppTab.Theater);
             UpdateTheaterActionBadges();
 
-            bool started = _wmpHost != null && _wmpHost.TryLoad(item.FilePath, resumeSec);
+            _lastLoadResumeSec = resumeSec;
+            _triedWmpFallbackForCurrent = false;
+            if (_wmpHost != null) _wmpHost.StopPlayback();
+            if (_wpfHost != null) _wpfHost.StopPlayback();
+
+            bool started = false;
+            if (_wpfHost != null && _wpfHost.IsAvailable)
+            {
+                _useWpfEngine = true;
+                started = _wpfHost.TryLoad(item.FilePath, resumeSec);
+                if (started)
+                {
+                    _wpfHost.SetVolume(_volumeBar != null ? _volumeBar.Value : 85);
+                    _wpfHost.SetMute(_isMuted);
+                }
+            }
+            if (!started)
+            {
+                _triedWmpFallbackForCurrent = true;
+                _useWpfEngine = false;
+                started = (_wmpHost != null && _wmpHost.TryLoad(item.FilePath, resumeSec));
+                if (started)
+                {
+                    _wmpHost.SetVolume(_volumeBar != null ? _volumeBar.Value : 85);
+                    _wmpHost.SetMute(_isMuted);
+                }
+            }
+
             _wmpFallbackPanel.Visible = !started;
             if (!started)
             {
+                if (_wpfHost != null) _wpfHost.Visible = false;
+                if (_wmpHost != null) _wmpHost.Visible = false;
                 _audioStagePanel.Visible = false;
+                if (_lblFallbackReason != null)
+                {
+                    _lblFallbackReason.Text = (_wpfHost != null && !string.IsNullOrEmpty(_wpfHost.LastError))
+                        ? _wpfHost.LastError
+                        : (_wmpHost != null ? _wmpHost.LastError : "");
+                }
                 _wmpFallbackPanel.BringToFront();
             }
             else if (isAudio)
             {
+                if (_wpfHost != null) _wpfHost.Visible = _useWpfEngine;
+                if (_wmpHost != null) _wmpHost.Visible = !_useWpfEngine;
                 _audioStagePanel.BringToFront();
             }
+            else if (_useWpfEngine && _wpfHost != null)
+            {
+                if (_wmpHost != null) _wmpHost.Visible = false;
+                _wpfHost.Visible = true;
+                _wpfHost.BringToFront();
+            }
+            else if (_wmpHost != null)
+            {
+                if (_wpfHost != null) _wpfHost.Visible = false;
+                _wmpHost.Visible = true;
+                _wmpHost.BringToFront();
+            }
 
-            AppendLog("Playing in desktop app: " + item.Title);
+            AppendLog("Playing in desktop app (" + (_useWpfEngine ? "MediaFoundation" : "WMP") + "): " + item.Title);
         }
 
         private void TogglePlayPauseCurrent()
         {
-            if (_currentItem == null || _wmpHost == null) return;
+            if (_currentItem == null) return;
             int ps;
             double pos;
             double dur;
-            _wmpHost.GetStateSnapshot(out ps, out pos, out dur);
+            ActiveGetSnapshot(out ps, out pos, out dur);
             if (ps == 3)
             {
-                _wmpHost.Pause();
+                if (_useWpfEngine && _wpfHost != null) _wpfHost.Pause();
+                else if (_wmpHost != null) _wmpHost.Pause();
                 _btnTheaterPlayPause.Text = "Play";
                 _btnMiniPlayPause.Text = "Play";
                 PersistCurrentPlaybackProgress(false);
             }
             else
             {
-                _wmpHost.Play();
+                if (_useWpfEngine && _wpfHost != null) _wpfHost.Play();
+                else if (_wmpHost != null) _wmpHost.Play();
                 _btnTheaterPlayPause.Text = "Pause";
                 _btnMiniPlayPause.Text = "Pause";
             }
@@ -3736,7 +4941,16 @@ namespace LootStreamHost
         private void StopCurrentPlayback()
         {
             PersistCurrentPlaybackProgress(false);
-            if (_wmpHost != null) _wmpHost.StopPlayback();
+            if (_wpfHost != null)
+            {
+                _wpfHost.StopPlayback();
+                _wpfHost.Visible = false;
+            }
+            if (_wmpHost != null)
+            {
+                _wmpHost.StopPlayback();
+                _wmpHost.Visible = false;
+            }
             _currentItem = null;
             _audioStagePanel.Visible = false;
             _wmpFallbackPanel.Visible = false;
@@ -3748,27 +4962,29 @@ namespace LootStreamHost
 
         private void SeekRelative(double deltaSec)
         {
-            if (_currentItem == null || _wmpHost == null) return;
+            if (_currentItem == null) return;
             int ps;
             double pos;
             double dur;
-            _wmpHost.GetStateSnapshot(out ps, out pos, out dur);
+            ActiveGetSnapshot(out ps, out pos, out dur);
             double next = Math.Max(0.0, pos + deltaSec);
             if (dur > 0) next = Math.Min(dur, next);
-            _wmpHost.SeekToSeconds(next);
+            if (_useWpfEngine && _wpfHost != null) _wpfHost.SeekToSeconds(next);
+            else if (_wmpHost != null) _wmpHost.SeekToSeconds(next);
         }
 
         private void SeekFromTrackBar()
         {
-            if (_currentItem == null || _wmpHost == null) return;
+            if (_currentItem == null) return;
             int ps;
             double pos;
             double dur;
-            _wmpHost.GetStateSnapshot(out ps, out pos, out dur);
+            ActiveGetSnapshot(out ps, out pos, out dur);
             if (dur > 0)
             {
                 double target = ((double)_seekBar.Value / 1000.0) * dur;
-                _wmpHost.SeekToSeconds(target);
+                if (_useWpfEngine && _wpfHost != null) _wpfHost.SeekToSeconds(target);
+                else if (_wmpHost != null) _wmpHost.SeekToSeconds(target);
             }
         }
 
@@ -3811,11 +5027,13 @@ namespace LootStreamHost
 
         private void OnPlaybackTick()
         {
-            if (_currentItem == null || _wmpHost == null || !_wmpHost.IsAvailable) return;
+            if (_currentItem == null) return;
+            if (_useWpfEngine && (_wpfHost == null || !_wpfHost.IsAvailable)) return;
+            if (!_useWpfEngine && (_wmpHost == null || !_wmpHost.IsAvailable)) return;
             int ps;
             double pos;
             double dur;
-            _wmpHost.GetStateSnapshot(out ps, out pos, out dur);
+            ActiveGetSnapshot(out ps, out pos, out dur);
 
             if (dur > 0 && !_isSeekingDrag)
             {
@@ -3855,11 +5073,11 @@ namespace LootStreamHost
 
         private void PersistCurrentPlaybackProgress(bool markWatched)
         {
-            if (_currentItem == null || _wmpHost == null) return;
+            if (_currentItem == null) return;
             int ps;
             double pos;
             double dur;
-            _wmpHost.GetStateSnapshot(out ps, out pos, out dur);
+            ActiveGetSnapshot(out ps, out pos, out dur);
             long posMs = (long)(Math.Max(0.0, pos) * 1000.0);
             long durMs = (long)(Math.Max(0.0, dur) * 1000.0);
 
@@ -4576,19 +5794,27 @@ namespace LootStreamHost
                     string mtype = (req.QueryString["type"] ?? "movie").Trim();
                     string tmdbIdParam = (req.QueryString["tmdbId"] ?? "").Trim();
                     string imdbIdParam = (req.QueryString["imdbId"] ?? "").Trim();
+                    string seasonRaw = (req.QueryString["season"] ?? "").Trim();
+                    string episodeRaw = (req.QueryString["episode"] ?? "").Trim();
+                    int? seasonVal = null;
+                    int? episodeVal = null;
+                    int parsedSn;
+                    int parsedEp;
+                    if (int.TryParse(seasonRaw, out parsedSn)) seasonVal = parsedSn;
+                    if (int.TryParse(episodeRaw, out parsedEp)) episodeVal = parsedEp;
                     bool dataSaver = (req.QueryString["dataSaver"] ?? "0") == "1";
 
                     bool providerConfigured;
                     Dictionary<string, object> metaObj = LookupPrivateMetadata(
                         lookupTitle,
                         yearVal,
-                        string.Equals(mtype, "tv", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(mtype, "series", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(mtype, "episode", StringComparison.OrdinalIgnoreCase),
+                        mtype,
                         dataSaver,
                         out providerConfigured,
                         tmdbIdParam,
-                        imdbIdParam
+                        imdbIdParam,
+                        seasonVal,
+                        episodeVal
                     );
                     WriteJson(res, 200, new Dictionary<string, object>
                     {
@@ -4653,7 +5879,7 @@ namespace LootStreamHost
                     bool hasTmdbKey;
                     bool hasOmdbKey;
                     GetMetadataProviderStatus(out hasTmdbKey, out hasOmdbKey);
-                    bool providersConfigured = hasTmdbKey || hasOmdbKey;
+                    bool providersConfigured = true;
                     Dictionary<string, object> updSnapshot = GetUpdateStatusDict();
                     lock (_syncLock)
                     {
@@ -4664,6 +5890,7 @@ namespace LootStreamHost
                         stateResp["port"] = _state.Port;
                         stateResp["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
                         stateResp["metadataProvidersConfigured"] = providersConfigured;
+                        stateResp["imdbEnabled"] = true;
                         stateResp["tmdbConfigured"] = hasTmdbKey;
                         stateResp["omdbConfigured"] = hasOmdbKey;
                         stateResp["quickCode"] = _quickCode;
@@ -4853,11 +6080,6 @@ namespace LootStreamHost
                 {
                     Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
                     bool force = payload.ContainsKey("force") && payload["force"] != null && Convert.ToBoolean(payload["force"]);
-                    if (!HasPrivateMetadataKeys())
-                    {
-                        WriteJson(res, 400, new Dictionary<string, object> { { "ok", false }, { "error", "No TMDB/OMDb key configured in secrets.env" } });
-                        return;
-                    }
                     TriggerBackgroundEnrichment(force);
                     WriteJson(res, 200, new Dictionary<string, object> { { "ok", true }, { "started", true } });
                     return;
@@ -4967,6 +6189,33 @@ namespace LootStreamHost
             lock (_syncLock)
             {
                 string serverName = _state.ServerName;
+                Dictionary<string, string> seriesPosterMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> seriesOverviewMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (MediaEntry e in _catalog)
+                {
+                    string sKey = !string.IsNullOrEmpty(e.SeriesName)
+                        ? e.SeriesName.Trim()
+                        : ((e.MediaType == "SERIES") ? (e.Title ?? "").Trim() : "");
+                    if (string.IsNullOrEmpty(sKey)) continue;
+                    MediaMetadataInfo m = (_state.MetadataById != null && _state.MetadataById.ContainsKey(e.Id))
+                        ? _state.MetadataById[e.Id]
+                        : null;
+                    string candPoster = (m != null && !string.IsNullOrEmpty(m.SeriesPosterUrl))
+                        ? m.SeriesPosterUrl
+                        : ((m != null && !string.IsNullOrEmpty(m.PosterUrl)) ? m.PosterUrl : (!string.IsNullOrEmpty(e.PosterPath) ? "/api/artwork/" + e.Id + "?kind=poster" : ""));
+                    string candOverview = (m != null && !string.IsNullOrEmpty(m.SeriesOverview))
+                        ? m.SeriesOverview
+                        : ((m != null && !string.IsNullOrEmpty(m.Overview)) ? m.Overview : "");
+                    if (!string.IsNullOrEmpty(candPoster) && !seriesPosterMap.ContainsKey(sKey))
+                    {
+                        seriesPosterMap[sKey] = candPoster;
+                    }
+                    if (!string.IsNullOrEmpty(candOverview) && !seriesOverviewMap.ContainsKey(sKey))
+                    {
+                        seriesOverviewMap[sKey] = candOverview;
+                    }
+                }
+
                 foreach (MediaEntry entry in _catalog)
                 {
                     ItemProgress prog = _state.Progress.ContainsKey(entry.Id) ? _state.Progress[entry.Id] : null;
@@ -4983,7 +6232,7 @@ namespace LootStreamHost
                     if (meta != null && !string.IsNullOrEmpty(meta.MediaType))
                     {
                         string upperType = meta.MediaType.ToUpperInvariant();
-                        if (upperType == "MOVIE" || upperType == "SERIES" || upperType == "EPISODE" || upperType == "VIDEO")
+                        if (upperType == "MOVIE" || upperType == "SERIES" || upperType == "EPISODE" || upperType == "VIDEO" || upperType == "GAME")
                         {
                             effType = upperType;
                         }
@@ -4992,7 +6241,22 @@ namespace LootStreamHost
                     d["streamUrl"] = "/api/stream/" + entry.Id;
                     string fallbackPoster = !string.IsNullOrEmpty(entry.PosterPath) ? "/api/artwork/" + entry.Id + "?kind=poster" : "";
                     string fallbackBackdrop = !string.IsNullOrEmpty(entry.BackdropPath) ? "/api/artwork/" + entry.Id + "?kind=backdrop" : "";
-                    d["posterUrl"] = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl)) ? meta.PosterUrl : fallbackPoster;
+                    string sKeyItem = !string.IsNullOrEmpty(entry.SeriesName)
+                        ? entry.SeriesName.Trim()
+                        : ((effType == "SERIES") ? (entry.Title ?? "").Trim() : "");
+                    string seriesPoster = (meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl))
+                        ? meta.SeriesPosterUrl
+                        : ((!string.IsNullOrEmpty(sKeyItem) && seriesPosterMap.ContainsKey(sKeyItem)) ? seriesPosterMap[sKeyItem] : "");
+                    string seriesOv = (meta != null && !string.IsNullOrEmpty(meta.SeriesOverview))
+                        ? meta.SeriesOverview
+                        : ((!string.IsNullOrEmpty(sKeyItem) && seriesOverviewMap.ContainsKey(sKeyItem)) ? seriesOverviewMap[sKeyItem] : "");
+                    string itemPoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
+                        ? meta.PosterUrl
+                        : (!string.IsNullOrEmpty(fallbackPoster) ? fallbackPoster : seriesPoster);
+
+                    d["posterUrl"] = itemPoster;
+                    d["seriesPosterUrl"] = !string.IsNullOrEmpty(seriesPoster) ? seriesPoster : itemPoster;
+                    d["seriesOverview"] = seriesOv;
                     d["backdropUrl"] = (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl)) ? meta.BackdropUrl : fallbackBackdrop;
                     d["durationMs"] = prog != null ? prog.DurationMs : 0L;
                     d["playbackPositionMs"] = prog != null ? prog.PlaybackPositionMs : 0L;
@@ -5186,46 +6450,90 @@ namespace LootStreamHost
             hasOmdb = !string.IsNullOrEmpty(nextOmdb);
         }
 
-        private void ParseMediaQueryForEntry(MediaEntry entry, out string queryTitle, out int? queryYear, out bool isSeries)
+        private static string CleanMediaFragment(string raw)
+        {
+            string work = (raw ?? "").Replace('.', ' ').Replace('_', ' ');
+            work = Regex.Replace(work, @"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}[xX]\d{1,3})\b.*$", " ");
+            work = Regex.Replace(work, @"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax|gameplay|walkthrough|longplay|playthrough|no commentary)\b.*$", " ");
+            work = Regex.Replace(work, @"\[[^\]]*\]|\([^)]*\)", " ");
+            work = Regex.Replace(work, @"\s+", " ").Trim(' ', '-', ':', '|');
+            return work;
+        }
+
+        private void ParseMediaQueryForEntry(MediaEntry entry, out string queryTitle, out int? queryYear, out string mediaKind)
         {
             string mtype = (entry.MediaType ?? "MOVIE").ToUpperInvariant();
-            isSeries = (mtype == "SERIES" || mtype == "EPISODE" || !string.IsNullOrEmpty(entry.SeriesName));
-            string raw = (mtype == "EPISODE" && !string.IsNullOrEmpty(entry.SeriesName))
+            bool isGame = (mtype == "GAME");
+            bool isSeries = (!isGame) && (mtype == "SERIES" || mtype == "EPISODE" || !string.IsNullOrEmpty(entry.SeriesName) || entry.SeasonNumber.HasValue);
+            string raw = ((mtype == "EPISODE" || isSeries) && !string.IsNullOrEmpty(entry.SeriesName))
                 ? entry.SeriesName
                 : (entry.Title ?? "");
 
-            if (Regex.IsMatch(raw, @"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b") ||
-                Regex.IsMatch(entry.Title ?? "", @"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b"))
+            if (!isGame && (Regex.IsMatch(raw, @"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}[xX]\d{1,3})\b") ||
+                Regex.IsMatch(entry.Title ?? "", @"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}[xX]\d{1,3})\b")))
             {
                 isSeries = true;
             }
 
-            string work = Regex.Replace(raw, @"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b.*$", " ");
-            work = work.Replace('.', ' ').Replace('_', ' ');
-
+            string work = CleanMediaFragment(raw);
             queryYear = entry.ReleaseYear;
             if (!queryYear.HasValue)
             {
-                Match ym = Regex.Match(work, @"(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)");
+                Match ym = Regex.Match(raw.Replace('.', ' ').Replace('_', ' '), @"(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)");
                 int parsedY;
                 if (ym.Success && int.TryParse(ym.Groups[1].Value, out parsedY))
                 {
                     queryYear = parsedY;
                 }
             }
-
-            work = Regex.Replace(work, @"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax)\b.*$", " ");
             if (queryYear.HasValue)
             {
                 work = Regex.Replace(work, @"[\[(\s]*" + queryYear.Value + @"[\])\s]*", " ");
+                work = Regex.Replace(work, @"\s+", " ").Trim(' ', '-', ':', '|');
             }
-            work = Regex.Replace(work, @"\[[^\]]*\]|\([^)]*\)", " ");
-            work = Regex.Replace(work, @"\s+", " ").Trim(' ', '-', ':', '|');
             if (string.IsNullOrEmpty(work))
             {
                 work = (!string.IsNullOrEmpty(entry.SeriesName) ? entry.SeriesName : (entry.Title ?? "")).Trim();
             }
             queryTitle = work;
+            mediaKind = isGame ? "game" : (isSeries ? "tv" : "movie");
+        }
+
+        private static string DecodeHtmlEntities(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s
+                .Replace("&amp;", "&")
+                .Replace("&apos;", "'")
+                .Replace("&#39;", "'")
+                .Replace("&#x27;", "'")
+                .Replace("&quot;", "\"")
+                .Replace("&lt;", "<")
+                .Replace("&gt;", ">");
+        }
+
+        private string HttpGetTextSafe(string url)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                HttpWebRequest webReq = (HttpWebRequest)WebRequest.Create(url);
+                webReq.Method = "GET";
+                webReq.Timeout = 10000;
+                webReq.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                webReq.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+                webReq.Headers["Accept-Language"] = "en-US,en;q=0.9";
+                using (HttpWebResponse webRes = (HttpWebResponse)webReq.GetResponse())
+                using (Stream stream = webRes.GetResponseStream())
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    return reader.ReadToEnd();
+                }
+            }
+            catch
+            {
+                return "";
+            }
         }
 
         private Dictionary<string, object> HttpGetJsonSafe(string url)
@@ -5235,8 +6543,10 @@ namespace LootStreamHost
                 ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
                 HttpWebRequest webReq = (HttpWebRequest)WebRequest.Create(url);
                 webReq.Method = "GET";
-                webReq.Timeout = 8000;
-                webReq.UserAgent = "LootStream-WindowsHost/1.0";
+                webReq.Timeout = 9000;
+                webReq.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                webReq.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+                webReq.Headers["Accept-Language"] = "en-US,en;q=0.9";
                 using (HttpWebResponse webRes = (HttpWebResponse)webReq.GetResponse())
                 using (Stream stream = webRes.GetResponseStream())
                 using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
@@ -5750,25 +7060,413 @@ namespace LootStreamHost
             });
         }
 
+        private static string ResizeImdbImage(string rawUrl, bool dataSaver)
+        {
+            string u = (rawUrl ?? "").Trim();
+            if (string.IsNullOrEmpty(u)) return "";
+            if (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                u = "https://" + u.Substring(7);
+            }
+            int targetW = dataSaver ? 420 : 720;
+            u = Regex.Replace(u, @"\._V1_[^.]*(\.\w+)$", "._V1_UX" + targetW + "_$1");
+            return u;
+        }
+
+        private static string ImdbQidToMediaType(string rawQid)
+        {
+            string q = (rawQid ?? "").Trim().ToLowerInvariant();
+            if (q == "tvseries" || q == "tvminiseries" || q == "tvepisode" || q == "tv series" || q == "tv mini series") return "SERIES";
+            if (q == "videogame" || q == "video game") return "GAME";
+            if (q == "movie" || q == "tvmovie" || q == "short" || q == "tvspecial" || q == "video" || q == "feature") return "MOVIE";
+            return "";
+        }
+
+        private List<Dictionary<string, object>> SearchImdbSuggestions(string title, string mediaKind, int? year, bool dataSaver)
+        {
+            List<Dictionary<string, object>> preferred = new List<Dictionary<string, object>>();
+            List<Dictionary<string, object>> secondary = new List<Dictionary<string, object>>();
+            string clean = Regex.Replace((title ?? "").Trim(), @"\s+", " ");
+            if (string.IsNullOrEmpty(clean)) return preferred;
+
+            char firstChar = 'x';
+            for (int i = 0; i < clean.Length; i++)
+            {
+                if (char.IsLetterOrDigit(clean[i]))
+                {
+                    firstChar = char.ToLowerInvariant(clean[i]);
+                    break;
+                }
+            }
+
+            string url = "https://v3.sg.media-imdb.com/suggestion/" + firstChar + "/" + Uri.EscapeDataString(clean) + ".json";
+            Dictionary<string, object> res = HttpGetJsonSafe(url);
+            System.Collections.ArrayList rows = (res != null && res.ContainsKey("d")) ? res["d"] as System.Collections.ArrayList : null;
+            if (rows == null) return preferred;
+
+            string reqKind = (mediaKind ?? "all").Trim().ToLowerInvariant();
+            foreach (object rowObj in rows)
+            {
+                Dictionary<string, object> item = rowObj as Dictionary<string, object>;
+                if (item == null) continue;
+                string iid = item.ContainsKey("id") && item["id"] != null ? item["id"].ToString().Trim() : "";
+                if (!iid.StartsWith("tt", StringComparison.OrdinalIgnoreCase)) continue;
+
+                string qidStr = item.ContainsKey("qid") && item["qid"] != null
+                    ? item["qid"].ToString()
+                    : (item.ContainsKey("q") && item["q"] != null ? item["q"].ToString() : "");
+                string mappedType = ImdbQidToMediaType(qidStr);
+                if (string.IsNullOrEmpty(mappedType)) continue;
+
+                int? yrInt = null;
+                int yrParsed;
+                if (item.ContainsKey("y") && item["y"] != null && int.TryParse(item["y"].ToString().Trim(), out yrParsed))
+                {
+                    yrInt = yrParsed;
+                }
+
+                string imgRaw = "";
+                Dictionary<string, object> imgObj = item.ContainsKey("i") ? item["i"] as Dictionary<string, object> : null;
+                if (imgObj != null && imgObj.ContainsKey("imageUrl") && imgObj["imageUrl"] != null)
+                {
+                    imgRaw = imgObj["imageUrl"].ToString();
+                }
+                string img = ResizeImdbImage(imgRaw, dataSaver);
+
+                List<string> castList = new List<string>();
+                string sRaw = item.ContainsKey("s") && item["s"] != null ? item["s"].ToString() : "";
+                foreach (string actor in sRaw.Split(','))
+                {
+                    string trimmed = actor.Trim();
+                    if (!string.IsNullOrEmpty(trimmed) && !castList.Contains(trimmed)) castList.Add(trimmed);
+                    if (castList.Count >= 8) break;
+                }
+
+                Dictionary<string, object> cand = new Dictionary<string, object>();
+                cand["tmdbId"] = "";
+                cand["imdbId"] = iid;
+                cand["title"] = item.ContainsKey("l") && item["l"] != null ? item["l"].ToString().Trim() : "";
+                cand["releaseYear"] = yrInt;
+                cand["mediaType"] = mappedType;
+                cand["overview"] = "";
+                cand["posterUrl"] = img;
+                cand["backdropUrl"] = "";
+                cand["genres"] = new List<string>();
+                cand["cast"] = castList;
+                cand["director"] = "";
+                cand["communityRating"] = null;
+                cand["providerName"] = "IMDb";
+
+                bool typeOk = (reqKind == "all" || reqKind == "" || reqKind == "auto")
+                    || ((reqKind == "tv" || reqKind == "series" || reqKind == "episode") && mappedType == "SERIES")
+                    || ((reqKind == "game" || reqKind == "videogame") && mappedType == "GAME")
+                    || (reqKind == "movie" && mappedType == "MOVIE");
+                bool yrBonus = year.HasValue && yrInt.HasValue && yrInt.Value == year.Value;
+                if (typeOk && yrBonus) preferred.Insert(0, cand);
+                else if (typeOk) preferred.Add(cand);
+                else secondary.Add(cand);
+            }
+
+            preferred.AddRange(secondary);
+            if (preferred.Count > 10) preferred = preferred.GetRange(0, 10);
+            return preferred;
+        }
+
+        private static List<string> ExtractImdbPeopleNames(object val)
+        {
+            List<string> names = new List<string>();
+            if (val == null) return names;
+            Dictionary<string, object> single = val as Dictionary<string, object>;
+            if (single != null)
+            {
+                if (single.ContainsKey("name") && single["name"] != null)
+                {
+                    string n = DecodeHtmlEntities(single["name"].ToString().Trim());
+                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                }
+                return names;
+            }
+            System.Collections.ArrayList arr = val as System.Collections.ArrayList;
+            if (arr != null)
+            {
+                foreach (object o in arr)
+                {
+                    Dictionary<string, object> d = o as Dictionary<string, object>;
+                    if (d != null && d.ContainsKey("name") && d["name"] != null)
+                    {
+                        string n = DecodeHtmlEntities(d["name"].ToString().Trim());
+                        if (!string.IsNullOrEmpty(n) && !names.Contains(n)) names.Add(n);
+                    }
+                }
+            }
+            return names;
+        }
+
+        private Dictionary<string, object> FetchImdbTitlePageDetails(string imdbId, bool dataSaver)
+        {
+            string iid = (imdbId ?? "").Trim();
+            if (!iid.StartsWith("tt", StringComparison.OrdinalIgnoreCase)) return null;
+            string html = HttpGetTextSafe("https://www.imdb.com/title/" + Uri.EscapeDataString(iid) + "/");
+            if (string.IsNullOrEmpty(html)) return null;
+
+            Match m = Regex.Match(html, @"<script[^>]*type=[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            Dictionary<string, object> ld = ParseJsonObject(m.Groups[1].Value.Trim());
+            if (ld == null || ld.Count == 0) return null;
+
+            string atType = ld.ContainsKey("@type") && ld["@type"] != null ? ld["@type"].ToString().ToLowerInvariant() : "";
+            string mtype = "MOVIE";
+            if (atType == "tvseries") mtype = "SERIES";
+            else if (atType == "videogame") mtype = "GAME";
+            else if (atType == "tvepisode") mtype = "EPISODE";
+
+            List<string> genres = new List<string>();
+            if (ld.ContainsKey("genre") && ld["genre"] != null)
+            {
+                if (ld["genre"] is string)
+                {
+                    string g = DecodeHtmlEntities(ld["genre"].ToString().Trim());
+                    if (!string.IsNullOrEmpty(g)) genres.Add(g);
+                }
+                else if (ld["genre"] is System.Collections.ArrayList)
+                {
+                    foreach (object gObj in (System.Collections.ArrayList)ld["genre"])
+                    {
+                        string g = gObj != null ? DecodeHtmlEntities(gObj.ToString().Trim()) : "";
+                        if (!string.IsNullOrEmpty(g) && !genres.Contains(g)) genres.Add(g);
+                    }
+                }
+            }
+
+            double? ratingVal = null;
+            Dictionary<string, object> agg = ld.ContainsKey("aggregateRating") ? ld["aggregateRating"] as Dictionary<string, object> : null;
+            if (agg != null && agg.ContainsKey("ratingValue") && agg["ratingValue"] != null)
+            {
+                double rv;
+                if (double.TryParse(agg["ratingValue"].ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out rv))
+                {
+                    ratingVal = Math.Round(rv, 1);
+                }
+            }
+
+            int? yr = null;
+            string datePub = ld.ContainsKey("datePublished") && ld["datePublished"] != null ? ld["datePublished"].ToString() : "";
+            int yOut;
+            if (datePub.Length >= 4 && int.TryParse(datePub.Substring(0, 4), out yOut)) yr = yOut;
+
+            object dirObj = ld.ContainsKey("director") ? ld["director"] : (ld.ContainsKey("creator") ? ld["creator"] : null);
+            List<string> dirs = ExtractImdbPeopleNames(dirObj);
+            List<string> cast = ExtractImdbPeopleNames(ld.ContainsKey("actor") ? ld["actor"] : null);
+            if (cast.Count > 10) cast = cast.GetRange(0, 10);
+
+            Dictionary<string, object> outMeta = new Dictionary<string, object>();
+            outMeta["imdbId"] = iid;
+            outMeta["tmdbId"] = "";
+            outMeta["title"] = ld.ContainsKey("name") && ld["name"] != null ? DecodeHtmlEntities(ld["name"].ToString().Trim()) : "";
+            outMeta["mediaType"] = mtype;
+            outMeta["posterUrl"] = ResizeImdbImage(ld.ContainsKey("image") && ld["image"] != null ? ld["image"].ToString() : "", dataSaver);
+            outMeta["backdropUrl"] = "";
+            outMeta["overview"] = ld.ContainsKey("description") && ld["description"] != null ? DecodeHtmlEntities(ld["description"].ToString().Trim()) : "";
+            outMeta["releaseYear"] = yr;
+            outMeta["communityRating"] = ratingVal;
+            outMeta["genres"] = genres;
+            outMeta["cast"] = cast;
+            outMeta["director"] = dirs.Count > 0 ? dirs[0] : "";
+            outMeta["providerName"] = "IMDb";
+            return outMeta;
+        }
+
+        private Dictionary<int, Dictionary<string, object>> FetchImdbSeasonEpisodes(string seriesImdbId, int season)
+        {
+            string iid = (seriesImdbId ?? "").Trim();
+            if (!iid.StartsWith("tt", StringComparison.OrdinalIgnoreCase) || season < 0)
+            {
+                return new Dictionary<int, Dictionary<string, object>>();
+            }
+            string ckey = iid.ToLowerInvariant() + ":s" + season;
+            lock (_syncLock)
+            {
+                Dictionary<int, Dictionary<string, object>> cached;
+                if (_seasonEpisodesCache.TryGetValue(ckey, out cached)) return cached;
+            }
+
+            Dictionary<int, Dictionary<string, object>> epMap = new Dictionary<int, Dictionary<string, object>>();
+            string html = HttpGetTextSafe("https://www.imdb.com/title/" + Uri.EscapeDataString(iid) + "/episodes/?season=" + season);
+            if (!string.IsNullOrEmpty(html))
+            {
+                Match mNext = Regex.Match(html, @"<script[^>]*id=[""']__NEXT_DATA__[""'][^>]*>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                if (mNext.Success)
+                {
+                    try
+                    {
+                        Dictionary<string, object> data = ParseJsonObject(mNext.Groups[1].Value.Trim());
+                        Dictionary<string, object> props = data != null && data.ContainsKey("props") ? data["props"] as Dictionary<string, object> : null;
+                        Dictionary<string, object> pageProps = props != null && props.ContainsKey("pageProps") ? props["pageProps"] as Dictionary<string, object> : null;
+                        Dictionary<string, object> contentData = pageProps != null && pageProps.ContainsKey("contentData") ? pageProps["contentData"] as Dictionary<string, object> : null;
+                        Dictionary<string, object> section = contentData != null && contentData.ContainsKey("section") ? contentData["section"] as Dictionary<string, object> : null;
+                        Dictionary<string, object> episodes = section != null && section.ContainsKey("episodes") ? section["episodes"] as Dictionary<string, object> : null;
+                        System.Collections.ArrayList items = episodes != null && episodes.ContainsKey("items") ? episodes["items"] as System.Collections.ArrayList : null;
+
+                        if (items != null)
+                        {
+                            foreach (object itemObj in items)
+                            {
+                                Dictionary<string, object> epItem = itemObj as Dictionary<string, object>;
+                                if (epItem == null || !epItem.ContainsKey("episode") || epItem["episode"] == null) continue;
+                                int epNum;
+                                if (!int.TryParse(epItem["episode"].ToString().Trim(), out epNum)) continue;
+
+                                double? voteVal = null;
+                                Dictionary<string, object> agg = epItem.ContainsKey("aggregateRating") ? epItem["aggregateRating"] as Dictionary<string, object> : null;
+                                if (agg != null && agg.ContainsKey("voteAverage") && agg["voteAverage"] != null)
+                                {
+                                    double vr;
+                                    if (double.TryParse(agg["voteAverage"].ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out vr))
+                                    {
+                                        voteVal = Math.Round(vr, 1);
+                                    }
+                                }
+
+                                string imgUrl = "";
+                                Dictionary<string, object> imgObj = epItem.ContainsKey("image") ? epItem["image"] as Dictionary<string, object> : null;
+                                if (imgObj != null && imgObj.ContainsKey("url") && imgObj["url"] != null)
+                                {
+                                    imgUrl = ResizeImdbImage(imgObj["url"].ToString(), false);
+                                }
+
+                                int? relYr = null;
+                                if (epItem.ContainsKey("releaseYear") && epItem["releaseYear"] != null)
+                                {
+                                    Dictionary<string, object> ryDict = epItem["releaseYear"] as Dictionary<string, object>;
+                                    if (ryDict != null && ryDict.ContainsKey("year") && ryDict["year"] != null)
+                                    {
+                                        int ry;
+                                        if (int.TryParse(ryDict["year"].ToString(), out ry)) relYr = ry;
+                                    }
+                                    else
+                                    {
+                                        int ry;
+                                        if (int.TryParse(epItem["releaseYear"].ToString(), out ry)) relYr = ry;
+                                    }
+                                }
+
+                                Dictionary<string, object> epOut = new Dictionary<string, object>();
+                                epOut["title"] = epItem.ContainsKey("titleText") && epItem["titleText"] != null ? DecodeHtmlEntities(epItem["titleText"].ToString().Trim()) : "";
+                                epOut["overview"] = epItem.ContainsKey("plot") && epItem["plot"] != null ? DecodeHtmlEntities(epItem["plot"].ToString().Trim()) : "";
+                                epOut["backdropUrl"] = imgUrl;
+                                epOut["imdbId"] = epItem.ContainsKey("id") && epItem["id"] != null ? epItem["id"].ToString().Trim() : "";
+                                epOut["communityRating"] = voteVal;
+                                epOut["releaseYear"] = relYr;
+                                epOut["providerName"] = "IMDb";
+                                epMap[epNum] = epOut;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (epMap.Count > 0)
+            {
+                lock (_syncLock)
+                {
+                    _seasonEpisodesCache[ckey] = epMap;
+                }
+            }
+            return epMap;
+        }
+
+        private Dictionary<string, object> FetchTmdbEpisodeDetails(string tmdbKey, string tvId, int season, int episode, bool dataSaver)
+        {
+            Dictionary<string, object> details = HttpGetJsonSafe(
+                "https://api.themoviedb.org/3/tv/" + Uri.EscapeDataString(tvId) +
+                "/season/" + season + "/episode/" + episode + "?api_key=" + Uri.EscapeDataString(tmdbKey)
+            );
+            if (details == null || !details.ContainsKey("name") || details["name"] == null) return null;
+            string epName = details["name"].ToString().Trim();
+            if (string.IsNullOrEmpty(epName)) return null;
+
+            string stillSize = dataSaver ? "w500" : "w780";
+            string stillPath = details.ContainsKey("still_path") && details["still_path"] != null ? details["still_path"].ToString() : "";
+            string airDate = details.ContainsKey("air_date") && details["air_date"] != null ? details["air_date"].ToString() : "";
+            int? yr = null;
+            int yOut;
+            if (airDate.Length >= 4 && int.TryParse(airDate.Substring(0, 4), out yOut)) yr = yOut;
+            double? rate = null;
+            if (details.ContainsKey("vote_average") && details["vote_average"] != null)
+            {
+                double rv = Convert.ToDouble(details["vote_average"]);
+                if (rv > 0) rate = Math.Round(rv, 1);
+            }
+            return new Dictionary<string, object>
+            {
+                { "title", epName },
+                { "overview", details.ContainsKey("overview") && details["overview"] != null ? details["overview"].ToString().Trim() : "" },
+                { "backdropUrl", !string.IsNullOrEmpty(stillPath) ? ("https://image.tmdb.org/t/p/" + stillSize + stillPath) : "" },
+                { "releaseYear", yr },
+                { "communityRating", rate },
+                { "providerName", "TMDb" }
+            };
+        }
+
+        private Dictionary<string, object> LookupOmdbEpisode(string omdbKey, string seriesTitle, string seriesImdbId, int season, int episode)
+        {
+            string baseQ = (!string.IsNullOrEmpty(seriesImdbId) && seriesImdbId.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
+                ? ("i=" + Uri.EscapeDataString(seriesImdbId))
+                : ("t=" + Uri.EscapeDataString(seriesTitle));
+            Dictionary<string, object> res = HttpGetJsonSafe(
+                "https://www.omdbapi.com/?apikey=" + Uri.EscapeDataString(omdbKey) + "&" + baseQ + "&Season=" + season + "&Episode=" + episode + "&plot=full"
+            );
+            Dictionary<string, object> parsed = BuildOmdbMeta(res);
+            if (parsed != null && parsed.ContainsKey("title") && !string.IsNullOrEmpty(Convert.ToString(parsed["title"])))
+            {
+                parsed["mediaType"] = "EPISODE";
+                return parsed;
+            }
+            return null;
+        }
+
+        private static Dictionary<string, object> MergeMetaFields(Dictionary<string, object> primary, Dictionary<string, object> secondary)
+        {
+            if (primary == null) return secondary;
+            if (secondary == null) return primary;
+            Dictionary<string, object> merged = new Dictionary<string, object>(primary);
+            string[] keys = new string[] { "posterUrl", "backdropUrl", "overview", "director", "imdbId", "tmdbId", "releaseYear", "communityRating", "title" };
+            foreach (string k in keys)
+            {
+                bool missing = !merged.ContainsKey(k) || merged[k] == null || string.IsNullOrEmpty(merged[k].ToString().Trim());
+                if (missing && secondary.ContainsKey(k) && secondary[k] != null && !string.IsNullOrEmpty(secondary[k].ToString().Trim()))
+                {
+                    merged[k] = secondary[k];
+                }
+            }
+            List<string> rc = merged.ContainsKey("cast") ? merged["cast"] as List<string> : null;
+            if ((rc == null || rc.Count == 0) && secondary.ContainsKey("cast")) merged["cast"] = secondary["cast"];
+            List<string> rg = merged.ContainsKey("genres") ? merged["genres"] as List<string> : null;
+            if ((rg == null || rg.Count == 0) && secondary.ContainsKey("genres")) merged["genres"] = secondary["genres"];
+            return merged;
+        }
+
         private Dictionary<string, object> LookupPrivateMetadata(string title, int? year, bool isSeries, bool dataSaver, out bool providerConfigured)
         {
-            return LookupPrivateMetadata(title, year, isSeries, dataSaver, out providerConfigured, "", "");
+            return LookupPrivateMetadata(title, year, isSeries ? "tv" : "movie", dataSaver, out providerConfigured, "", "", null, null);
         }
 
         private Dictionary<string, object> LookupPrivateMetadata(
             string title,
             int? year,
-            bool isSeries,
+            string mediaKind,
             bool dataSaver,
             out bool providerConfigured,
             string tmdbId,
-            string imdbId)
+            string imdbId,
+            int? season,
+            int? episode)
         {
             string tmdbKey;
             string omdbKey;
             LoadPrivateMetadataKeys(out tmdbKey, out omdbKey);
-            providerConfigured = !string.IsNullOrEmpty(tmdbKey) || !string.IsNullOrEmpty(omdbKey);
-            if (!providerConfigured) return null;
+            providerConfigured = true;
 
             string cleanTitle = (title ?? "").Trim();
             string cleanTmdb = (tmdbId ?? "").Trim();
@@ -5778,8 +7476,16 @@ namespace LootStreamHost
                 return null;
             }
 
-            string cacheKey = (isSeries ? "tv:" : "mv:") + cleanTitle.ToLowerInvariant() + ":" +
-                (year.HasValue ? year.Value.ToString() : "") + ":" + cleanTmdb + ":" + cleanImdb + ":" + (dataSaver ? "1" : "0");
+            string mlower = (mediaKind ?? "movie").Trim().ToLowerInvariant();
+            bool isGame = (mlower == "game" || mlower == "videogame");
+            bool isSeries = (!isGame) && (mlower == "tv" || mlower == "series" || mlower == "episode" || season.HasValue);
+            string kindTag = isGame ? "gm" : (isSeries ? "tv" : "mv");
+
+            string cacheKey = kindTag + ":" + cleanTitle.ToLowerInvariant() + ":" +
+                (year.HasValue ? year.Value.ToString() : "") + ":" + cleanTmdb + ":" + cleanImdb +
+                ":s" + (season.HasValue ? season.Value.ToString() : "") +
+                ":e" + (episode.HasValue ? episode.Value.ToString() : "") +
+                ":" + (dataSaver ? "1" : "0");
             lock (_syncLock)
             {
                 Dictionary<string, object> cached;
@@ -5787,14 +7493,14 @@ namespace LootStreamHost
             }
 
             Dictionary<string, object> result = null;
-            if (!string.IsNullOrEmpty(cleanTmdb) && !string.IsNullOrEmpty(tmdbKey))
+            if (!string.IsNullOrEmpty(cleanTmdb) && !string.IsNullOrEmpty(tmdbKey) && !isGame)
             {
                 result = LookupTmdbById(tmdbKey, cleanTmdb, isSeries, dataSaver);
                 if (result == null) result = LookupTmdbById(tmdbKey, cleanTmdb, !isSeries, dataSaver);
             }
             else if (!string.IsNullOrEmpty(cleanImdb))
             {
-                if (!string.IsNullOrEmpty(tmdbKey))
+                if (!string.IsNullOrEmpty(tmdbKey) && !isGame)
                 {
                     Dictionary<string, object> findRes = HttpGetJsonSafe(
                         "https://api.themoviedb.org/3/find/" + Uri.EscapeDataString(cleanImdb) +
@@ -5819,47 +7525,120 @@ namespace LootStreamHost
                         }
                     }
                 }
-                if (result == null && !string.IsNullOrEmpty(omdbKey))
+                if (!string.IsNullOrEmpty(omdbKey) && (result == null || !result.ContainsKey("overview") || string.IsNullOrEmpty(Convert.ToString(result["overview"]))))
                 {
-                    result = LookupOmdbById(omdbKey, cleanImdb);
+                    result = MergeMetaFields(result, LookupOmdbById(omdbKey, cleanImdb));
+                }
+                if (result == null || !result.ContainsKey("posterUrl") || string.IsNullOrEmpty(Convert.ToString(result["posterUrl"])) ||
+                    !result.ContainsKey("overview") || string.IsNullOrEmpty(Convert.ToString(result["overview"])))
+                {
+                    result = MergeMetaFields(result, FetchImdbTitlePageDetails(cleanImdb, dataSaver));
                 }
             }
 
             if (result == null && !string.IsNullOrEmpty(cleanTitle))
             {
-                if (!string.IsNullOrEmpty(tmdbKey))
+                if (isGame)
                 {
-                    result = LookupTmdbMetadata(tmdbKey, cleanTitle, year, isSeries, dataSaver);
-                }
-                if (result == null && !string.IsNullOrEmpty(omdbKey))
-                {
-                    result = LookupOmdbMetadata(omdbKey, cleanTitle, year, isSeries);
-                }
-                else if (result != null && !string.IsNullOrEmpty(omdbKey))
-                {
-                    string rp = result.ContainsKey("posterUrl") ? Convert.ToString(result["posterUrl"] ?? "") : "";
-                    string ro = result.ContainsKey("overview") ? Convert.ToString(result["overview"] ?? "") : "";
-                    List<string> rc = result.ContainsKey("cast") ? result["cast"] as List<string> : null;
-                    if (string.IsNullOrEmpty(rp) || string.IsNullOrEmpty(ro) || rc == null || rc.Count == 0)
+                    List<Dictionary<string, object>> imdbGames = SearchImdbSuggestions(cleanTitle, "game", year, dataSaver);
+                    if (imdbGames.Count > 0)
                     {
-                        Dictionary<string, object> gap = LookupOmdbMetadata(omdbKey, cleanTitle, year, isSeries);
-                        if (gap != null)
+                        Dictionary<string, object> firstG = imdbGames[0];
+                        Dictionary<string, object> detailG = FetchImdbTitlePageDetails(Convert.ToString(firstG["imdbId"]), dataSaver);
+                        result = MergeMetaFields(detailG, firstG);
+                    }
+                    if (!string.IsNullOrEmpty(omdbKey) && (result == null || !result.ContainsKey("overview") || string.IsNullOrEmpty(Convert.ToString(result["overview"]))))
+                    {
+                        result = MergeMetaFields(result, LookupOmdbMetadata(omdbKey, cleanTitle, year, "game"));
+                    }
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(tmdbKey))
+                    {
+                        result = LookupTmdbMetadata(tmdbKey, cleanTitle, year, isSeries, dataSaver);
+                    }
+                    if (!string.IsNullOrEmpty(omdbKey) && (result == null || !result.ContainsKey("posterUrl") || string.IsNullOrEmpty(Convert.ToString(result["posterUrl"])) ||
+                        !result.ContainsKey("overview") || string.IsNullOrEmpty(Convert.ToString(result["overview"]))))
+                    {
+                        result = MergeMetaFields(result, LookupOmdbMetadata(omdbKey, cleanTitle, year, isSeries ? "series" : "movie"));
+                    }
+                    if (result == null || !result.ContainsKey("posterUrl") || string.IsNullOrEmpty(Convert.ToString(result["posterUrl"])) ||
+                        !result.ContainsKey("imdbId") || string.IsNullOrEmpty(Convert.ToString(result["imdbId"])))
+                    {
+                        List<Dictionary<string, object>> imdbHits = SearchImdbSuggestions(cleanTitle, isSeries ? "tv" : "movie", year, dataSaver);
+                        if (imdbHits.Count > 0)
                         {
-                            string[] textFields = new string[] { "posterUrl", "overview", "director", "imdbId" };
-                            foreach (string tf in textFields)
+                            Dictionary<string, object> bestHit = imdbHits[0];
+                            if (result == null)
                             {
-                                string curV = result.ContainsKey(tf) ? Convert.ToString(result[tf] ?? "") : "";
-                                string gapV = gap.ContainsKey(tf) ? Convert.ToString(gap[tf] ?? "") : "";
-                                if (string.IsNullOrEmpty(curV) && !string.IsNullOrEmpty(gapV)) result[tf] = gapV;
+                                Dictionary<string, object> detail = FetchImdbTitlePageDetails(Convert.ToString(bestHit["imdbId"]), dataSaver);
+                                result = MergeMetaFields(detail, bestHit);
                             }
-                            if ((rc == null || rc.Count == 0) && gap.ContainsKey("cast")) result["cast"] = gap["cast"];
-                            List<string> rg = result.ContainsKey("genres") ? result["genres"] as List<string> : null;
-                            if ((rg == null || rg.Count == 0) && gap.ContainsKey("genres")) result["genres"] = gap["genres"];
-                            if (result["releaseYear"] == null && gap.ContainsKey("releaseYear")) result["releaseYear"] = gap["releaseYear"];
-                            if (result["communityRating"] == null && gap.ContainsKey("communityRating")) result["communityRating"] = gap["communityRating"];
+                            else
+                            {
+                                result = MergeMetaFields(result, bestHit);
+                            }
                         }
                     }
                 }
+            }
+
+            if (result != null && season.HasValue && episode.HasValue)
+            {
+                Dictionary<string, object> epDetail = null;
+                string seriesPoster = result.ContainsKey("posterUrl") ? Convert.ToString(result["posterUrl"] ?? "") : "";
+                string seriesOverview = result.ContainsKey("overview") ? Convert.ToString(result["overview"] ?? "") : "";
+                string seriesImdb = result.ContainsKey("imdbId") ? Convert.ToString(result["imdbId"] ?? "") : "";
+                string seriesTmdb = result.ContainsKey("tmdbId") ? Convert.ToString(result["tmdbId"] ?? "") : "";
+
+                if (string.IsNullOrEmpty(seriesImdb) && !string.IsNullOrEmpty(cleanTitle))
+                {
+                    List<Dictionary<string, object>> imdbShowHits = SearchImdbSuggestions(cleanTitle, "tv", year, dataSaver);
+                    if (imdbShowHits.Count > 0)
+                    {
+                        seriesImdb = Convert.ToString(imdbShowHits[0]["imdbId"] ?? "");
+                        if (string.IsNullOrEmpty(seriesPoster) && imdbShowHits[0].ContainsKey("posterUrl"))
+                        {
+                            seriesPoster = Convert.ToString(imdbShowHits[0]["posterUrl"] ?? "");
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(seriesImdb))
+                {
+                    Dictionary<int, Dictionary<string, object>> epMap = FetchImdbSeasonEpisodes(seriesImdb, season.Value);
+                    if (epMap.ContainsKey(episode.Value))
+                    {
+                        epDetail = new Dictionary<string, object>(epMap[episode.Value]);
+                    }
+                }
+                if ((epDetail == null || !epDetail.ContainsKey("title") || string.IsNullOrEmpty(Convert.ToString(epDetail["title"]))) &&
+                    !string.IsNullOrEmpty(tmdbKey) && !string.IsNullOrEmpty(seriesTmdb))
+                {
+                    epDetail = MergeMetaFields(epDetail, FetchTmdbEpisodeDetails(tmdbKey, seriesTmdb, season.Value, episode.Value, dataSaver));
+                }
+                if ((epDetail == null || !epDetail.ContainsKey("title") || string.IsNullOrEmpty(Convert.ToString(epDetail["title"]))) &&
+                    !string.IsNullOrEmpty(omdbKey))
+                {
+                    string baseTitle = !string.IsNullOrEmpty(cleanTitle) ? cleanTitle : (result.ContainsKey("title") ? Convert.ToString(result["title"] ?? "") : "");
+                    epDetail = MergeMetaFields(epDetail, LookupOmdbEpisode(omdbKey, baseTitle, seriesImdb, season.Value, episode.Value));
+                }
+
+                Dictionary<string, object> outEp = new Dictionary<string, object>(result);
+                outEp["seriesPosterUrl"] = seriesPoster;
+                outEp["seriesOverview"] = seriesOverview;
+                outEp["mediaType"] = "EPISODE";
+                if (epDetail != null)
+                {
+                    if (epDetail.ContainsKey("title") && !string.IsNullOrEmpty(Convert.ToString(epDetail["title"]))) outEp["title"] = epDetail["title"];
+                    if (epDetail.ContainsKey("overview") && !string.IsNullOrEmpty(Convert.ToString(epDetail["overview"]))) outEp["overview"] = epDetail["overview"];
+                    if (epDetail.ContainsKey("backdropUrl") && !string.IsNullOrEmpty(Convert.ToString(epDetail["backdropUrl"]))) outEp["backdropUrl"] = epDetail["backdropUrl"];
+                    if (epDetail.ContainsKey("communityRating") && epDetail["communityRating"] != null) outEp["communityRating"] = epDetail["communityRating"];
+                    if (epDetail.ContainsKey("releaseYear") && epDetail["releaseYear"] != null) outEp["releaseYear"] = epDetail["releaseYear"];
+                    if (epDetail.ContainsKey("providerName") && !string.IsNullOrEmpty(Convert.ToString(epDetail["providerName"]))) outEp["providerName"] = epDetail["providerName"];
+                }
+                result = outEp;
             }
 
             lock (_syncLock)
@@ -6068,10 +7847,11 @@ namespace LootStreamHost
                 if (cast.Count >= 10) break;
             }
             string rawType = CleanOmdbStr(res, "Type").ToLowerInvariant();
+            string mappedOmdbType = rawType == "series" ? "SERIES" : (rawType == "game" ? "GAME" : "MOVIE");
 
             Dictionary<string, object> outMeta = new Dictionary<string, object>();
             outMeta["title"] = CleanOmdbStr(res, "Title");
-            outMeta["mediaType"] = rawType == "series" ? "SERIES" : "MOVIE";
+            outMeta["mediaType"] = mappedOmdbType;
             outMeta["posterUrl"] = poster;
             outMeta["backdropUrl"] = "";
             outMeta["overview"] = CleanOmdbStr(res, "Plot");
@@ -6094,9 +7874,10 @@ namespace LootStreamHost
             return BuildOmdbMeta(res);
         }
 
-        private Dictionary<string, object> LookupOmdbMetadata(string apiKey, string title, int? year, bool isSeries)
+        private Dictionary<string, object> LookupOmdbMetadata(string apiKey, string title, int? year, string mediaKind)
         {
-            string otype = isSeries ? "series" : "movie";
+            string mlower = (mediaKind ?? "movie").ToLowerInvariant();
+            string otype = (mlower == "game" || mlower == "videogame") ? "game" : ((mlower == "series" || mlower == "tv" || mlower == "episode") ? "series" : "movie");
             string yq = year.HasValue ? "&y=" + year.Value : "";
             Dictionary<string, object> res = HttpGetJsonSafe(
                 "https://www.omdbapi.com/?apikey=" + Uri.EscapeDataString(apiKey) + "&t=" + Uri.EscapeDataString(title) + "&type=" + otype + yq + "&plot=full"
@@ -6138,32 +7919,44 @@ namespace LootStreamHost
             string tmdbKey;
             string omdbKey;
             LoadPrivateMetadataKeys(out tmdbKey, out omdbKey);
-            providerConfigured = !string.IsNullOrEmpty(tmdbKey) || !string.IsNullOrEmpty(omdbKey);
+            providerConfigured = true;
             List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
-            if (!providerConfigured) return results;
 
             string cleanTitle = (title ?? "").Trim();
             string cleanImdb = (imdbId ?? "").Trim();
             string cleanTmdb = (tmdbId ?? "").Trim();
             string mtUpper = (mediaType ?? "MOVIE").ToUpperInvariant();
-            bool isSeries = (mtUpper == "TV" || mtUpper == "SERIES" || mtUpper == "EPISODE");
+            bool isGame = (mtUpper == "GAME" || mtUpper == "VIDEOGAME");
+            bool isSeries = (!isGame) && (mtUpper == "TV" || mtUpper == "SERIES" || mtUpper == "EPISODE");
+            string kindArg = isGame ? "game" : (isSeries ? "tv" : "movie");
             HashSet<string> seen = new HashSet<string>();
 
             if (!string.IsNullOrEmpty(cleanTmdb) && !string.IsNullOrEmpty(tmdbKey))
             {
                 bool dummy;
-                Dictionary<string, object> exact = LookupPrivateMetadata(cleanTitle, year, isSeries, false, out dummy, cleanTmdb, "");
+                Dictionary<string, object> exact = LookupPrivateMetadata(cleanTitle, year, kindArg, false, out dummy, cleanTmdb, "", null, null);
                 if (exact != null) { results.Add(exact); return results; }
             }
             if (!string.IsNullOrEmpty(cleanImdb))
             {
                 bool dummy2;
-                Dictionary<string, object> exactImdb = LookupPrivateMetadata(cleanTitle, year, isSeries, false, out dummy2, "", cleanImdb);
+                Dictionary<string, object> exactImdb = LookupPrivateMetadata(cleanTitle, year, kindArg, false, out dummy2, "", cleanImdb, null, null);
                 if (exactImdb != null) { results.Add(exactImdb); return results; }
             }
             if (string.IsNullOrEmpty(cleanTitle)) return results;
 
-            if (!string.IsNullOrEmpty(tmdbKey))
+            List<Dictionary<string, object>> imdbCands = SearchImdbSuggestions(cleanTitle, kindArg, year, false);
+            foreach (Dictionary<string, object> ic in imdbCands)
+            {
+                string iid = ic.ContainsKey("imdbId") ? Convert.ToString(ic["imdbId"] ?? "") : "";
+                if (!string.IsNullOrEmpty(iid) && !seen.Contains("imdb:" + iid))
+                {
+                    seen.Add("imdb:" + iid);
+                    results.Add(ic);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(tmdbKey) && !isGame)
             {
                 string ep = isSeries ? "search/tv" : "search/movie";
                 string yq = year.HasValue ? (isSeries ? "&first_air_date_year=" : "&year=") + year.Value : "";
@@ -6237,7 +8030,7 @@ namespace LootStreamHost
 
             if (!string.IsNullOrEmpty(omdbKey))
             {
-                string otype = isSeries ? "series" : "movie";
+                string otype = isGame ? "game" : (isSeries ? "series" : "movie");
                 string yq = year.HasValue ? "&y=" + year.Value : "";
                 Dictionary<string, object> searchRes = HttpGetJsonSafe(
                     "https://www.omdbapi.com/?apikey=" + Uri.EscapeDataString(omdbKey) + "&s=" + Uri.EscapeDataString(cleanTitle) + "&type=" + otype + yq
@@ -6268,12 +8061,15 @@ namespace LootStreamHost
                         int yNum;
                         if (yrRaw.Length >= 4 && int.TryParse(yrRaw.Substring(0, 4), out yNum)) yrVal = yNum;
 
+                        string rawOT = CleanOmdbStr(cand, "Type").ToLowerInvariant();
+                        string mappedOT = rawOT == "game" ? "GAME" : (rawOT == "series" ? "SERIES" : "MOVIE");
+
                         Dictionary<string, object> cOut = new Dictionary<string, object>();
                         cOut["tmdbId"] = "";
                         cOut["imdbId"] = iid;
                         cOut["title"] = CleanOmdbStr(cand, "Title");
                         cOut["releaseYear"] = yrVal;
-                        cOut["mediaType"] = string.Equals(CleanOmdbStr(cand, "Type"), "series", StringComparison.OrdinalIgnoreCase) ? "SERIES" : "MOVIE";
+                        cOut["mediaType"] = mappedOT;
                         cOut["overview"] = "";
                         cOut["posterUrl"] = poster;
                         cOut["backdropUrl"] = "";
@@ -6290,7 +8086,7 @@ namespace LootStreamHost
 
         private Dictionary<string, object> EnrichItemMetadata(string itemId, bool force, out bool providerConfigured)
         {
-            providerConfigured = HasPrivateMetadataKeys();
+            providerConfigured = true;
             MediaEntry entry;
             MediaMetadataInfo existing;
             lock (_syncLock)
@@ -6306,23 +8102,32 @@ namespace LootStreamHost
 
             string qTitle;
             int? qYear;
-            bool isSeries;
-            ParseMediaQueryForEntry(entry, out qTitle, out qYear, out isSeries);
-            Dictionary<string, object> matched = LookupPrivateMetadata(qTitle, qYear, isSeries, false, out providerConfigured);
-            if (!providerConfigured || matched == null) return null;
+            string qKind;
+            ParseMediaQueryForEntry(entry, out qTitle, out qYear, out qKind);
+            Dictionary<string, object> matched = LookupPrivateMetadata(
+                qTitle, qYear, qKind, false, out providerConfigured, "", "", entry.SeasonNumber, entry.EpisodeNumber
+            );
+            if (matched == null) return null;
 
             Dictionary<string, object> payload = new Dictionary<string, object>(matched);
             if (entry.MediaType == "EPISODE")
             {
-                payload["title"] = entry.Title;
+                string fetchedTitle = payload.ContainsKey("title") ? Convert.ToString(payload["title"] ?? "").Trim() : "";
+                if (string.IsNullOrEmpty(fetchedTitle))
+                {
+                    payload["title"] = entry.Title;
+                }
                 payload["mediaType"] = "EPISODE";
+            }
+            else if (entry.MediaType == "GAME")
+            {
+                payload["mediaType"] = "GAME";
             }
             return ApplyItemMetadata(itemId, payload, false);
         }
 
         private void TriggerBackgroundEnrichment(bool force)
         {
-            if (!HasPrivateMetadataKeys()) return;
             lock (_syncLock)
             {
                 if (_isEnrichingAll) return;
@@ -6346,13 +8151,13 @@ namespace LootStreamHost
                         if (entry.MediaType == "AUDIO") continue;
                         MediaMetadataInfo ex = metaSnap.ContainsKey(entry.Id) ? metaSnap[entry.Id] : null;
                         if (ex != null && ex.IsManualOverride) continue;
-                        if (!force && ex != null && (!string.IsNullOrEmpty(ex.PosterUrl) || !string.IsNullOrEmpty(ex.Overview))) continue;
+                        if (!force && ex != null && (!string.IsNullOrEmpty(ex.PosterUrl) || !string.IsNullOrEmpty(ex.SeriesPosterUrl) || !string.IsNullOrEmpty(ex.Overview))) continue;
 
                         bool provOk;
                         Dictionary<string, object> matched = EnrichItemMetadata(entry.Id, force, out provOk);
                         if (!provOk) break;
                         if (matched != null) matchedCount++;
-                        Thread.Sleep(180);
+                        Thread.Sleep(220);
                     }
                 }
                 finally
@@ -6360,7 +8165,7 @@ namespace LootStreamHost
                     lock (_syncLock) { _isEnrichingAll = false; }
                     if (matchedCount > 0)
                     {
-                        AppendLog("Auto-matched TMDb/OMDb metadata for " + matchedCount + " titles.");
+                        AppendLog("Auto-matched IMDb/TMDb/OMDb metadata for " + matchedCount + " titles.");
                     }
                     RunOnUi(delegate
                     {
@@ -6405,6 +8210,8 @@ namespace LootStreamHost
                 { "title", m.Title ?? "" },
                 { "mediaType", m.MediaType ?? "" },
                 { "posterUrl", m.PosterUrl ?? "" },
+                { "seriesPosterUrl", m.SeriesPosterUrl ?? "" },
+                { "seriesOverview", m.SeriesOverview ?? "" },
                 { "backdropUrl", m.BackdropUrl ?? "" },
                 { "overview", m.Overview ?? "" },
                 { "releaseYear", m.ReleaseYear },
@@ -6437,26 +8244,33 @@ namespace LootStreamHost
             if (fetchFull && (!string.IsNullOrEmpty(pTmdb) || !string.IsNullOrEmpty(pImdb)))
             {
                 string mt = payload.ContainsKey("mediaType") && payload["mediaType"] != null ? payload["mediaType"].ToString() : entry.MediaType;
-                bool isTv = string.Equals(mt, "SERIES", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(mt, "EPISODE", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(mt, "TV", StringComparison.OrdinalIgnoreCase);
+                string kindStr = string.Equals(mt, "GAME", StringComparison.OrdinalIgnoreCase)
+                    ? "game"
+                    : ((string.Equals(mt, "SERIES", StringComparison.OrdinalIgnoreCase) || string.Equals(mt, "EPISODE", StringComparison.OrdinalIgnoreCase) || string.Equals(mt, "TV", StringComparison.OrdinalIgnoreCase)) ? "tv" : "movie");
                 bool dummyProv;
                 Dictionary<string, object> full = LookupPrivateMetadata(
                     payload.ContainsKey("title") && payload["title"] != null ? payload["title"].ToString() : entry.Title,
                     null,
-                    isTv,
+                    kindStr,
                     false,
                     out dummyProv,
                     pTmdb,
-                    pImdb
+                    pImdb,
+                    entry.SeasonNumber,
+                    entry.EpisodeNumber
                 );
                 if (full != null)
                 {
                     payload = new Dictionary<string, object>(full);
                     if (entry.MediaType == "EPISODE")
                     {
-                        payload["title"] = entry.Title;
+                        string ft = payload.ContainsKey("title") ? Convert.ToString(payload["title"] ?? "").Trim() : "";
+                        if (string.IsNullOrEmpty(ft)) payload["title"] = entry.Title;
                         payload["mediaType"] = "EPISODE";
+                    }
+                    else if (entry.MediaType == "GAME")
+                    {
+                        payload["mediaType"] = "GAME";
                     }
                 }
             }
@@ -6471,6 +8285,12 @@ namespace LootStreamHost
             next.PosterUrl = payload.ContainsKey("posterUrl")
                 ? Convert.ToString(payload["posterUrl"] ?? "").Trim()
                 : (existing != null ? existing.PosterUrl ?? "" : "");
+            next.SeriesPosterUrl = payload.ContainsKey("seriesPosterUrl")
+                ? Convert.ToString(payload["seriesPosterUrl"] ?? "").Trim()
+                : (existing != null ? existing.SeriesPosterUrl ?? "" : "");
+            next.SeriesOverview = payload.ContainsKey("seriesOverview")
+                ? Convert.ToString(payload["seriesOverview"] ?? "").Trim()
+                : (existing != null ? existing.SeriesOverview ?? "" : "");
             next.BackdropUrl = payload.ContainsKey("backdropUrl")
                 ? Convert.ToString(payload["backdropUrl"] ?? "").Trim()
                 : (existing != null ? existing.BackdropUrl ?? "" : "");
@@ -6539,7 +8359,7 @@ namespace LootStreamHost
                 if (_state.MetadataById != null) _state.MetadataById.Remove(itemId);
                 SaveState();
             }
-            if (HasPrivateMetadataKeys() && entry.MediaType != "AUDIO")
+            if (entry.MediaType != "AUDIO")
             {
                 bool provOk;
                 return EnrichItemMetadata(itemId, true, out provOk);
@@ -6565,8 +8385,12 @@ namespace LootStreamHost
             double? effRating = meta != null ? meta.CommunityRating : null;
             string effOverview = (meta != null && !string.IsNullOrEmpty(meta.Overview))
                 ? meta.Overview
-                : "No overview fetched yet. Use Fix Match to search TMDb/OMDb or edit details manually.";
-            string effPoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl)) ? meta.PosterUrl : "";
+                : ((meta != null && !string.IsNullOrEmpty(meta.SeriesOverview))
+                    ? meta.SeriesOverview
+                    : "No overview fetched yet. Use Fix Match to search IMDb / TMDb / OMDb or edit details manually.");
+            string effPoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
+                ? meta.PosterUrl
+                : ((meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl)) ? meta.SeriesPosterUrl : "");
             string effDirector = (meta != null && !string.IsNullOrEmpty(meta.Director)) ? meta.Director : "";
             string effProvider = (meta != null && !string.IsNullOrEmpty(meta.ProviderName)) ? meta.ProviderName : "Local Scan";
             string effGenres = (meta != null && meta.Genres != null && meta.Genres.Count > 0) ? string.Join(", ", meta.Genres.ToArray()) : (item.Subtitle ?? "");
@@ -6732,8 +8556,8 @@ namespace LootStreamHost
 
             string parsedTitle;
             int? parsedYear;
-            bool parsedSeries;
-            ParseMediaQueryForEntry(item, out parsedTitle, out parsedYear, out parsedSeries);
+            string parsedKind;
+            ParseMediaQueryForEntry(item, out parsedTitle, out parsedYear, out parsedKind);
 
             Form dlg = new Form();
             dlg.Text = "Fix Match / Edit Metadata - " + item.Title;
@@ -6753,7 +8577,7 @@ namespace LootStreamHost
             lblOrigName.Location = new Point(20, 12);
             lblOrigName.Size = new Size(740, 20);
 
-            CyberPillButton btnTabSearch = CreatePillButton("1. Search TMDb / OMDb", _cyan, _bg, 194, 34, 17, _cyan);
+            CyberPillButton btnTabSearch = CreatePillButton("1. Search IMDb / TMDb", _cyan, _bg, 194, 34, 17, _cyan);
             btnTabSearch.Location = new Point(20, 40);
 
             CyberPillButton btnTabManual = CreatePillButton("2. Edit Metadata Manually", _surfaceAlt, _textPrimary, 204, 34, 17, _border);
@@ -6783,8 +8607,9 @@ namespace LootStreamHost
             cmbSearchType.DropDownStyle = ComboBoxStyle.DropDownList;
             cmbSearchType.BackColor = _surfaceAlt;
             cmbSearchType.ForeColor = _textPrimary;
-            cmbSearchType.Items.AddRange(new object[] { "MOVIE", "SERIES", "EPISODE" });
-            string curEffType = (curMeta != null && !string.IsNullOrEmpty(curMeta.MediaType)) ? curMeta.MediaType : (parsedSeries ? "SERIES" : "MOVIE");
+            cmbSearchType.Items.AddRange(new object[] { "MOVIE", "SERIES", "EPISODE", "GAME" });
+            string defaultKindType = parsedKind == "game" ? "GAME" : (parsedKind == "tv" ? "SERIES" : "MOVIE");
+            string curEffType = (curMeta != null && !string.IsNullOrEmpty(curMeta.MediaType)) ? curMeta.MediaType : defaultKindType;
             cmbSearchType.SelectedItem = cmbSearchType.Items.Contains(curEffType) ? curEffType : "MOVIE";
 
             Label lblSExtId = MakeLabel("IMDb / TMDb ID:", 484, 14, _textSecondary);
@@ -6795,9 +8620,7 @@ namespace LootStreamHost
             btnRunSearch.Location = new Point(608, 30);
 
             Label lblSearchStatus = new Label();
-            lblSearchStatus.Text = HasPrivateMetadataKeys()
-                ? "Enter a corrected title or ID (e.g. tt0133093 or tmdb ID) and click Search."
-                : "No private TMDb or OMDb key configured yet. Save one in Folders & Server or use Manual Edit.";
+            lblSearchStatus.Text = "IMDb works without keys! Enter a title or ID (e.g. tt0133093) and click Search.";
             lblSearchStatus.Font = new Font("Segoe UI", 8.5f);
             lblSearchStatus.ForeColor = _cyan;
             lblSearchStatus.BackColor = _surface;
@@ -6845,7 +8668,7 @@ namespace LootStreamHost
             mCmbType.DropDownStyle = ComboBoxStyle.DropDownList;
             mCmbType.BackColor = _surfaceAlt;
             mCmbType.ForeColor = _textPrimary;
-            mCmbType.Items.AddRange(new object[] { "MOVIE", "SERIES", "EPISODE", "VIDEO" });
+            mCmbType.Items.AddRange(new object[] { "MOVIE", "SERIES", "EPISODE", "GAME", "VIDEO" });
             mCmbType.SelectedItem = mCmbType.Items.Contains(curEffType) ? curEffType : "MOVIE";
 
             Label mLYear = MakeLabel("Year:", 500, 16, _textSecondary);
@@ -6961,7 +8784,7 @@ namespace LootStreamHost
                 string qImdb = rawExt.StartsWith("tt", StringComparison.OrdinalIgnoreCase) ? rawExt : "";
                 string qTmdb = string.IsNullOrEmpty(qImdb) ? rawExt : "";
 
-                lblSearchStatus.Text = "Searching TMDb / OMDb...";
+                lblSearchStatus.Text = "Searching IMDb / TMDb / OMDb...";
                 candList.Controls.Clear();
 
                 Thread st = new Thread((ThreadStart)delegate
@@ -6976,11 +8799,6 @@ namespace LootStreamHost
                             {
                                 if (dlg.IsDisposed) return;
                                 candList.Controls.Clear();
-                                if (!pConf)
-                                {
-                                    lblSearchStatus.Text = "No TMDb/OMDb API key found. Add a key in Folders & Server first.";
-                                    return;
-                                }
                                 if (cands.Count == 0)
                                 {
                                     lblSearchStatus.Text = "No matching titles found. Try simplifying the title or clearing the year.";
@@ -7236,28 +9054,110 @@ namespace LootStreamHost
                         int? season = null;
                         int? episode = null;
                         string mediaType = isAudio ? "AUDIO" : "VIDEO";
-                        Match epMatch = Regex.Match(rawName, @"^(.*?)[.\s_-]+[Ss](\d{1,2})[Ee](\d{1,2})");
-                        if (isVideo && epMatch.Success)
+                        string cleanTitle = Regex.Replace(rawName, @"[._]+", " ").Trim();
+
+                        string lowerPath = file.ToLowerInvariant();
+                        bool isGameItem = isVideo && (
+                            lowerPath.Contains(@"\games\") || lowerPath.Contains(@"\game\") ||
+                            lowerPath.Contains(@"\videogames\") || lowerPath.Contains(@"\video games\") ||
+                            lowerPath.Contains(@"\gameplay\") || lowerPath.Contains(@"\roms\") ||
+                            Regex.IsMatch(rawName, @"(?i)[\[(]game[\])]")
+                        );
+
+                        if (isGameItem)
                         {
-                            mediaType = "EPISODE";
-                            seriesName = epMatch.Groups[1].Value.Replace('.', ' ').Trim();
-                            season = int.Parse(epMatch.Groups[2].Value);
-                            episode = int.Parse(epMatch.Groups[3].Value);
+                            mediaType = "GAME";
+                            string strippedGame = CleanMediaFragment(rawName);
+                            if (!string.IsNullOrEmpty(strippedGame)) cleanTitle = strippedGame;
                         }
                         else if (isVideo)
                         {
-                            string lowerPath = file.ToLowerInvariant();
-                            if (lowerPath.Contains(@"\tv\") || lowerPath.Contains(@"\shows\") || lowerPath.Contains(@"\series\") || lowerPath.Contains(@"\anime\"))
+                            Match epMatch = Regex.Match(rawName, @"^(.*?)[.\s_-]+[Ss](\d{1,2})\s*[Ee](\d{1,3})(?:[.\s_-]*(.*))?$");
+                            if (!epMatch.Success)
                             {
-                                mediaType = "SERIES";
+                                epMatch = Regex.Match(rawName, @"^(.*?)[.\s_-]+(\d{1,2})[xX](\d{1,3})(?:[.\s_-]*(.*))?$");
+                            }
+                            if (epMatch.Success)
+                            {
+                                mediaType = "EPISODE";
+                                seriesName = CleanMediaFragment(epMatch.Groups[1].Value);
+                                if (string.IsNullOrEmpty(seriesName) && fi.Directory != null)
+                                {
+                                    string pName = fi.Directory.Name;
+                                    Match sDirM = Regex.Match(pName.Trim(), @"(?i)^(?:season|series|staffel|s)[\s._-]*0*(\d{1,2})$");
+                                    if (sDirM.Success && fi.Directory.Parent != null)
+                                    {
+                                        seriesName = CleanMediaFragment(fi.Directory.Parent.Name);
+                                    }
+                                    else if (!Regex.IsMatch(pName, @"(?i)^(tv|shows|tv shows|series|anime)$"))
+                                    {
+                                        seriesName = CleanMediaFragment(pName);
+                                    }
+                                }
+                                season = int.Parse(epMatch.Groups[2].Value);
+                                episode = int.Parse(epMatch.Groups[3].Value);
+                                string epRest = CleanMediaFragment(epMatch.Groups[4].Success ? epMatch.Groups[4].Value : "");
+                                cleanTitle = !string.IsNullOrEmpty(epRest) ? epRest : ("Episode " + episode.Value);
                             }
                             else
                             {
-                                mediaType = "MOVIE";
+                                // Folder-based structure: Show Name\Season 1\01 - Episode Name.mkv
+                                bool matchedFolderSeason = false;
+                                DirectoryInfo dirCur = fi.Directory;
+                                int depth = 0;
+                                while (dirCur != null && depth < 3)
+                                {
+                                    Match sDirMatch = Regex.Match(dirCur.Name.Trim(), @"(?i)^(?:season|series|staffel|s)[\s._-]*0*(\d{1,2})$");
+                                    if (sDirMatch.Success)
+                                    {
+                                        matchedFolderSeason = true;
+                                        season = int.Parse(sDirMatch.Groups[1].Value);
+                                        if (dirCur.Parent != null)
+                                        {
+                                            string candShow = CleanMediaFragment(dirCur.Parent.Name);
+                                            if (!Regex.IsMatch(candShow, @"(?i)^(tv|shows|tv shows|series|anime)$"))
+                                            {
+                                                seriesName = candShow;
+                                            }
+                                            else if (dirCur.Parent.Parent != null)
+                                            {
+                                                seriesName = CleanMediaFragment(dirCur.Parent.Parent.Name);
+                                            }
+                                        }
+                                        Match epNumMatch = Regex.Match(rawName.Trim(), @"^(?:[Ee](?:p(?:isode)?)?[\s._-]*)?0*(\d{1,3})(?:[\s._-]+(.*))?$");
+                                        if (epNumMatch.Success)
+                                        {
+                                            episode = int.Parse(epNumMatch.Groups[1].Value);
+                                            string epRest2 = CleanMediaFragment(epNumMatch.Groups[2].Success ? epNumMatch.Groups[2].Value : "");
+                                            cleanTitle = !string.IsNullOrEmpty(epRest2) ? epRest2 : ("Episode " + episode.Value);
+                                        }
+                                        else
+                                        {
+                                            string fClean = CleanMediaFragment(rawName);
+                                            if (!string.IsNullOrEmpty(fClean)) cleanTitle = fClean;
+                                        }
+                                        mediaType = "EPISODE";
+                                        break;
+                                    }
+                                    if (string.Equals(dirCur.FullName.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) break;
+                                    dirCur = dirCur.Parent;
+                                    depth++;
+                                }
+
+                                if (!matchedFolderSeason)
+                                {
+                                    if (lowerPath.Contains(@"\tv\") || lowerPath.Contains(@"\shows\") || lowerPath.Contains(@"\series\") || lowerPath.Contains(@"\anime\"))
+                                    {
+                                        mediaType = "SERIES";
+                                    }
+                                    else
+                                    {
+                                        mediaType = "MOVIE";
+                                    }
+                                }
                             }
                         }
 
-                        string cleanTitle = Regex.Replace(rawName, @"[._]+", " ").Trim();
                         string parentName = fi.Directory != null ? fi.Directory.Name : "Windows PC";
                         string posterPath;
                         string backdropPath;
@@ -7302,7 +9202,7 @@ namespace LootStreamHost
                 if (_libraryPage != null && _libraryPage.Visible) RenderActiveTab();
             });
             AppendLog("Library scan complete: " + scanned.Count + " playable files found.");
-            if (HasPrivateMetadataKeys()) TriggerBackgroundEnrichment(false);
+            TriggerBackgroundEnrichment(false);
         }
 
         private static readonly DateTime UnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);

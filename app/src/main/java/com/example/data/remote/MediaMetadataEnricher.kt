@@ -7,16 +7,29 @@ import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class ParsedMediaQuery(
     val cleanTitle: String,
     val year: Int?,
-    val isSeries: Boolean
+    val isSeries: Boolean,
+    val isGame: Boolean = false,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val extractedSeriesName: String? = null
 )
 
 data class EnrichedMetadata(
+    val title: String = "",
     val posterUrl: String = "",
+    val seriesPosterUrl: String = "",
+    val seriesOverview: String = "",
     val backdropUrl: String = "",
     val overview: String = "",
     val releaseYear: Int? = null,
@@ -35,7 +48,11 @@ data class HostMetadataFetchOutcome(
 )
 
 object MediaTitleParser {
-    private val seasonEpisodeRegex = Regex("""(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b.*$""")
+    private val sxeExtractRegex = Regex("""(?i)\bS(\d{1,2})[\s._-]*E(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b""")
+    private val folderSeasonEpRegex = Regex("""(?i)\bSeason[\s._-]*(\d{1,2})\b.*?\b(?:E|Ep|Episode)?[\s._-]*(\d{1,3})\b""")
+    private val seasonEpisodeRegex = Regex("""(?i)[\s._-]*(?:S\d{1,2}[\s._-]*E\d{1,3}|\d{1,2}x\d{1,3}|Season[\s._-]*\d{1,2})\b.*$""")
+    private val gameTagRegex = Regex("""(?i)[\[(]game[\])]|\b(?:repack|fitgirl|dodi|codex|rune|gog|steam)\b""")
+    private val bracketYearRegex = Regex("""[\(\[]((?:19|20)\d{2})[\)\]]""")
     private val yearRegex = Regex("""(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)""")
     private val releaseTagsRegex = Regex(
         """(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax)\b.*$"""
@@ -44,18 +61,35 @@ object MediaTitleParser {
     private val multiSpaceRegex = Regex("""\s+""")
 
     fun parse(item: MediaItem): ParsedMediaQuery {
-        val rawSourceTitle = if (item.mediaType == MediaType.EPISODE && !item.seriesName.isNullOrBlank()) {
+        val combinedText = listOfNotNull(item.seriesName, item.title, item.subtitle).joinToString(" ")
+        val sxeMatch = sxeExtractRegex.find(item.title) ?: sxeExtractRegex.find(item.subtitle)
+        val folderMatch = if (sxeMatch == null) folderSeasonEpRegex.find(item.title) else null
+
+        val extractedSeason = item.seasonNumber ?: when {
+            sxeMatch != null -> (sxeMatch.groupValues[1].ifBlank { sxeMatch.groupValues[3] }).toIntOrNull()
+            folderMatch != null -> folderMatch.groupValues[1].toIntOrNull()
+            else -> null
+        }
+        val extractedEpisode = item.episodeNumber ?: when {
+            sxeMatch != null -> (sxeMatch.groupValues[2].ifBlank { sxeMatch.groupValues[4] }).toIntOrNull()
+            folderMatch != null -> folderMatch.groupValues[2].toIntOrNull()
+            else -> null
+        }
+
+        val isGame = item.mediaType == MediaType.GAME || gameTagRegex.containsMatchIn(combinedText)
+        val hasEpisodeMarker = sxeMatch != null || folderMatch != null || extractedSeason != null
+        val isSeries = !isGame && (
+            item.mediaType == MediaType.SERIES ||
+                item.mediaType == MediaType.EPISODE ||
+                !item.seriesName.isNullOrBlank() ||
+                hasEpisodeMarker
+            )
+
+        val rawSourceTitle = if (isSeries && !item.seriesName.isNullOrBlank()) {
             item.seriesName
         } else {
             item.title
         }
-
-        val hasEpisodeMarker = seasonEpisodeRegex.containsMatchIn(item.title) ||
-            seasonEpisodeRegex.containsMatchIn(rawSourceTitle)
-        val isSeries = item.mediaType == MediaType.SERIES ||
-            item.mediaType == MediaType.EPISODE ||
-            (!item.seriesName.isNullOrBlank()) ||
-            hasEpisodeMarker
 
         var working = rawSourceTitle
             .substringBeforeLast('.', missingDelimiterValue = rawSourceTitle)
@@ -71,7 +105,19 @@ object MediaTitleParser {
         working = seasonEpisodeRegex.replace(working, " ")
         working = working.replace('.', ' ').replace('_', ' ')
 
-        val extractedYear = item.releaseYear ?: yearRegex.find(working)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val bracketYearMatch = bracketYearRegex.find(working)
+        val bareYearMatch = if (bracketYearMatch == null) {
+            yearRegex.findAll(working)
+                .mapNotNull { m ->
+                    val yr = m.groupValues.getOrNull(1)?.toIntOrNull()
+                    if (yr != null && yr in 1920..2035) yr else null
+                }
+                .lastOrNull()
+        } else null
+        val extractedYear = item.releaseYear
+            ?: bracketYearMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1920..2035 }
+            ?: bareYearMatch
+
         working = releaseTagsRegex.replace(working, " ")
         if (extractedYear != null) {
             working = working.replace(Regex("""[\[(\s]*$extractedYear[\])\s]*"""), " ")
@@ -80,32 +126,69 @@ object MediaTitleParser {
         working = working.trim().trim('-', ':', '|').trim()
         working = multiSpaceRegex.replace(working, " ")
 
+        val clean = working.ifBlank { item.seriesName ?: item.title }
         return ParsedMediaQuery(
-            cleanTitle = working.ifBlank { item.seriesName ?: item.title },
+            cleanTitle = clean,
             year = extractedYear,
-            isSeries = isSeries
+            isSeries = isSeries,
+            isGame = isGame,
+            seasonNumber = extractedSeason,
+            episodeNumber = extractedEpisode,
+            extractedSeriesName = if (isSeries) clean else null
         )
     }
 }
 
 /**
- * Fetches OMDb / TMDb metadata exclusively via paired LootStream Host servers'
- * `/api/metadata/lookup` proxy so third-party API keys remain private on the user's host PC
- * and never exist in the Android APK or device backups.
+ * Fetches metadata first via paired LootStream Host servers (keeping optional OMDb/TMDb keys
+ * private on the user's host PC), with automatic zero-key IMDb fallback for movies, TV shows,
+ * games, and per-season episode names.
  */
 class MediaMetadataEnricher(
     private val context: Context,
     private val proxyApiProvider: (String) -> LootStreamMetadataProxyApi = { serverUrl ->
         MediaMetadataApiFactory.getHostMetadataApi(context, serverUrl)
+    },
+    private val httpClientProvider: () -> OkHttpClient = {
+        ApiClient.getNoCacheOkHttpClient(context)
     }
 ) {
+    private data class ImdbSuggestionCandidate(
+        val id: String,
+        val title: String,
+        val qid: String,
+        val year: Int?,
+        val posterUrl: String,
+        val cast: List<String>
+    )
+
+    private data class ImdbSeasonEpisodeInfo(
+        val episodeNumber: Int,
+        val title: String,
+        val overview: String,
+        val imageUrl: String,
+        val rating: Double?
+    )
+
+    private data class ImdbTitleJsonLd(
+        val overview: String = "",
+        val posterUrl: String = "",
+        val rating: Double? = null,
+        val genres: List<String> = emptyList(),
+        val director: String = "",
+        val cast: List<String> = emptyList()
+    )
+
     private val sessionCache = ConcurrentHashMap<String, EnrichedMetadata>()
     private val negativeCache = ConcurrentHashMap.newKeySet<String>()
+    private val seasonEpisodesCache = ConcurrentHashMap<String, Map<Int, ImdbSeasonEpisodeInfo>>()
+    private val titleJsonLdCache = ConcurrentHashMap<String, ImdbTitleJsonLd>()
 
     fun isEligibleForAutoEnrichment(item: MediaItem): Boolean {
         return item.mediaType == MediaType.MOVIE ||
             item.mediaType == MediaType.SERIES ||
             item.mediaType == MediaType.EPISODE ||
+            item.mediaType == MediaType.GAME ||
             item.mediaType == MediaType.VIDEO
     }
 
@@ -119,7 +202,8 @@ class MediaMetadataEnricher(
             item.overview.startsWith("Streamed directly from", ignoreCase = true) ||
             item.overview.startsWith("Hosted from", ignoreCase = true)
         val missingCast = item.cast.isEmpty()
-        return item.metadataFetchedAt == 0L && (missingPoster || missingOverview || missingCast)
+        val missingEpisodeTitle = item.mediaType == MediaType.EPISODE && isGenericOrRawTitle(item.title)
+        return item.metadataFetchedAt == 0L && (missingPoster || missingOverview || missingCast || missingEpisodeTitle)
     }
 
     suspend fun fetchMetadataForItem(
@@ -128,15 +212,6 @@ class MediaMetadataEnricher(
         dataSaverMode: Boolean = false,
         bypassCache: Boolean = false
     ): HostMetadataFetchOutcome = withContext(Dispatchers.IO) {
-        val activeHosts = prioritizeHosts(item, hosts.filter { it.isActive })
-        if (activeHosts.isEmpty()) {
-            return@withContext HostMetadataFetchOutcome(
-                metadata = null,
-                anyHostReached = false,
-                anyHostProviderConfigured = false
-            )
-        }
-
         val query = MediaTitleParser.parse(item)
         if (query.cleanTitle.isBlank()) {
             return@withContext HostMetadataFetchOutcome(
@@ -146,7 +221,16 @@ class MediaMetadataEnricher(
             )
         }
 
-        val cacheKey = "${if (query.isSeries) "tv" else "mv"}:${query.cleanTitle.lowercase()}:${query.year ?: ""}"
+        val kindKey = when {
+            query.isGame -> "gm"
+            query.isSeries -> "tv"
+            else -> "mv"
+        }
+        val epKey = if (query.isSeries && query.seasonNumber != null && query.episodeNumber != null) {
+            ":s${query.seasonNumber}e${query.episodeNumber}"
+        } else ""
+        val cacheKey = "$kindKey:${query.cleanTitle.lowercase(Locale.US)}:${query.year ?: ""}$epKey"
+
         if (!bypassCache) {
             sessionCache[cacheKey]?.let {
                 return@withContext HostMetadataFetchOutcome(
@@ -164,8 +248,13 @@ class MediaMetadataEnricher(
             }
         }
 
+        val activeHosts = prioritizeHosts(item, hosts.filter { it.isActive })
         var anyReached = false
-        var anyConfigured = false
+        val lookupType = when {
+            query.isGame -> "game"
+            query.isSeries -> "tv"
+            else -> "movie"
+        }
 
         for (server in activeHosts) {
             val lookup = runCatching {
@@ -175,8 +264,10 @@ class MediaMetadataEnricher(
                     authorization = authHeader,
                     title = query.cleanTitle,
                     year = query.year,
-                    type = if (query.isSeries) "tv" else "movie",
-                    dataSaver = if (dataSaverMode) 1 else 0
+                    type = lookupType,
+                    dataSaver = if (dataSaverMode) 1 else 0,
+                    season = query.seasonNumber,
+                    episode = query.episodeNumber
                 )
             }.onFailure { err ->
                 Log.w(TAG, "Host metadata proxy lookup failed on ${server.name}: ${err.message}")
@@ -185,14 +276,16 @@ class MediaMetadataEnricher(
             if (!lookup.isSuccessful) continue
             val body = lookup.body() ?: continue
             anyReached = true
-            if (body.providerConfigured) {
-                anyConfigured = true
-            }
 
             val payload = body.metadata
             if (body.matched && payload != null) {
+                val seriesPoster = payload.seriesPosterUrl.orEmpty().trim()
+                val rawPoster = payload.posterUrl.orEmpty().trim()
                 val enriched = EnrichedMetadata(
-                    posterUrl = payload.posterUrl.orEmpty().trim(),
+                    title = payload.title.orEmpty().trim(),
+                    posterUrl = rawPoster.ifBlank { seriesPoster },
+                    seriesPosterUrl = seriesPoster.ifBlank { rawPoster },
+                    seriesOverview = payload.seriesOverview.orEmpty().trim(),
                     backdropUrl = payload.backdropUrl.orEmpty().trim(),
                     overview = payload.overview.orEmpty().trim(),
                     releaseYear = payload.releaseYear,
@@ -213,14 +306,302 @@ class MediaMetadataEnricher(
             }
         }
 
-        if (anyConfigured) {
-            negativeCache.add(cacheKey)
+        // Direct zero-key IMDb fallback (works offline-from-PC-host and with zero API keys)
+        val imdbEnriched = runCatching {
+            fetchImdbZeroKeyMetadata(
+                query = query,
+                dataSaverMode = dataSaverMode
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "IMDb lookup failed for ${query.cleanTitle}: ${err.message}")
+        }.getOrNull()
+
+        if (imdbEnriched != null) {
+            sessionCache[cacheKey] = imdbEnriched
+            negativeCache.remove(cacheKey)
+            return@withContext HostMetadataFetchOutcome(
+                metadata = imdbEnriched,
+                anyHostReached = anyReached || activeHosts.isEmpty(),
+                anyHostProviderConfigured = true
+            )
         }
+
+        negativeCache.add(cacheKey)
         HostMetadataFetchOutcome(
             metadata = null,
-            anyHostReached = anyReached,
-            anyHostProviderConfigured = anyConfigured
+            anyHostReached = anyReached || activeHosts.isEmpty(),
+            anyHostProviderConfigured = true
         )
+    }
+
+    private fun fetchImdbZeroKeyMetadata(
+        query: ParsedMediaQuery,
+        dataSaverMode: Boolean
+    ): EnrichedMetadata? {
+        val candidate = searchImdbSuggestion(query, dataSaverMode) ?: return null
+        val jsonLd = fetchImdbTitleJsonLd(candidate.id, dataSaverMode)
+
+        val seriesPoster = candidate.posterUrl.ifBlank { jsonLd.posterUrl }
+        val seriesOverview = jsonLd.overview
+        var finalTitle = ""
+        var finalBackdrop = ""
+        var finalOverview = seriesOverview
+        var finalRating = jsonLd.rating
+
+        if (query.isSeries && query.seasonNumber != null && query.episodeNumber != null) {
+            val seasonMap = fetchImdbSeasonEpisodes(
+                imdbId = candidate.id,
+                season = query.seasonNumber,
+                dataSaverMode = dataSaverMode
+            )
+            val epInfo = seasonMap[query.episodeNumber]
+            if (epInfo != null) {
+                if (epInfo.title.isNotBlank()) finalTitle = epInfo.title
+                if (epInfo.overview.isNotBlank()) finalOverview = epInfo.overview
+                if (epInfo.imageUrl.isNotBlank()) finalBackdrop = epInfo.imageUrl
+                if (epInfo.rating != null) finalRating = epInfo.rating
+            }
+        }
+
+        return EnrichedMetadata(
+            title = finalTitle,
+            posterUrl = seriesPoster,
+            seriesPosterUrl = seriesPoster,
+            seriesOverview = seriesOverview,
+            backdropUrl = finalBackdrop.ifBlank { seriesPoster },
+            overview = finalOverview,
+            releaseYear = candidate.year,
+            communityRating = finalRating,
+            genres = jsonLd.genres,
+            cast = candidate.cast.ifEmpty { jsonLd.cast }.take(10),
+            director = jsonLd.director,
+            imdbId = candidate.id,
+            providerName = "IMDb"
+        )
+    }
+
+    private fun searchImdbSuggestion(query: ParsedMediaQuery, dataSaverMode: Boolean): ImdbSuggestionCandidate? {
+        val normalized = query.cleanTitle.trim().lowercase(Locale.US)
+        if (normalized.isBlank()) return null
+        val firstChar = normalized.firstOrNull { it.isLetterOrDigit() } ?: 'x'
+        val encoded = URLEncoder.encode(normalized, "UTF-8").replace("+", "%20")
+        val url = "https://v3.sg.media-imdb.com/suggestion/$firstChar/$encoded.json"
+        val body = httpGetText(url) ?: return null
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val items = root.optJSONArray("d") ?: return null
+
+        val targetWidth = if (dataSaverMode) 420 else 720
+        val queryWords = normalized.split(Regex("""\s+""")).filter { it.length > 1 }.toSet()
+
+        var best: ImdbSuggestionCandidate? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+
+        for (i in 0 until items.length()) {
+            val obj = items.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            if (!id.startsWith("tt")) continue
+            val label = obj.optString("l").trim()
+            if (label.isBlank()) continue
+            val qid = obj.optString("qid").ifBlank { obj.optString("q") }.trim().lowercase(Locale.US)
+            val yr = obj.optInt("y", 0).takeIf { it in 1880..2035 }
+            val imageUrl = obj.optJSONObject("i")?.optString("imageUrl").orEmpty().trim()
+            val resizedPoster = resizeImdbImage(imageUrl, targetWidth)
+            val starsRaw = obj.optString("s")
+            val cast = starsRaw.split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .take(8)
+
+            var score = 0.0
+            val labelLower = label.lowercase(Locale.US)
+            if (labelLower == normalized) score += 60.0
+            else if (labelLower.startsWith(normalized)) score += 35.0
+            else if (queryWords.isNotEmpty()) {
+                val labelWords = labelLower.split(Regex("""\s+""")).toSet()
+                val overlap = queryWords.intersect(labelWords).size
+                score += (overlap.toDouble() / queryWords.size) * 30.0
+            }
+
+            if (query.isGame) {
+                score += when {
+                    qid.contains("videogame") || qid.contains("game") -> 50.0
+                    qid.contains("tv") -> -15.0
+                    else -> -5.0
+                }
+            } else if (query.isSeries) {
+                score += when {
+                    qid == "tvseries" || qid == "tvminiseries" -> 45.0
+                    qid.contains("tv") -> 25.0
+                    qid.contains("game") -> -25.0
+                    else -> 0.0
+                }
+            } else {
+                score += when {
+                    qid == "movie" || qid == "tvmovie" || qid == "feature" -> 35.0
+                    qid.contains("tvseries") -> 10.0
+                    qid.contains("game") -> -20.0
+                    else -> 5.0
+                }
+            }
+
+            if (query.year != null && yr != null) {
+                score += when (kotlin.math.abs(query.year - yr)) {
+                    0 -> 25.0
+                    1 -> 12.0
+                    else -> -10.0
+                }
+            }
+            if (resizedPoster.isNotBlank()) score += 8.0
+            score -= i * 0.5
+
+            if (score > bestScore) {
+                bestScore = score
+                best = ImdbSuggestionCandidate(
+                    id = id,
+                    title = label,
+                    qid = qid,
+                    year = yr,
+                    posterUrl = resizedPoster,
+                    cast = cast
+                )
+            }
+        }
+        return best
+    }
+
+    private fun fetchImdbTitleJsonLd(imdbId: String, dataSaverMode: Boolean): ImdbTitleJsonLd {
+        titleJsonLdCache[imdbId]?.let { return it }
+        val html = httpGetText("https://www.imdb.com/title/$imdbId/") ?: return ImdbTitleJsonLd()
+        val ldMatch = Regex("""<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html) ?: return ImdbTitleJsonLd()
+        val obj = runCatching { JSONObject(ldMatch.groupValues[1]) }.getOrNull() ?: return ImdbTitleJsonLd()
+
+        val overview = decodeHtmlEntities(obj.optString("description").trim())
+        val image = resizeImdbImage(obj.optString("image").trim(), if (dataSaverMode) 420 else 720)
+        val rating = obj.optJSONObject("aggregateRating")?.optDouble("ratingValue")?.takeIf { !it.isNaN() && it > 0.0 }
+
+        val genres = mutableListOf<String>()
+        when (val g = obj.opt("genre")) {
+            is JSONArray -> {
+                for (i in 0 until g.length()) {
+                    val item = g.optString(i).trim()
+                    if (item.isNotBlank()) genres.add(item)
+                }
+            }
+            is String -> if (g.isNotBlank()) genres.add(g.trim())
+        }
+
+        val director = extractPersonNames(obj.opt("director"))
+            .ifEmpty { extractPersonNames(obj.opt("creator")) }
+            .take(2)
+            .joinToString(", ")
+
+        val cast = extractPersonNames(obj.opt("actor")).take(10)
+
+        return ImdbTitleJsonLd(
+            overview = overview,
+            posterUrl = image,
+            rating = rating,
+            genres = genres.take(4),
+            director = director,
+            cast = cast
+        ).also { titleJsonLdCache[imdbId] = it }
+    }
+
+    private fun fetchImdbSeasonEpisodes(
+        imdbId: String,
+        season: Int,
+        dataSaverMode: Boolean
+    ): Map<Int, ImdbSeasonEpisodeInfo> {
+        val seasonKey = "$imdbId:s$season"
+        seasonEpisodesCache[seasonKey]?.let { return it }
+
+        val html = httpGetText("https://www.imdb.com/title/$imdbId/episodes/?season=$season") ?: return emptyMap()
+        val nextMatch = Regex("""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html) ?: return emptyMap()
+        val root = runCatching { JSONObject(nextMatch.groupValues[1]) }.getOrNull() ?: return emptyMap()
+
+        val items = root.optJSONObject("props")
+            ?.optJSONObject("pageProps")
+            ?.optJSONObject("contentData")
+            ?.optJSONObject("section")
+            ?.optJSONObject("episodes")
+            ?.optJSONArray("items") ?: return emptyMap()
+
+        val map = mutableMapOf<Int, ImdbSeasonEpisodeInfo>()
+        val targetWidth = if (dataSaverMode) 560 else 960
+        for (i in 0 until items.length()) {
+            val ep = items.optJSONObject(i) ?: continue
+            val epNum = ep.optInt("episode", -1).takeIf { it > 0 } ?: continue
+            val epTitle = decodeHtmlEntities(ep.optString("titleText").trim())
+            val epPlot = decodeHtmlEntities(ep.optString("plot").trim())
+            val epImage = resizeImdbImage(ep.optJSONObject("image")?.optString("url").orEmpty().trim(), targetWidth)
+            val epRating = ep.optDouble("aggregateRating").takeIf { !it.isNaN() && it > 0.0 }
+            map[epNum] = ImdbSeasonEpisodeInfo(
+                episodeNumber = epNum,
+                title = epTitle,
+                overview = epPlot,
+                imageUrl = epImage,
+                rating = epRating
+            )
+        }
+        if (map.isNotEmpty()) {
+            seasonEpisodesCache[seasonKey] = map
+        }
+        return map
+    }
+
+    private fun extractPersonNames(raw: Any?): List<String> {
+        val out = mutableListOf<String>()
+        when (raw) {
+            is JSONObject -> {
+                val n = raw.optString("name").trim()
+                if (n.isNotBlank()) out.add(decodeHtmlEntities(n))
+            }
+            is JSONArray -> {
+                for (i in 0 until raw.length()) {
+                    val item = raw.optJSONObject(i) ?: continue
+                    val type = item.optString("@type")
+                    if (type.isBlank() || type.equals("Person", ignoreCase = true)) {
+                        val n = item.optString("name").trim()
+                        if (n.isNotBlank()) out.add(decodeHtmlEntities(n))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun resizeImdbImage(url: String, width: Int): String {
+        if (url.isBlank()) return ""
+        return url.replace(Regex("""_V1_[^.]*\."""), "_V1_UX${width}_.")
+    }
+
+    private fun decodeHtmlEntities(text: String): String {
+        if (!text.contains('&')) return text
+        return text
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+    }
+
+    private fun httpGetText(url: String): String? {
+        val req = Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+            )
+            .header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .build()
+        return httpClientProvider().newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body?.string()
+        }
     }
 
     private fun prioritizeHosts(item: MediaItem, activeHosts: List<HostServerConfig>): List<HostServerConfig> {
@@ -232,6 +613,22 @@ class MediaMetadataEnricher(
 
     companion object {
         private const val TAG = "MediaMetadataEnricher"
+
+        private val genericEpisodeTitleRegex = Regex("""(?i)^(?:episode\s*\d+|ep\.?\s*\d+|s\d{1,2}e\d{1,3}|\d{1,2}x\d{1,3}|\d{1,3})$""")
+
+        fun isGenericOrRawTitle(title: String): Boolean {
+            val trimmed = title.trim()
+            if (trimmed.isBlank()) return true
+            if (genericEpisodeTitleRegex.matches(trimmed)) return true
+            if (Regex("""\.(mkv|mp4|avi|mov|m4v|webm|ts)$""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) return true
+            if (trimmed.contains('_') && !trimmed.contains(' ')) return true
+            if (Regex("""(?i)S\d{1,2}E\d{1,3}""").containsMatchIn(trimmed) &&
+                Regex("""(?i)\b(1080p|720p|2160p|web-dl|webrip|bluray|x264|x265|hevc)\b""").containsMatchIn(trimmed)
+            ) {
+                return true
+            }
+            return false
+        }
 
         fun applyToItem(
             item: MediaItem,
@@ -245,9 +642,16 @@ class MediaMetadataEnricher(
                 item.overview.startsWith("Streamed directly from", ignoreCase = true) ||
                 item.overview.startsWith("Hosted from", ignoreCase = true)
             val hasGenericLocalPoster = item.posterUrl.isBlank() || item.posterUrl.contains("local_thumbs")
+            val shouldReplaceTitle = fetched.title.isNotBlank() && (
+                overwriteExisting ||
+                    isGenericOrRawTitle(item.title) ||
+                    (item.mediaType == MediaType.EPISODE && item.metadataFetchedAt == 0L)
+                )
 
-            val nextPoster = if (fetched.posterUrl.isNotBlank() && (hasGenericLocalPoster || overwriteExisting)) {
-                fetched.posterUrl
+            val preferredPoster = fetched.seriesPosterUrl.ifBlank { fetched.posterUrl }
+            val nextTitle = if (shouldReplaceTitle) fetched.title else item.title
+            val nextPoster = if (preferredPoster.isNotBlank() && (hasGenericLocalPoster || overwriteExisting)) {
+                preferredPoster
             } else {
                 item.posterUrl
             }
@@ -288,6 +692,7 @@ class MediaMetadataEnricher(
             }
 
             return item.copy(
+                title = nextTitle,
                 posterUrl = nextPoster,
                 backdropUrl = nextBackdrop,
                 overview = nextOverview,

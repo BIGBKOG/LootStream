@@ -22,6 +22,7 @@ enum class MediaType(
     EPISODE("Episodes", 0xFF8B5CF6),
     VIDEO("Videos", 0xFF38BDF8),
     AUDIO("Audio", 0xFF00FF87),
+    GAME("Games", 0xFFF59E0B),
     LIVE_STREAM("Streams", 0xFFF59E0B)
 }
 
@@ -169,7 +170,8 @@ data class MediaLibraryStats(
     val watchlistCount: Int = 0,
     val totalDurationHours: Double = 0.0,
     val watchedDurationHours: Double = 0.0,
-    val connectedServersCount: Int = 0
+    val connectedServersCount: Int = 0,
+    val gameCount: Int = 0
 )
 
 fun formatMediaDuration(durationMs: Long): String {

@@ -477,7 +477,7 @@ object LootStreamHostClient {
                 "$baseUrl$normalizedPath"
             }
 
-            val rawPoster = obj.optString("posterUrl", "")
+            val rawPoster = obj.optString("posterUrl", "").ifBlank { obj.optString("seriesPosterUrl", "") }
             val fullPoster = when {
                 rawPoster.isBlank() -> ""
                 rawPoster.startsWith("http://", true) || rawPoster.startsWith("https://", true) -> rawPoster

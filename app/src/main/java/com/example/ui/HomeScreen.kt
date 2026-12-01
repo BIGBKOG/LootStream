@@ -82,6 +82,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val isSearchVisible by viewModel.isSearchVisible.collectAsState()
     val sourceFilter by viewModel.sourceFilter.collectAsState()
     val mediaTypeFilter by viewModel.mediaTypeFilter.collectAsState()
+    val selectedShowKey by viewModel.selectedShowKey.collectAsState()
     val watchStatusFilter by viewModel.watchStatusFilter.collectAsState()
     val sortOption by viewModel.sortOption.collectAsState()
     val collectionsFilter by viewModel.collectionsFilter.collectAsState()
@@ -248,9 +249,13 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         canCollapseProvider = { !isSearchVisible && canCollapseCurrentTab }
     )
 
-    BackHandler(enabled = !playbackState.isPlayerExpanded && (isSearchVisible || selectedTab != MainTab.HOME)) {
+    BackHandler(
+        enabled = !playbackState.isPlayerExpanded &&
+            (isSearchVisible || (selectedTab == MainTab.LIBRARY && selectedShowKey != null) || selectedTab != MainTab.HOME)
+    ) {
         when {
             isSearchVisible -> viewModel.setSearchVisible(false)
+            selectedTab == MainTab.LIBRARY && selectedShowKey != null -> viewModel.selectShowKey(null)
             selectedTab != MainTab.HOME -> viewModel.selectTab(MainTab.HOME)
         }
     }
@@ -464,6 +469,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 items = filteredLibraryItems,
                                 sourceFilter = sourceFilter,
                                 mediaTypeFilter = mediaTypeFilter,
+                                selectedShowKey = selectedShowKey,
                                 watchStatusFilter = watchStatusFilter,
                                 sortOption = sortOption,
                                 cardDensity = cardDensity,
@@ -479,6 +485,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 onRefresh = { viewModel.syncAllServers() },
                                 onSelectSource = { viewModel.setSourceFilter(it) },
                                 onSelectMediaType = { viewModel.setMediaTypeFilter(it) },
+                                onSelectShowKey = { viewModel.selectShowKey(it) },
                                 onOpenFilterSheet = { viewModel.setShowFilterSheet(true) },
                                 onResetFilters = { viewModel.resetLibraryFilters() },
                                 onOpenAddMedia = { viewModel.setShowAddMediaSheet(true) },
@@ -487,6 +494,9 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 onItemClick = { viewModel.openMediaDetail(it) },
                                 onPlayClick = { item ->
                                     viewModel.playMedia(item = item, queue = filteredLibraryItems)
+                                },
+                                onPlayQueue = { item, queue ->
+                                    viewModel.playMedia(item = item, queue = queue)
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                                 onToggleWatchlist = { viewModel.toggleWatchlist(it) }

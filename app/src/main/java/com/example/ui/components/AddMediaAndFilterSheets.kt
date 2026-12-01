@@ -209,7 +209,7 @@ fun MediaFilterSortSheet(
             Text(s.filterMediaType, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(MediaType.ALL, MediaType.MOVIE, MediaType.SERIES, MediaType.VIDEO, MediaType.AUDIO, MediaType.LIVE_STREAM).forEach { type ->
+                listOf(MediaType.ALL, MediaType.MOVIE, MediaType.SERIES, MediaType.GAME, MediaType.VIDEO, MediaType.AUDIO, MediaType.LIVE_STREAM).forEach { type ->
                     FilterChip(
                         selected = mediaTypeFilter == type,
                         onClick = { onSelectMediaType(type) },
