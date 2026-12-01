@@ -37,7 +37,7 @@ from urllib.request import Request as UrlRequest, urlopen
 
 APP_VERSION = "1.0.0"
 DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
-UPDATE_CHECK_INTERVAL_SEC = 12 * 3600
+UPDATE_CHECK_INTERVAL_SEC = 60
 DISCOVERY_PORT = 8766
 DISCOVERY_MULTICAST_GROUP = "239.255.87.66"
 
@@ -1810,13 +1810,22 @@ class LinuxHostStore:
             with self.lock:
                 self.update_state["status"] = "checking"
                 self.update_state["error"] = ""
+                if manual:
+                    self.dismissed_update_stamp = ""
             api_url = f"https://api.github.com/repos/{DEFAULT_GITHUB_REPO}/releases?per_page=8"
             raw = _http_get_json_any_safe(api_url, {"Accept": "application/vnd.github+json"})
+            if not isinstance(raw, list) or not raw:
+                latest_rel = _http_get_json_any_safe(
+                    f"https://api.github.com/repos/{DEFAULT_GITHUB_REPO}/releases/latest",
+                    {"Accept": "application/vnd.github+json"},
+                )
+                if isinstance(latest_rel, dict):
+                    raw = [latest_rel]
             if not isinstance(raw, list):
                 with self.lock:
                     self.update_state["status"] = "error"
                     self.update_state["error"] = "Unable to reach GitHub Releases API."
-                    self.update_state["message"] = "Could not check GitHub Releases."
+                    self.update_state["message"] = "Could not reach GitHub API (you can still click Download & Install Latest)."
                 return self.get_update_status()
 
             install_kind = _detect_linux_install_kind()
@@ -1936,11 +1945,18 @@ class LinuxHostStore:
         status = self.get_update_status()
         if not status.get("assetUrl"):
             status = self.check_github_updates(manual=True)
+        install_kind = str(status.get("installKind") or _detect_linux_install_kind())
+        preferred_asset = "LootStreamHost-Linux.deb" if install_kind == "deb" else "LootStreamHost-Linux.run"
         asset_url = str(status.get("assetUrl") or "")
         asset_name = str(status.get("assetName") or "")
         release_url = str(status.get("releaseUrl") or f"https://github.com/{DEFAULT_GITHUB_REPO}/releases")
         release_stamp = str(status.get("releaseStamp") or "")
-        if not asset_url or not (
+        if not asset_url:
+            asset_url = f"https://github.com/{DEFAULT_GITHUB_REPO}/releases/latest/download/{preferred_asset}"
+            asset_name = preferred_asset
+            if not release_stamp:
+                release_stamp = "latest-direct"
+        if not (
             asset_url.startswith("https://github.com/")
             or asset_url.startswith("https://objects.githubusercontent.com/")
         ):
@@ -1961,6 +1977,12 @@ class LinuxHostStore:
                     if not chunk:
                         break
                     out_f.write(chunk)
+            with open(tmp_path, "rb") as chk:
+                head = chk.read(16)
+            if suffix == ".deb" and not head.startswith(b"!<arch>"):
+                raise ValueError("Downloaded file is not a valid .deb package.")
+            if suffix == ".run" and not head.startswith(b"#!"):
+                raise ValueError("Downloaded file is not a valid .run installer.")
         except Exception as exc:
             try:
                 os.remove(tmp_path)

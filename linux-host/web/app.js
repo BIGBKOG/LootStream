@@ -513,7 +513,7 @@
         btnUpdatesTop.innerHTML = "&#8679; Update Ready";
       } else {
         btnUpdatesTop.classList.remove("has-update");
-        btnUpdatesTop.innerHTML = `&#8679; v${escapeHtml((state.host && state.host.version) || "1.0.0")}`;
+        btnUpdatesTop.innerHTML = `&#8679; Updates v${escapeHtml((state.host && state.host.version) || "1.0.0")}`;
       }
     }
     if (!updateBanner) return;
@@ -547,8 +547,18 @@
   }
 
   async function installUpdateNow() {
+    const cardInstallBtn = document.getElementById("cfg-install-update-btn");
+    const origBannerHtml = updateBannerInstall ? updateBannerInstall.innerHTML : "";
+    const origCardHtml = cardInstallBtn ? cardInstallBtn.innerHTML : "";
     try {
-      if (updateBannerInstall) updateBannerInstall.disabled = true;
+      if (updateBannerInstall) {
+        updateBannerInstall.disabled = true;
+        updateBannerInstall.textContent = "Downloading & Installing...";
+      }
+      if (cardInstallBtn) {
+        cardInstallBtn.disabled = true;
+        cardInstallBtn.textContent = "Downloading & Installing...";
+      }
       showToast("Downloading & installing update from GitHub...");
       const res = await apiJson("/api/host/updates/install", { method: "POST", body: "{}" });
       showToast(res.message || "Update installed!");
@@ -558,9 +568,16 @@
         refreshState();
       }
     } catch (err) {
-      showToast("Update installation failed — try View Notes to download manually");
+      showToast("Update installation failed — try View Releases to download manually");
     } finally {
-      if (updateBannerInstall) updateBannerInstall.disabled = false;
+      if (updateBannerInstall) {
+        updateBannerInstall.disabled = false;
+        updateBannerInstall.innerHTML = origBannerHtml;
+      }
+      if (cardInstallBtn) {
+        cardInstallBtn.disabled = false;
+        cardInstallBtn.innerHTML = origCardHtml;
+      }
     }
   }
 
@@ -1270,7 +1287,7 @@
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn-primary btn-pill btn-sm" id="cfg-check-updates-btn">&#8635; Check GitHub Releases</button>
-        ${upd.updateAvailable ? `<button class="btn-success btn-pill btn-sm" id="cfg-install-update-btn">&#8679; Download &amp; Install Update</button>` : ""}
+        <button class="${upd.updateAvailable ? "btn-success" : "btn-secondary"} btn-pill btn-sm" id="cfg-install-update-btn">&#8679; ${upd.updateAvailable ? "Download &amp; Install Update" : "Download &amp; Install Latest"}</button>
         <a class="btn-outline btn-pill btn-sm" style="text-decoration:none" href="${escapeHtml(upd.releaseUrl || "https://github.com/BIGBKOG/LootStream/releases")}" target="_blank" rel="noopener">View Releases</a>
       </div>
     `;
@@ -1849,7 +1866,15 @@
     audioEl.currentTime = (Number(musicSeek.value) / 1000) * audioEl.duration;
   });
 
-  if (btnUpdatesTop) btnUpdatesTop.addEventListener("click", checkUpdatesNow);
+  if (btnUpdatesTop) {
+    btnUpdatesTop.addEventListener("click", () => {
+      const upd = state.host && state.host.updateInfo;
+      if (upd && upd.updateAvailable) {
+        switchView("host");
+      }
+      checkUpdatesNow();
+    });
+  }
   if (updateBannerInstall) updateBannerInstall.addEventListener("click", installUpdateNow);
   if (updateBannerDismiss) {
     updateBannerDismiss.addEventListener("click", async () => {
@@ -1865,8 +1890,7 @@
     });
   }
 
-  refreshState();
-  setTimeout(async () => {
+  async function pollStartupUpdateStatus() {
     try {
       const res = await apiJson("/api/host/updates");
       if (state.host) {
@@ -1874,6 +1898,17 @@
         renderUpdateBanner();
         if (state.view === "host") renderHostView();
       }
-    } catch (_) {}
-  }, 3200);
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  refreshState();
+  setTimeout(async () => {
+    const res = await pollStartupUpdateStatus();
+    if (!res || res.status === "checking" || res.status === "idle") {
+      setTimeout(pollStartupUpdateStatus, 3500);
+    }
+  }, 2600);
 })();

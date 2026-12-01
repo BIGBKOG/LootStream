@@ -725,6 +725,20 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         radius=16,
     ).pack(side=tk.RIGHT, padx=4)
 
+    btn_updates_hdr = PillButton(
+        header,
+        text="Updates",
+        command=lambda: (switch_tab("folders"), do_check_updates(True)),
+        bg_color=SURFACE_ALT,
+        fg_color=CYAN,
+        parent_bg=SURFACE,
+        border_color=CYAN,
+        width=110,
+        height=32,
+        radius=16,
+    )
+    btn_updates_hdr.pack(side=tk.RIGHT, padx=4)
+
     lbl_status = tk.Label(
         header,
         text=f"ONLINE  •  {(lan_urls[0] if lan_urls else f'http://127.0.0.1:{store.port}')}",
@@ -829,7 +843,12 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     def refresh_update_ui() -> None:
         st = store.get_update_status()
-        if st.get("updateAvailable") and not st.get("dismissed"):
+        avail = bool(st.get("updateAvailable"))
+        if avail:
+            btn_updates_hdr.set_style(text="Update Ready", bg_color=SURFACE_TINT_GREEN, fg_color=GREEN, border_color=GREEN)
+        else:
+            btn_updates_hdr.set_style(text="Updates", bg_color=SURFACE_ALT, fg_color=CYAN, border_color=CYAN)
+        if avail and not st.get("dismissed"):
             rel_name = st.get("releaseName") or st.get("latestTag") or "New Release"
             lbl_upd_banner.configure(text=f"GitHub Update Available: {rel_name}  ({st.get('assetName') or 'Linux Host'})")
             if not update_banner_outer.winfo_ismapped():
@@ -1589,8 +1608,19 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             activeforeground=TEXT,
         ).pack(side=tk.LEFT, padx=(0, 12))
         PillButton(upd_controls, text="Check Now", command=lambda: do_check_updates(True), bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=108, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 8))
-        if upd_info.get("updateAvailable"):
-            PillButton(upd_controls, text="Install Update", command=do_install_update, bg_color=GREEN, fg_color=BG, parent_bg=SURFACE, border_color=GREEN, width=124, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 8))
+        has_upd = bool(upd_info.get("updateAvailable"))
+        PillButton(
+            upd_controls,
+            text="Install Update" if has_upd else "Download Latest",
+            command=do_install_update,
+            bg_color=GREEN if has_upd else SURFACE_TINT_GREEN,
+            fg_color=BG if has_upd else GREEN,
+            parent_bg=SURFACE,
+            border_color=GREEN,
+            width=136,
+            height=30,
+            radius=15,
+        ).pack(side=tk.LEFT, padx=(0, 8))
         PillButton(
             upd_controls,
             text="View Releases",

@@ -2060,7 +2060,7 @@ namespace LootStreamHost
 
         // GitHub Auto-Updater State & Controls
         private const string DefaultGitHubRepo = "BIGBKOG/LootStream";
-        private const long UpdateCheckIntervalSeconds = 12L * 3600L;
+        private const long UpdateCheckIntervalSeconds = 60L;
         private readonly object _updateCheckLock = new object();
         private volatile bool _isCheckingUpdates;
         private volatile bool _isInstallingUpdate;
@@ -2335,11 +2335,25 @@ namespace LootStreamHost
             searchWrap.Controls.Add(_txtSearch);
             searchWrap.Controls.Add(btnClearSearch);
 
-            _btnUpdatesTop = CreatePillButton("v" + SelfInstaller.AppVersion, _surfaceAlt, _textSecondary, 96, 34, 17, _border);
-            _btnUpdatesTop.Location = new Point(560, 12);
+            _btnUpdatesTop = CreatePillButton("Updates v" + SelfInstaller.AppVersion, _surfaceAlt, _cyan, 122, 34, 17, Color.FromArgb(40, 96, 140));
+            _btnUpdatesTop.Location = new Point(534, 12);
             _btnUpdatesTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnUpdatesTop.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            _btnUpdatesTop.Click += delegate { TriggerBackgroundUpdateCheck(true, 0); };
+            _btnUpdatesTop.Click += delegate
+            {
+                bool hasAvail;
+                lock (_updateCheckLock) { hasAvail = _updateAvailable; }
+                lock (_syncLock) { _state.DismissedUpdateStamp = ""; SaveState(); }
+                if (hasAvail)
+                {
+                    RefreshUpdateUi();
+                    SwitchTab(AppTab.Folders);
+                }
+                else
+                {
+                    TriggerBackgroundUpdateCheck(true, 0);
+                }
+            };
 
             _btnLanStatus = CreatePillButton("OFFLINE", _surfaceAlt, _textSecondary, 198, 34, 17, _border);
             _btnLanStatus.Location = new Point(664, 12);
@@ -2429,18 +2443,20 @@ namespace LootStreamHost
             _lblUpdateBannerSub.Size = new Size(760, 16);
             _lblUpdateBannerSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            Button btnInstallBanner = CreateCyberButton("Install Update", _green, _bg, 126, 30);
-            btnInstallBanner.Location = new Point(820, 10);
+            CyberPillButton btnInstallBanner = CreatePillButton("Download & Install", _green, _bg, 152, 32, 16, _cyan);
+            btnInstallBanner.GradientStartColor = _green;
+            btnInstallBanner.GradientEndColor = _cyan;
+            btnInstallBanner.Location = new Point(794, 9);
             btnInstallBanner.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnInstallBanner.Click += delegate { InstallGitHubUpdateAsync(); };
 
-            Button btnNotesBanner = CreateCyberButton("View Notes", _surfaceAlt, _textPrimary, 102, 30);
-            btnNotesBanner.Location = new Point(954, 10);
+            CyberPillButton btnNotesBanner = CreatePillButton("View Notes", _surfaceAlt, _textPrimary, 102, 32, 16, Color.FromArgb(72, 96, 146));
+            btnNotesBanner.Location = new Point(954, 9);
             btnNotesBanner.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnNotesBanner.Click += delegate { OpenGitHubReleasePage(); };
 
-            Button btnDismissBanner = CreateCyberButton("Dismiss", _surfaceAlt, _textSecondary, 88, 30);
-            btnDismissBanner.Location = new Point(1064, 10);
+            CyberPillButton btnDismissBanner = CreatePillButton("Dismiss", _surfaceAlt, _textSecondary, 88, 32, 16, _border);
+            btnDismissBanner.Location = new Point(1064, 9);
             btnDismissBanner.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnDismissBanner.Click += delegate { DismissAvailableUpdate(); };
 
@@ -3191,7 +3207,7 @@ namespace LootStreamHost
             // GitHub Releases Auto-Updater Card
             RoundedPanel updatesCard = new RoundedPanel();
             updatesCard.Location = new Point(16, 320);
-            updatesCard.Size = new Size(920, 96);
+            updatesCard.Size = new Size(920, 102);
             updatesCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             updatesCard.BackColor = _surface;
             updatesCard.GradientTopColor = _tintGreen;
@@ -3201,8 +3217,8 @@ namespace LootStreamHost
             updatesCard.BorderColor = Color.FromArgb(24, 118, 86);
 
             _lblUpdateCardStatus = new Label();
-            _lblUpdateCardStatus.Location = new Point(18, 12);
-            _lblUpdateCardStatus.Size = new Size(880, 22);
+            _lblUpdateCardStatus.Location = new Point(18, 14);
+            _lblUpdateCardStatus.Size = new Size(530, 22);
             _lblUpdateCardStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblUpdateCardStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             _lblUpdateCardStatus.ForeColor = _green;
@@ -3213,8 +3229,9 @@ namespace LootStreamHost
             _chkAutoCheckUpdates.Checked = (!_state.AutoCheckUpdates.HasValue || _state.AutoCheckUpdates.Value);
             _chkAutoCheckUpdates.ForeColor = _textPrimary;
             _chkAutoCheckUpdates.BackColor = Color.Transparent;
-            _chkAutoCheckUpdates.Location = new Point(18, 48);
-            _chkAutoCheckUpdates.Size = new Size(330, 24);
+            _chkAutoCheckUpdates.Location = new Point(560, 13);
+            _chkAutoCheckUpdates.Size = new Size(342, 24);
+            _chkAutoCheckUpdates.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _chkAutoCheckUpdates.CheckedChanged += delegate
             {
                 lock (_syncLock)
@@ -3224,20 +3241,19 @@ namespace LootStreamHost
                 }
             };
 
-            CyberPillButton btnCheckUpdatesNow = CreatePillButton("Check GitHub Releases", _cyan, _bg, 168, 32, 16, _cyan);
+            CyberPillButton btnCheckUpdatesNow = CreatePillButton("Check GitHub Releases", _cyan, _bg, 178, 34, 17, _cyan);
             btnCheckUpdatesNow.GradientStartColor = _cyan;
             btnCheckUpdatesNow.GradientEndColor = _sky;
-            btnCheckUpdatesNow.Location = new Point(366, 44);
+            btnCheckUpdatesNow.Location = new Point(18, 52);
             btnCheckUpdatesNow.Click += delegate { TriggerBackgroundUpdateCheck(true, 0); };
 
-            _btnInstallUpdateCard = CreateCyberButton("Download & Install Update", _green, _bg, 186, 32);
-            _btnInstallUpdateCard.Location = new Point(544, 44);
-            _btnInstallUpdateCard.Visible = false;
+            _btnInstallUpdateCard = CreatePillButton("Download & Install Latest", _tintGreen, _green, 214, 34, 17, _green);
+            _btnInstallUpdateCard.Location = new Point(206, 52);
+            _btnInstallUpdateCard.Visible = true;
             _btnInstallUpdateCard.Click += delegate { InstallGitHubUpdateAsync(); };
 
-            Button btnViewReleasesCard = CreateCyberButton("View Releases", _surfaceAlt, _textPrimary, 128, 32);
-            btnViewReleasesCard.Location = new Point(774, 44);
-            btnViewReleasesCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            CyberPillButton btnViewReleasesCard = CreatePillButton("View Releases", _surfaceAlt, _textPrimary, 128, 34, 17, Color.FromArgb(72, 96, 146));
+            btnViewReleasesCard.Location = new Point(430, 52);
             btnViewReleasesCard.Click += delegate { OpenGitHubReleasePage(); };
 
             updatesCard.Controls.Add(_lblUpdateCardStatus);
@@ -6697,15 +6713,25 @@ namespace LootStreamHost
                 }
                 RunOnUi(RefreshUpdateUi);
 
+                if (manual)
+                {
+                    lock (_syncLock) { _state.DismissedUpdateStamp = ""; SaveState(); }
+                }
+
                 string apiUrl = "https://api.github.com/repos/" + DefaultGitHubRepo + "/releases?per_page=8";
                 object[] rawReleases = HttpGetJsonArraySafe(apiUrl);
+                if (rawReleases == null || rawReleases.Length == 0)
+                {
+                    Dictionary<string, object> latestRel = HttpGetJsonSafe("https://api.github.com/repos/" + DefaultGitHubRepo + "/releases/latest");
+                    if (latestRel != null) rawReleases = new object[] { latestRel };
+                }
                 if (rawReleases == null)
                 {
                     lock (_updateCheckLock)
                     {
                         _updateStatusCode = "error";
                         _updateError = "Unable to reach GitHub Releases API.";
-                        _updateMessage = "Could not check GitHub Releases (check internet connection).";
+                        _updateMessage = "Could not reach GitHub API (you can still click Download & Install Latest).";
                     }
                     RunOnUi(RefreshUpdateUi);
                     return GetUpdateStatusDict();
@@ -6887,7 +6913,7 @@ namespace LootStreamHost
                 }
                 else if (avail)
                 {
-                    _btnUpdatesTop.Text = "Update Ready";
+                    _btnUpdatesTop.Text = "Update Ready!";
                     _btnUpdatesTop.ForeColor = _green;
                     _btnUpdatesTop.PillBorderColor = _green;
                 }
@@ -6899,9 +6925,9 @@ namespace LootStreamHost
                 }
                 else
                 {
-                    _btnUpdatesTop.Text = "v" + SelfInstaller.AppVersion;
-                    _btnUpdatesTop.ForeColor = _textSecondary;
-                    _btnUpdatesTop.PillBorderColor = _border;
+                    _btnUpdatesTop.Text = "Updates v" + SelfInstaller.AppVersion;
+                    _btnUpdatesTop.ForeColor = _cyan;
+                    _btnUpdatesTop.PillBorderColor = Color.FromArgb(40, 96, 140);
                 }
                 _btnUpdatesTop.Invalidate();
             }
@@ -6929,7 +6955,46 @@ namespace LootStreamHost
             }
             if (_btnInstallUpdateCard != null && !_btnInstallUpdateCard.IsDisposed)
             {
-                _btnInstallUpdateCard.Visible = avail && !_isInstallingUpdate;
+                _btnInstallUpdateCard.Visible = true;
+                _btnInstallUpdateCard.Enabled = !_isInstallingUpdate;
+                CyberPillButton pbInst = _btnInstallUpdateCard as CyberPillButton;
+                if (_isInstallingUpdate)
+                {
+                    _btnInstallUpdateCard.Text = "Downloading Update...";
+                    _btnInstallUpdateCard.BackColor = _tintCyan;
+                    _btnInstallUpdateCard.ForeColor = _cyan;
+                    if (pbInst != null)
+                    {
+                        pbInst.GradientStartColor = Color.Empty;
+                        pbInst.GradientEndColor = Color.Empty;
+                        pbInst.PillBorderColor = _cyan;
+                    }
+                }
+                else if (avail)
+                {
+                    _btnInstallUpdateCard.Text = "Download & Install Update";
+                    _btnInstallUpdateCard.BackColor = _green;
+                    _btnInstallUpdateCard.ForeColor = _bg;
+                    if (pbInst != null)
+                    {
+                        pbInst.GradientStartColor = _green;
+                        pbInst.GradientEndColor = _cyan;
+                        pbInst.PillBorderColor = _cyan;
+                    }
+                }
+                else
+                {
+                    _btnInstallUpdateCard.Text = "Download & Install Latest";
+                    _btnInstallUpdateCard.BackColor = _tintGreen;
+                    _btnInstallUpdateCard.ForeColor = _green;
+                    if (pbInst != null)
+                    {
+                        pbInst.GradientStartColor = Color.Empty;
+                        pbInst.GradientEndColor = Color.Empty;
+                        pbInst.PillBorderColor = _green;
+                    }
+                }
+                _btnInstallUpdateCard.Invalidate();
             }
         }
 
@@ -6984,9 +7049,13 @@ namespace LootStreamHost
                             relUrl = _updateReleaseUrl;
                         }
                     }
-                    if (string.IsNullOrEmpty(dlUrl) ||
-                        (!dlUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) &&
-                         !dlUrl.StartsWith("https://objects.githubusercontent.com/", StringComparison.OrdinalIgnoreCase)))
+                    if (string.IsNullOrEmpty(dlUrl))
+                    {
+                        dlUrl = "https://github.com/" + DefaultGitHubRepo + "/releases/latest/download/LootStreamHost-Setup.exe";
+                        if (string.IsNullOrEmpty(stamp)) stamp = "latest-direct";
+                    }
+                    if (!dlUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) &&
+                        !dlUrl.StartsWith("https://objects.githubusercontent.com/", StringComparison.OrdinalIgnoreCase))
                     {
                         _isInstallingUpdate = false;
                         RunOnUi(delegate
@@ -7023,6 +7092,24 @@ namespace LootStreamHost
                         }
                     }
 
+                    byte[] sig = new byte[2];
+                    long dlBytes = 0;
+                    try
+                    {
+                        FileInfo fi = new FileInfo(tempExe);
+                        dlBytes = fi.Length;
+                        using (FileStream checkFs = new FileStream(tempExe, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            if (checkFs.Length >= 2) checkFs.Read(sig, 0, 2);
+                        }
+                    }
+                    catch { }
+                    if (dlBytes < 16384 || sig[0] != 0x4D || sig[1] != 0x5A)
+                    {
+                        try { File.Delete(tempExe); } catch { }
+                        throw new InvalidOperationException("Downloaded file is not a valid Windows executable.");
+                    }
+
                     lock (_syncLock)
                     {
                         _state.InstalledUpdateStamp = stamp ?? "";
@@ -7031,7 +7118,7 @@ namespace LootStreamHost
 
                     AppendLog("Downloaded installer cleanly. Applying update and restarting...");
                     int currentPid = Process.GetCurrentProcess().Id;
-                    string args = SelfInstaller.IsRunningFromInstallDir()
+                    string args = (SelfInstaller.IsRunningFromInstallDir() || SelfInstaller.IsAlreadyInstalled())
                         ? ("--install --silent --relaunch --wait-pid " + currentPid)
                         : ("--relaunch --wait-pid " + currentPid);
 
