@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.LootDropApplication
 import com.example.data.local.AppDatabase
 import com.example.data.model.CollectionsFilter
@@ -19,6 +20,8 @@ import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
 import com.example.data.remote.ApiClient
 import com.example.data.remote.DiscoveredHost
+import com.example.data.remote.GitHubAppUpdateInfo
+import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.remote.LootStreamHostClient
 import com.example.data.repository.MediaRepository
 import com.example.i18n.AppLanguage
@@ -65,6 +68,25 @@ data class MediaStorageMetrics(
             else -> "$bytes B"
         }
     }
+}
+
+sealed class AppUpdateUiState {
+    data object Idle : AppUpdateUiState()
+    data object Checking : AppUpdateUiState()
+    data class UpToDate(val currentVersion: String, val checkedAtMs: Long) : AppUpdateUiState()
+    data class UpdateAvailable(val release: GitHubAppUpdateInfo) : AppUpdateUiState()
+    data class Downloading(
+        val release: GitHubAppUpdateInfo,
+        val progressPercent: Int,
+        val downloadedMb: Float,
+        val totalMb: Float
+    ) : AppUpdateUiState()
+    data class ReadyToInstall(
+        val release: GitHubAppUpdateInfo,
+        val apkFilePath: String,
+        val needsInstallPermission: Boolean
+    ) : AppUpdateUiState()
+    data class Error(val message: String, val release: GitHubAppUpdateInfo? = null) : AppUpdateUiState()
 }
 
 class LootStreamViewModel(application: Application) : AndroidViewModel(application) {
@@ -298,6 +320,18 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _detectedRefreshRate = MutableStateFlow(60)
     val detectedRefreshRate: StateFlow<Int> = _detectedRefreshRate.asStateFlow()
 
+    private val _autoCheckUpdates = MutableStateFlow(preferences.autoCheckUpdates)
+    val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
+
+    private val _lastUpdateCheckMs = MutableStateFlow(preferences.lastUpdateCheckMs)
+    val lastUpdateCheckMs: StateFlow<Long> = _lastUpdateCheckMs.asStateFlow()
+
+    private val _dismissedUpdateVersion = MutableStateFlow(preferences.dismissedUpdateVersion)
+    val dismissedUpdateVersion: StateFlow<String> = _dismissedUpdateVersion.asStateFlow()
+
+    private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
     fun setDetectedRefreshRate(hz: Int) {
         if (hz > 0) _detectedRefreshRate.value = hz
     }
@@ -325,6 +359,13 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
             enrichMissingMetadata(silent = true)
+        }
+        if (preferences.autoCheckUpdates) {
+            val now = System.currentTimeMillis()
+            val twelveHoursMs = 12L * 3600L * 1000L
+            if (now - preferences.lastUpdateCheckMs >= twelveHoursMs) {
+                checkForAppUpdates(manual = false)
+            }
         }
     }
 
@@ -889,6 +930,145 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         LocaleSyncHelper.applyAppLanguage(getApplication(), language)
     }
 
+    fun checkForAppUpdates(manual: Boolean = true) {
+        if (_appUpdateState.value is AppUpdateUiState.Checking ||
+            _appUpdateState.value is AppUpdateUiState.Downloading
+        ) return
+        viewModelScope.launch {
+            _appUpdateState.value = AppUpdateUiState.Checking
+            val res = GitHubUpdateChecker.checkLatestRelease(
+                context = getApplication(),
+                currentVersionName = BuildConfig.VERSION_NAME
+            )
+            val checkedAt = System.currentTimeMillis()
+            preferences.lastUpdateCheckMs = checkedAt
+            _lastUpdateCheckMs.value = checkedAt
+
+            res.onSuccess { release ->
+                if (release != null) {
+                    _appUpdateState.value = AppUpdateUiState.UpdateAvailable(release)
+                    if (manual && preferences.dismissedUpdateVersion == release.releaseTag) {
+                        preferences.dismissedUpdateVersion = ""
+                        _dismissedUpdateVersion.value = ""
+                    }
+                    if (manual) {
+                        _statusMessage.value = "Update ${release.releaseTag} available on GitHub"
+                    }
+                } else {
+                    _appUpdateState.value = AppUpdateUiState.UpToDate(
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        checkedAtMs = checkedAt
+                    )
+                    if (manual) {
+                        _statusMessage.value = "LootStream v${BuildConfig.VERSION_NAME} is up to date"
+                    }
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to check GitHub Releases"
+                _appUpdateState.value = AppUpdateUiState.Error(msg)
+                if (manual) {
+                    _errorMessage.value = msg
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(release: GitHubAppUpdateInfo) {
+        if (_appUpdateState.value is AppUpdateUiState.Downloading) return
+        viewModelScope.launch {
+            var lastUiPercent = -1
+            _appUpdateState.value = AppUpdateUiState.Downloading(
+                release = release,
+                progressPercent = 0,
+                downloadedMb = 0f,
+                totalMb = 0f
+            )
+            val downloadRes = GitHubUpdateChecker.downloadApkUpdate(
+                context = getApplication(),
+                release = release,
+                onProgress = { downloaded, total ->
+                    val pct = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+                    if (pct != lastUiPercent) {
+                        lastUiPercent = pct
+                        _appUpdateState.value = AppUpdateUiState.Downloading(
+                            release = release,
+                            progressPercent = pct,
+                            downloadedMb = downloaded / (1024f * 1024f),
+                            totalMb = if (total > 0L) total / (1024f * 1024f) else 0f
+                        )
+                    }
+                }
+            )
+            downloadRes.onSuccess { apkFile ->
+                val canInstall = GitHubUpdateChecker.canInstallPackages(getApplication())
+                _appUpdateState.value = AppUpdateUiState.ReadyToInstall(
+                    release = release,
+                    apkFilePath = apkFile.absolutePath,
+                    needsInstallPermission = !canInstall
+                )
+                if (canInstall) {
+                    GitHubUpdateChecker.launchApkInstall(getApplication(), apkFile)
+                        .onFailure { err ->
+                            _errorMessage.value = err.message ?: "Unable to open APK installer"
+                        }
+                } else {
+                    _statusMessage.value = "Allow unknown app installs to finish updating"
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to download update APK"
+                _appUpdateState.value = AppUpdateUiState.Error(msg, release)
+                _errorMessage.value = msg
+            }
+        }
+    }
+
+    fun launchPendingApkInstall(): Boolean {
+        val state = _appUpdateState.value as? AppUpdateUiState.ReadyToInstall ?: return false
+        val apkFile = java.io.File(state.apkFilePath)
+        if (!apkFile.exists()) {
+            _appUpdateState.value = AppUpdateUiState.UpdateAvailable(state.release)
+            _errorMessage.value = "Downloaded APK expired; please download again"
+            return false
+        }
+        val canInstall = GitHubUpdateChecker.canInstallPackages(getApplication())
+        if (!canInstall) {
+            _appUpdateState.value = state.copy(needsInstallPermission = true)
+            return false
+        }
+        _appUpdateState.value = state.copy(needsInstallPermission = false)
+        GitHubUpdateChecker.launchApkInstall(getApplication(), apkFile)
+            .onFailure { err ->
+                _errorMessage.value = err.message ?: "Unable to launch package installer"
+            }
+        return true
+    }
+
+    fun refreshPendingInstallPermission(autoLaunchIfGranted: Boolean = false) {
+        val state = _appUpdateState.value as? AppUpdateUiState.ReadyToInstall ?: return
+        val canInstall = GitHubUpdateChecker.canInstallPackages(getApplication())
+        if (state.needsInstallPermission && canInstall) {
+            _appUpdateState.value = state.copy(needsInstallPermission = false)
+            if (autoLaunchIfGranted) {
+                launchPendingApkInstall()
+            }
+        } else if (!state.needsInstallPermission && !canInstall) {
+            _appUpdateState.value = state.copy(needsInstallPermission = true)
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        preferences.autoCheckUpdates = enabled
+        _autoCheckUpdates.value = enabled
+        if (enabled && _appUpdateState.value is AppUpdateUiState.Idle) {
+            checkForAppUpdates(manual = false)
+        }
+    }
+
+    fun dismissAvailableUpdate(tag: String) {
+        preferences.dismissedUpdateVersion = tag
+        _dismissedUpdateVersion.value = tag
+    }
+
     private fun syncPreferencesFromDisk() {
         _themeMode.value = preferences.themeMode
         _accentTheme.value = preferences.accentTheme
@@ -911,6 +1091,9 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _dpiScaleMode.value = preferences.dpiScaleMode
         _isDataSaverMode.value = preferences.isDataSaverMode
         _appLanguage.value = preferences.appLanguage
+        _autoCheckUpdates.value = preferences.autoCheckUpdates
+        _lastUpdateCheckMs.value = preferences.lastUpdateCheckMs
+        _dismissedUpdateVersion.value = preferences.dismissedUpdateVersion
         _userProfile.value = UserProfileManager.getProfile(preferences)
     }
 

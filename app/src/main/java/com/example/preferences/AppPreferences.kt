@@ -402,6 +402,9 @@ class AppPreferences(context: Context) {
         private const val KEY_HAS_SELECTED_INITIAL_LANGUAGE = "key_has_selected_initial_language"
         private const val KEY_LAST_BACKUP_TIMESTAMP = "key_last_backup_timestamp"
         private const val KEY_LAST_BACKUP_STATUS = "key_last_backup_status"
+        private const val KEY_AUTO_CHECK_UPDATES = "key_auto_check_updates"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "key_last_update_check_ms"
+        private const val KEY_DISMISSED_UPDATE_VERSION = "key_dismissed_update_version"
     }
 
     var themeMode: ThemeMode
@@ -558,4 +561,16 @@ class AppPreferences(context: Context) {
     var lastBackupStatus: String
         get() = prefs.getString(KEY_LAST_BACKUP_STATUS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_LAST_BACKUP_STATUS, value).apply()
+
+    var autoCheckUpdates: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATES, value).apply()
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value).apply()
+
+    var dismissedUpdateVersion: String
+        get() = prefs.getString(KEY_DISMISSED_UPDATE_VERSION, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DISMISSED_UPDATE_VERSION, value).apply()
 }

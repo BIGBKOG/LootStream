@@ -24,15 +24,20 @@ import socketserver
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
 import webbrowser
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 
+APP_VERSION = "1.0.0"
+DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
+UPDATE_CHECK_INTERVAL_SEC = 12 * 3600
 DISCOVERY_PORT = 8766
 DISCOVERY_MULTICAST_GROUP = "239.255.87.66"
 
@@ -224,10 +229,143 @@ def _load_private_api_keys(state_path: Optional[str]) -> Tuple[str, str]:
     return tmdb_key, omdb_key
 
 
+def _secrets_file_path(state_path: Optional[str]) -> str:
+    if state_path:
+        return os.path.join(os.path.dirname(state_path), "secrets.env")
+    return os.path.join(
+        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        "lootstream-host",
+        "secrets.env",
+    )
+
+
+def save_private_api_keys(
+    state_path: Optional[str],
+    tmdb_key: Optional[str] = None,
+    omdb_key: Optional[str] = None,
+) -> Tuple[bool, bool]:
+    """Save TMDB_API_KEY / OMDB_API_KEY strictly into owner-only (0600) host secrets.env."""
+    cur_tmdb, cur_omdb = _load_private_api_keys(state_path)
+    next_tmdb = cur_tmdb if tmdb_key is None else tmdb_key.strip()
+    next_omdb = cur_omdb if omdb_key is None else omdb_key.strip()
+
+    spath = _secrets_file_path(state_path)
+    sdir = os.path.dirname(spath)
+    if sdir:
+        os.makedirs(sdir, mode=0o700, exist_ok=True)
+        _enforce_owner_only(sdir, is_dir=True)
+
+    lines = [
+        "# LootStream Host Private Metadata Keys (owner-only; never shared over LAN)",
+        f"TMDB_API_KEY={next_tmdb}",
+        f"OMDB_API_KEY={next_omdb}",
+        "",
+    ]
+    with open(spath, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    _enforce_owner_only(spath, is_dir=False)
+    if tmdb_key is not None:
+        if next_tmdb:
+            os.environ["TMDB_API_KEY"] = next_tmdb
+        else:
+            os.environ.pop("TMDB_API_KEY", None)
+    if omdb_key is not None:
+        if next_omdb:
+            os.environ["OMDB_API_KEY"] = next_omdb
+        else:
+            os.environ.pop("OMDB_API_KEY", None)
+    return bool(next_tmdb), bool(next_omdb)
+
+
+_RELEASE_TAG_RE = re.compile(
+    r"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax)\b.*$"
+)
+_SEASON_EP_RE = re.compile(r"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b.*$")
+_YEAR_RE = re.compile(r"(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)")
+
+
+def _parse_media_query(entry: dict) -> Tuple[str, Optional[int], bool]:
+    mtype = str(entry.get("mediaType") or "MOVIE").upper()
+    is_series = mtype in ("SERIES", "EPISODE") or bool(entry.get("seriesName"))
+    raw = str(entry.get("seriesName") or "") if (mtype == "EPISODE" and entry.get("seriesName")) else str(entry.get("title") or "")
+    if _SEASON_EP_RE.search(raw) or _SEASON_EP_RE.search(str(entry.get("title") or "")):
+        is_series = True
+    work = _SEASON_EP_RE.sub(" ", raw).replace(".", " ").replace("_", " ")
+    yr = entry.get("releaseYear")
+    if yr is None:
+        ym = _YEAR_RE.search(work)
+        if ym and ym.group(1).isdigit():
+            yr = int(ym.group(1))
+    work = _RELEASE_TAG_RE.sub(" ", work)
+    if yr:
+        work = re.sub(rf"[\[(\s]*{yr}[\])\s]*", " ", work)
+    work = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", work)
+    work = re.sub(r"\s+", " ", work).strip(" -:|")
+    return (work or str(entry.get("seriesName") or entry.get("title") or "").strip(), yr, is_series)
+
+
+def _parse_semver_tuple(raw: str) -> Optional[Tuple[int, ...]]:
+    text = (raw or "").strip()
+    m = re.match(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?", text)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def _parse_iso_utc_epoch(ts: str) -> float:
+    text = (ts or "").strip()
+    if not text:
+        return 0.0
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text).astimezone(timezone.utc).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _detect_linux_install_kind() -> str:
+    try:
+        here = os.path.abspath(__file__)
+        if here.startswith("/opt/lootstream-host"):
+            res = subprocess.run(
+                ["dpkg", "-s", "lootstream-host"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            if res.returncode == 0:
+                return "deb"
+    except Exception:
+        pass
+    return "run"
+
+
+def _local_host_build_epoch() -> float:
+    try:
+        return os.path.getmtime(os.path.abspath(__file__))
+    except Exception:
+        return 0.0
+
+
 def _http_get_json_safe(url: str) -> Optional[dict]:
     try:
-        req = UrlRequest(url, headers={"User-Agent": "LootStream-LinuxHost/1.0"})
+        req = UrlRequest(url, headers={"User-Agent": f"LootStream-LinuxHost/{APP_VERSION}"})
         with urlopen(req, timeout=8) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
+def _http_get_json_any_safe(url: str, extra_headers: Optional[Dict[str, str]] = None) -> Optional[object]:
+    try:
+        hdrs = {"User-Agent": f"LootStream-LinuxHost/{APP_VERSION}"}
+        if extra_headers:
+            hdrs.update(extra_headers)
+        req = UrlRequest(url, headers=hdrs)
+        with urlopen(req, timeout=10) as resp:
             if getattr(resp, "status", 200) != 200:
                 return None
             return json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -261,12 +399,45 @@ class LinuxHostStore:
         self.by_id: Dict[str, dict] = {}
         self.duration_cache: Dict[str, int] = {}
         self.metadata_cache: Dict[str, Optional[dict]] = {}
+        self.metadata_by_id: Dict[str, dict] = {}
+        self._enrich_thread: Optional[threading.Thread] = None
         self.quick_code: str = f"{secrets.randbelow(1000000):06d}"
+
+        self.auto_check_updates: bool = True
+        self.last_update_check_at: int = 0
+        self.installed_update_stamp: str = ""
+        self.dismissed_update_stamp: str = ""
+        self.update_state: dict = {
+            "status": "idle",
+            "currentVersion": APP_VERSION,
+            "installKind": _detect_linux_install_kind(),
+            "repo": DEFAULT_GITHUB_REPO,
+            "autoCheckUpdates": True,
+            "updateAvailable": False,
+            "latestTag": "",
+            "releaseName": "",
+            "releaseNotes": "",
+            "releaseUrl": f"https://github.com/{DEFAULT_GITHUB_REPO}/releases",
+            "assetName": "",
+            "assetUrl": "",
+            "assetSize": 0,
+            "publishedAt": "",
+            "releaseStamp": "",
+            "dismissed": False,
+            "lastCheckedAt": 0,
+            "message": "",
+            "error": "",
+        }
+        self._update_lock = threading.Lock()
+        self._relaunch_callback = None
+        self._close_window_callback = None
 
         if self.state_path and os.path.isfile(self.state_path):
             _enforce_owner_only(os.path.dirname(self.state_path), is_dir=True)
             _enforce_owner_only(self.state_path, is_dir=False)
             self._load_state()
+            self.update_state["autoCheckUpdates"] = self.auto_check_updates
+            self.update_state["lastCheckedAt"] = self.last_update_check_at
 
         for f in folders:
             abs_f = os.path.abspath(os.path.expanduser(f))
@@ -302,6 +473,16 @@ class LinuxHostStore:
             self.progress = dict(data.get("progress", {}))
             self.paired_devices = list(data.get("pairedDevices", []))
             self.duration_cache = dict(data.get("durationCache", {}))
+            raw_meta = data.get("metadataById")
+            if isinstance(raw_meta, dict):
+                self.metadata_by_id = {
+                    str(k): dict(v) for k, v in raw_meta.items() if isinstance(v, dict)
+                }
+            if "autoCheckUpdates" in data:
+                self.auto_check_updates = bool(data.get("autoCheckUpdates", True))
+            self.last_update_check_at = int(data.get("lastUpdateCheckAt") or 0)
+            self.installed_update_stamp = str(data.get("installedUpdateStamp") or "")
+            self.dismissed_update_stamp = str(data.get("dismissedUpdateStamp") or "")
         except Exception:
             pass
 
@@ -324,6 +505,11 @@ class LinuxHostStore:
                         "progress": self.progress,
                         "pairedDevices": self.paired_devices[-25:],
                         "durationCache": self.duration_cache,
+                        "metadataById": self.metadata_by_id,
+                        "autoCheckUpdates": self.auto_check_updates,
+                        "lastUpdateCheckAt": self.last_update_check_at,
+                        "installedUpdateStamp": self.installed_update_stamp,
+                        "dismissedUpdateStamp": self.dismissed_update_stamp,
                     },
                     f,
                     indent=2,
@@ -475,6 +661,7 @@ class LinuxHostStore:
                 self.duration_cache.update(new_durations)
                 self._save_state()
         self.log_event(f"Indexed {len(scanned)} playable files across {len(folders_snapshot)} folders")
+        self.trigger_background_enrichment(force=False)
         return scanned
 
     def is_valid_token(self, auth_header: Optional[str]) -> bool:
@@ -496,45 +683,229 @@ class LinuxHostStore:
         tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
         return bool(tmdb_key or omdb_key)
 
+    def get_metadata_provider_status(self) -> Tuple[bool, bool]:
+        tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
+        return bool(tmdb_key), bool(omdb_key)
+
     def lookup_metadata(
         self,
         title: str,
         year: Optional[int],
         media_type: str,
         data_saver: bool = False,
+        tmdb_id: Optional[str] = None,
+        imdb_id: Optional[str] = None,
     ) -> Tuple[bool, Optional[dict]]:
         tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
         if not tmdb_key and not omdb_key:
             return False, None
+
         clean_title = (title or "").strip()
-        if not clean_title:
+        clean_imdb = (imdb_id or "").strip()
+        clean_tmdb = (str(tmdb_id or "")).strip()
+        if not clean_title and not clean_imdb and not clean_tmdb:
             return True, None
 
         is_series = media_type.lower() in ("tv", "series", "episode")
-        cache_key = f"{'tv' if is_series else 'mv'}:{clean_title.lower()}:{year or ''}:{'1' if data_saver else '0'}"
+        cache_key = (
+            f"{'tv' if is_series else 'mv'}:{clean_title.lower()}:{year or ''}:"
+            f"{clean_tmdb}:{clean_imdb}:{'1' if data_saver else '0'}"
+        )
         with self.lock:
             if cache_key in self.metadata_cache:
                 return True, self.metadata_cache[cache_key]
 
         meta: Optional[dict] = None
-        if tmdb_key:
-            meta = self._lookup_tmdb(tmdb_key, clean_title, year, is_series, data_saver)
-        if meta is None and omdb_key:
-            meta = self._lookup_omdb(omdb_key, clean_title, year, is_series)
-        elif meta is not None and omdb_key and (not meta.get("posterUrl") or not meta.get("cast") or not meta.get("overview")):
-            gap = self._lookup_omdb(omdb_key, clean_title, year, is_series)
-            if gap:
-                for fld in ("posterUrl", "overview", "director", "imdbId", "releaseYear", "communityRating"):
-                    if not meta.get(fld) and gap.get(fld):
-                        meta[fld] = gap[fld]
-                if not meta.get("cast") and gap.get("cast"):
-                    meta["cast"] = gap["cast"]
-                if not meta.get("genres") and gap.get("genres"):
-                    meta["genres"] = gap["genres"]
+        if clean_tmdb and tmdb_key:
+            meta = self._fetch_tmdb_details(tmdb_key, "tv" if is_series else "movie", clean_tmdb, data_saver)
+            if meta is None:
+                meta = self._fetch_tmdb_details(tmdb_key, "movie" if is_series else "tv", clean_tmdb, data_saver)
+        elif clean_imdb:
+            if tmdb_key:
+                find_res = _http_get_json_safe(
+                    f"https://api.themoviedb.org/3/find/{quote(clean_imdb)}?api_key={quote(tmdb_key)}&external_source=imdb_id"
+                ) or {}
+                mv_hits = find_res.get("movie_results") or []
+                tv_hits = find_res.get("tv_results") or []
+                if mv_hits and not (is_series and tv_hits):
+                    meta = self._fetch_tmdb_details(tmdb_key, "movie", str(mv_hits[0].get("id")), data_saver)
+                elif tv_hits:
+                    meta = self._fetch_tmdb_details(tmdb_key, "tv", str(tv_hits[0].get("id")), data_saver)
+            if meta is None and omdb_key:
+                meta = self._lookup_omdb_by_id(omdb_key, clean_imdb)
+
+        if meta is None and clean_title:
+            if tmdb_key:
+                meta = self._lookup_tmdb(tmdb_key, clean_title, year, is_series, data_saver)
+            if meta is None and omdb_key:
+                meta = self._lookup_omdb(omdb_key, clean_title, year, is_series)
+            elif meta is not None and omdb_key and (not meta.get("posterUrl") or not meta.get("cast") or not meta.get("overview")):
+                gap = self._lookup_omdb(omdb_key, clean_title, year, is_series)
+                if gap:
+                    for fld in ("posterUrl", "overview", "director", "imdbId", "releaseYear", "communityRating"):
+                        if not meta.get(fld) and gap.get(fld):
+                            meta[fld] = gap[fld]
+                    if not meta.get("cast") and gap.get("cast"):
+                        meta["cast"] = gap["cast"]
+                    if not meta.get("genres") and gap.get("genres"):
+                        meta["genres"] = gap["genres"]
 
         with self.lock:
             self.metadata_cache[cache_key] = meta
         return True, meta
+
+    def search_metadata_candidates(
+        self,
+        title: str,
+        year: Optional[int] = None,
+        media_type: str = "movie",
+        imdb_id: str = "",
+        tmdb_id: str = "",
+    ) -> Tuple[bool, List[dict]]:
+        tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
+        if not tmdb_key and not omdb_key:
+            return False, []
+
+        clean_title = (title or "").strip()
+        clean_imdb = (imdb_id or "").strip()
+        clean_tmdb = (tmdb_id or "").strip()
+        is_series = media_type.lower() in ("tv", "series", "episode")
+        results: List[dict] = []
+        seen_keys: set = set()
+
+        if clean_tmdb and tmdb_key:
+            ok, exact = self.lookup_metadata(clean_title, year, media_type, tmdb_id=clean_tmdb)
+            if ok and exact:
+                results.append(exact)
+                return True, results
+
+        if clean_imdb:
+            ok, exact = self.lookup_metadata(clean_title, year, media_type, imdb_id=clean_imdb)
+            if ok and exact:
+                results.append(exact)
+                return True, results
+
+        if not clean_title:
+            return True, []
+
+        if tmdb_key:
+            ep = "search/tv" if is_series else "search/movie"
+            yq = f"&{'first_air_date_year' if is_series else 'year'}={year}" if year else ""
+            res = _http_get_json_safe(
+                f"https://api.themoviedb.org/3/{ep}?api_key={quote(tmdb_key)}&query={quote(clean_title)}{yq}&include_adult=false"
+            )
+            hits = (res or {}).get("results") or []
+            if not hits and year:
+                res = _http_get_json_safe(
+                    f"https://api.themoviedb.org/3/{ep}?api_key={quote(tmdb_key)}&query={quote(clean_title)}&include_adult=false"
+                )
+                hits = (res or {}).get("results") or []
+            if not hits:
+                multi = _http_get_json_safe(
+                    f"https://api.themoviedb.org/3/search/multi?api_key={quote(tmdb_key)}&query={quote(clean_title)}&include_adult=false"
+                )
+                hits = [c for c in ((multi or {}).get("results") or []) if c.get("media_type") in ("movie", "tv")]
+
+            for cand in hits[:8]:
+                cid = str(cand.get("id") or "")
+                kind = cand.get("media_type") or ("tv" if is_series else "movie")
+                dedupe = f"tmdb:{kind}:{cid}"
+                if not cid or dedupe in seen_keys:
+                    continue
+                seen_keys.add(dedupe)
+                date_str = str(cand.get("release_date") or cand.get("first_air_date") or "")
+                yr_val = int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None
+                vote = cand.get("vote_average")
+                results.append(
+                    {
+                        "tmdbId": cid,
+                        "imdbId": "",
+                        "title": str(cand.get("title") or cand.get("name") or "").strip(),
+                        "releaseYear": yr_val,
+                        "mediaType": "SERIES" if kind == "tv" else "MOVIE",
+                        "overview": str(cand.get("overview") or "").strip(),
+                        "posterUrl": f"https://image.tmdb.org/t/p/w342{cand['poster_path']}" if cand.get("poster_path") else "",
+                        "backdropUrl": f"https://image.tmdb.org/t/p/w780{cand['backdrop_path']}" if cand.get("backdrop_path") else "",
+                        "communityRating": round(float(vote), 1) if vote else None,
+                        "providerName": "TMDb",
+                    }
+                )
+
+        if omdb_key:
+            otype = "series" if is_series else "movie"
+            yq = f"&y={year}" if year else ""
+            search_res = _http_get_json_safe(
+                f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&s={quote(clean_title)}&type={otype}{yq}"
+            )
+            if not ((search_res or {}).get("Search")) and year:
+                search_res = _http_get_json_safe(
+                    f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&s={quote(clean_title)}"
+                )
+            for cand in ((search_res or {}).get("Search") or [])[:6]:
+                iid = str(cand.get("imdbID") or "").strip()
+                if not iid or f"imdb:{iid}" in seen_keys:
+                    continue
+                seen_keys.add(f"imdb:{iid}")
+                poster = str(cand.get("Poster") or "").strip()
+                if poster.upper() == "N/A":
+                    poster = ""
+                elif poster.lower().startswith("http://"):
+                    poster = "https://" + poster[7:]
+                yr_raw = str(cand.get("Year") or "")[:4]
+                results.append(
+                    {
+                        "tmdbId": "",
+                        "imdbId": iid,
+                        "title": str(cand.get("Title") or "").strip(),
+                        "releaseYear": int(yr_raw) if yr_raw.isdigit() else None,
+                        "mediaType": "SERIES" if str(cand.get("Type", "")).lower() == "series" else "MOVIE",
+                        "overview": "",
+                        "posterUrl": poster,
+                        "backdropUrl": "",
+                        "communityRating": None,
+                        "providerName": "OMDb",
+                    }
+                )
+
+        return True, results
+
+    def _fetch_tmdb_details(self, tmdb_key: str, kind: str, hit_id: str, data_saver: bool = False) -> Optional[dict]:
+        details = _http_get_json_safe(
+            f"https://api.themoviedb.org/3/{kind}/{quote(str(hit_id))}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids"
+        )
+        if not details or not details.get("id"):
+            return None
+
+        p_size = "w342" if data_saver else "w500"
+        b_size = "w500" if data_saver else "w780"
+        credits = details.get("credits") or {}
+        cast = [str(c.get("name", "")).strip() for c in (credits.get("cast") or []) if c.get("name")][:10]
+        director = ""
+        for cr in credits.get("crew") or []:
+            if str(cr.get("job", "")).lower() == "director":
+                director = str(cr.get("name", "")).strip()
+                break
+        if not director:
+            created = details.get("created_by") or []
+            if created:
+                director = str(created[0].get("name", "")).strip()
+        date_str = str(details.get("release_date") or details.get("first_air_date") or "")
+        vote_avg = details.get("vote_average")
+        return {
+            "tmdbId": str(details.get("id") or hit_id),
+            "title": str(details.get("title") or details.get("name") or "").strip(),
+            "mediaType": "SERIES" if kind == "tv" else "MOVIE",
+            "posterUrl": f"https://image.tmdb.org/t/p/{p_size}{details['poster_path']}" if details.get("poster_path") else "",
+            "backdropUrl": f"https://image.tmdb.org/t/p/{b_size}{details['backdrop_path']}" if details.get("backdrop_path") else "",
+            "overview": str(details.get("overview") or "").strip(),
+            "releaseYear": int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None,
+            "communityRating": round(float(vote_avg), 1) if vote_avg else None,
+            "genres": [str(g.get("name", "")).strip() for g in (details.get("genres") or []) if g.get("name")],
+            "cast": cast,
+            "director": director,
+            "imdbId": str((details.get("external_ids") or {}).get("imdb_id") or "").strip(),
+            "providerName": "TMDb",
+        }
 
     def _lookup_tmdb(
         self,
@@ -571,39 +942,42 @@ class LinuxHostStore:
         hit_id = hits[0].get("id")
         if not hit_id:
             return None
-        details = _http_get_json_safe(
-            f"https://api.themoviedb.org/3/{kind}/{hit_id}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids"
-        )
-        if not details:
+        return self._fetch_tmdb_details(tmdb_key, kind, str(hit_id), data_saver=data_saver)
+
+    def _parse_omdb_response(self, res: Optional[dict]) -> Optional[dict]:
+        if not res or str(res.get("Response", "")).lower() != "true":
             return None
 
-        p_size = "w342" if data_saver else "w500"
-        b_size = "w500" if data_saver else "w780"
-        credits = details.get("credits") or {}
-        cast = [str(c.get("name", "")).strip() for c in (credits.get("cast") or []) if c.get("name")][:10]
-        director = ""
-        for cr in credits.get("crew") or []:
-            if str(cr.get("job", "")).lower() == "director":
-                director = str(cr.get("name", "")).strip()
-                break
-        if not director:
-            created = details.get("created_by") or []
-            if created:
-                director = str(created[0].get("name", "")).strip()
-        date_str = str(details.get("release_date") or details.get("first_air_date") or "")
-        vote_avg = details.get("vote_average")
+        def clean(val: object) -> str:
+            s = str(val or "").strip()
+            return "" if s.upper() == "N/A" else s
+
+        poster = clean(res.get("Poster"))
+        if poster.lower().startswith("http://"):
+            poster = "https://" + poster[7:]
+        yr = clean(res.get("Year"))[:4]
+        rt = clean(res.get("imdbRating"))
+        raw_type = clean(res.get("Type")).lower()
         return {
-            "posterUrl": f"https://image.tmdb.org/t/p/{p_size}{details['poster_path']}" if details.get("poster_path") else "",
-            "backdropUrl": f"https://image.tmdb.org/t/p/{b_size}{details['backdrop_path']}" if details.get("backdrop_path") else "",
-            "overview": str(details.get("overview") or "").strip(),
-            "releaseYear": int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None,
-            "communityRating": round(float(vote_avg), 1) if vote_avg else None,
-            "genres": [str(g.get("name", "")).strip() for g in (details.get("genres") or []) if g.get("name")],
-            "cast": cast,
-            "director": director,
-            "imdbId": str((details.get("external_ids") or {}).get("imdb_id") or "").strip(),
-            "providerName": "TMDb",
+            "title": clean(res.get("Title")),
+            "mediaType": "SERIES" if raw_type == "series" else "MOVIE",
+            "posterUrl": poster,
+            "backdropUrl": "",
+            "overview": clean(res.get("Plot")),
+            "releaseYear": int(yr) if yr.isdigit() else None,
+            "communityRating": float(rt) if rt.replace(".", "", 1).isdigit() else None,
+            "genres": [x.strip() for x in clean(res.get("Genre")).split(",") if x.strip()],
+            "cast": [x.strip() for x in clean(res.get("Actors")).split(",") if x.strip()][:10],
+            "director": clean(res.get("Director")),
+            "imdbId": clean(res.get("imdbID")),
+            "providerName": "OMDb",
         }
+
+    def _lookup_omdb_by_id(self, omdb_key: str, imdb_id: str) -> Optional[dict]:
+        res = _http_get_json_safe(
+            f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&i={quote(imdb_id)}&plot=full"
+        )
+        return self._parse_omdb_response(res)
 
     def _lookup_omdb(
         self,
@@ -630,41 +1004,203 @@ class LinuxHostStore:
                 res = _http_get_json_safe(
                     f"https://www.omdbapi.com/?apikey={quote(omdb_key)}&i={quote(str(hits[0]['imdbID']))}&plot=full"
                 )
-        if not res or str(res.get("Response", "")).lower() != "true":
-            return None
+        return self._parse_omdb_response(res)
 
-        def clean(val: object) -> str:
-            s = str(val or "").strip()
-            return "" if s.upper() == "N/A" else s
+    def enrich_item_metadata(self, item_id: str, force: bool = False) -> Tuple[bool, Optional[dict]]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+            existing = dict(self.metadata_by_id.get(item_id) or {})
+        if not entry or entry.get("mediaType") == "AUDIO":
+            return False, None
+        if not force and existing.get("isManualOverride"):
+            return True, existing
 
-        poster = clean(res.get("Poster"))
-        if poster.lower().startswith("http://"):
-            poster = "https://" + poster[7:]
-        yr = clean(res.get("Year"))[:4]
-        rt = clean(res.get("imdbRating"))
-        return {
-            "posterUrl": poster,
-            "backdropUrl": "",
-            "overview": clean(res.get("Plot")),
-            "releaseYear": int(yr) if yr.isdigit() else None,
-            "communityRating": float(rt) if rt.replace(".", "", 1).isdigit() else None,
-            "genres": [x.strip() for x in clean(res.get("Genre")).split(",") if x.strip()],
-            "cast": [x.strip() for x in clean(res.get("Actors")).split(",") if x.strip()][:10],
-            "director": clean(res.get("Director")),
-            "imdbId": clean(res.get("imdbID")),
-            "providerName": "OMDb",
+        query_title, query_year, is_series = _parse_media_query(entry)
+        configured, meta = self.lookup_metadata(
+            query_title,
+            query_year,
+            "tv" if is_series else "movie",
+        )
+        if not configured:
+            return False, None
+        if not meta:
+            return True, None
+
+        saved = dict(meta)
+        # Keep episode title when item is an episode (override mostly affects series/movie info)
+        if entry.get("mediaType") == "EPISODE":
+            saved["title"] = entry.get("title", "")
+            saved["mediaType"] = "EPISODE"
+        saved["isManualOverride"] = False
+        saved["updatedAt"] = int(time.time() * 1000)
+
+        with self.lock:
+            self.metadata_by_id[item_id] = saved
+            self._save_state()
+        return True, saved
+
+    def trigger_background_enrichment(self, force: bool = False) -> None:
+        if not self.has_metadata_keys():
+            return
+        with self.lock:
+            if self._enrich_thread is not None and self._enrich_thread.is_alive():
+                return
+            items_snapshot = list(self.catalog)
+            meta_snapshot = dict(self.metadata_by_id)
+
+        def worker() -> None:
+            updated_count = 0
+            for entry in items_snapshot:
+                if entry.get("mediaType") == "AUDIO":
+                    continue
+                iid = entry["id"]
+                existing = meta_snapshot.get(iid) or {}
+                if existing.get("isManualOverride"):
+                    continue
+                if not force and (existing.get("posterUrl") or existing.get("overview")):
+                    continue
+                configured, matched = self.enrich_item_metadata(iid, force=force)
+                if not configured:
+                    break
+                if matched:
+                    updated_count += 1
+                time.sleep(0.18)
+            if updated_count > 0:
+                self.log_event(f"Auto-matched TMDb/OMDb metadata for {updated_count} titles")
+
+        t = threading.Thread(target=worker, daemon=True)
+        with self.lock:
+            self._enrich_thread = t
+        t.start()
+
+    def apply_item_metadata(self, item_id: str, payload: dict, manual: bool = True) -> Optional[dict]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+            if not entry:
+                return None
+            existing = dict(self.metadata_by_id.get(item_id) or {})
+
+        # If candidate only has tmdbId / imdbId (from search preview), fetch full details first
+        if payload.get("fetchFullDetails") and (payload.get("tmdbId") or payload.get("imdbId")):
+            mtype = str(payload.get("mediaType") or entry.get("mediaType") or "MOVIE")
+            ok, full = self.lookup_metadata(
+                str(payload.get("title") or entry.get("title") or ""),
+                payload.get("releaseYear"),
+                "tv" if mtype.upper() in ("SERIES", "EPISODE", "TV") else "movie",
+                tmdb_id=str(payload.get("tmdbId") or ""),
+                imdb_id=str(payload.get("imdbId") or ""),
+            )
+            if ok and full:
+                merged_payload = dict(full)
+                # Preserve user type if EPISODE
+                if entry.get("mediaType") == "EPISODE":
+                    merged_payload["title"] = entry.get("title", "")
+                    merged_payload["mediaType"] = "EPISODE"
+                payload = merged_payload
+
+        def as_str_list(val: object) -> List[str]:
+            if isinstance(val, list):
+                return [str(x).strip() for x in val if str(x).strip()]
+            if isinstance(val, str):
+                return [x.strip() for x in val.split(",") if x.strip()]
+            return []
+
+        yr_raw = payload.get("releaseYear")
+        yr_val: Optional[int] = None
+        if yr_raw is not None and str(yr_raw).strip().isdigit():
+            yr_val = int(str(yr_raw).strip())
+
+        rt_raw = payload.get("communityRating")
+        rt_val: Optional[float] = None
+        try:
+            if rt_raw is not None and str(rt_raw).strip():
+                rt_val = round(float(rt_raw), 1)
+        except Exception:
+            rt_val = None
+
+        next_meta = {
+            "title": str(payload.get("title") if "title" in payload else existing.get("title") or "").strip(),
+            "mediaType": str(payload.get("mediaType") or existing.get("mediaType") or entry.get("mediaType") or "").strip(),
+            "posterUrl": str(payload.get("posterUrl") if "posterUrl" in payload else existing.get("posterUrl") or "").strip(),
+            "backdropUrl": str(payload.get("backdropUrl") if "backdropUrl" in payload else existing.get("backdropUrl") or "").strip(),
+            "overview": str(payload.get("overview") if "overview" in payload else existing.get("overview") or "").strip(),
+            "releaseYear": yr_val if yr_val is not None else existing.get("releaseYear"),
+            "communityRating": rt_val if rt_val is not None else existing.get("communityRating"),
+            "genres": as_str_list(payload.get("genres")) if "genres" in payload else existing.get("genres", []),
+            "cast": as_str_list(payload.get("cast"))[:12] if "cast" in payload else existing.get("cast", []),
+            "director": str(payload.get("director") if "director" in payload else existing.get("director") or "").strip(),
+            "imdbId": str(payload.get("imdbId") if "imdbId" in payload else existing.get("imdbId") or "").strip(),
+            "tmdbId": str(payload.get("tmdbId") if "tmdbId" in payload else existing.get("tmdbId") or "").strip(),
+            "providerName": str(payload.get("providerName") or ("Manual Edit" if manual else "Auto")).strip(),
+            "isManualOverride": bool(manual),
+            "updatedAt": int(time.time() * 1000),
         }
+
+        with self.lock:
+            self.metadata_by_id[item_id] = next_meta
+            self._save_state()
+        self.log_event(f"Updated metadata for '{entry['title']}' ({next_meta.get('providerName', 'Manual')})")
+        return next_meta
+
+    def reset_item_metadata(self, item_id: str) -> Optional[dict]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+            if not entry:
+                return None
+            self.metadata_by_id.pop(item_id, None)
+            self._save_state()
+        if self.has_metadata_keys() and entry.get("mediaType") != "AUDIO":
+            _, fresh = self.enrich_item_metadata(item_id, force=True)
+            return fresh
+        return None
 
     def build_public_items(self) -> List[dict]:
         with self.lock:
             items = []
             for entry in self.catalog:
                 prog = self.progress.get(entry["id"], {})
+                meta = self.metadata_by_id.get(entry["id"], {})
                 item_out = {
                     k: v
                     for k, v in entry.items()
                     if k not in ("filePath", "folderRoot", "posterPath", "backdropPath")
                 }
+                if meta:
+                    if meta.get("title"):
+                        item_out["title"] = meta["title"]
+                    if meta.get("mediaType") and meta["mediaType"] in ("MOVIE", "SERIES", "EPISODE", "VIDEO"):
+                        item_out["mediaType"] = meta["mediaType"]
+                    if meta.get("posterUrl"):
+                        item_out["posterUrl"] = meta["posterUrl"]
+                    if meta.get("backdropUrl"):
+                        item_out["backdropUrl"] = meta["backdropUrl"]
+                    if meta.get("overview"):
+                        item_out["overview"] = meta["overview"]
+                    if meta.get("releaseYear"):
+                        item_out["releaseYear"] = meta["releaseYear"]
+                    if meta.get("communityRating") is not None:
+                        item_out["communityRating"] = meta["communityRating"]
+                    if meta.get("genres"):
+                        item_out["genres"] = list(meta["genres"])
+                    if meta.get("cast"):
+                        item_out["cast"] = list(meta["cast"])
+                    if meta.get("director"):
+                        item_out["director"] = meta["director"]
+                    if meta.get("imdbId"):
+                        item_out["imdbId"] = meta["imdbId"]
+                    item_out["metadataProvider"] = meta.get("providerName", "")
+                    item_out["isMetadataManual"] = bool(meta.get("isManualOverride", False))
+                    item_out["metadataUpdatedAt"] = meta.get("updatedAt", 0)
+                else:
+                    item_out["cast"] = []
+                    item_out["director"] = ""
+                    item_out["imdbId"] = ""
+                    item_out["communityRating"] = None
+                    item_out["metadataProvider"] = ""
+                    item_out["isMetadataManual"] = False
+                    item_out["metadataUpdatedAt"] = 0
+
+                item_out["originalTitle"] = entry.get("title", "")
                 item_out["durationMs"] = prog.get("durationMs") or entry.get("durationMs", 0)
                 item_out["playbackPositionMs"] = prog.get("playbackPositionMs", 0)
                 item_out["isFavorite"] = prog.get("isFavorite", False)
@@ -708,6 +1244,295 @@ class LinuxHostStore:
             if prog.get("watchStatus") == "WATCHED":
                 prog["playCount"] = int(prog.get("playCount", 0)) + 1
             self._save_state()
+
+    def get_update_status(self) -> dict:
+        with self.lock:
+            out = dict(self.update_state)
+            out["currentVersion"] = APP_VERSION
+            out["autoCheckUpdates"] = self.auto_check_updates
+            out["lastCheckedAt"] = self.last_update_check_at
+            out["dismissed"] = bool(out.get("releaseStamp")) and (out.get("releaseStamp") == self.dismissed_update_stamp)
+            return out
+
+    def set_update_preferences(
+        self,
+        auto_check: Optional[bool] = None,
+        dismiss_stamp: Optional[str] = None,
+    ) -> dict:
+        with self.lock:
+            if auto_check is not None:
+                self.auto_check_updates = bool(auto_check)
+            if dismiss_stamp is not None:
+                self.dismissed_update_stamp = str(dismiss_stamp).strip()
+            self._save_state()
+        return self.get_update_status()
+
+    def check_github_updates(self, manual: bool = False) -> dict:
+        if not self._update_lock.acquire(blocking=manual):
+            return self.get_update_status()
+        try:
+            with self.lock:
+                self.update_state["status"] = "checking"
+                self.update_state["error"] = ""
+            api_url = f"https://api.github.com/repos/{DEFAULT_GITHUB_REPO}/releases?per_page=8"
+            raw = _http_get_json_any_safe(api_url, {"Accept": "application/vnd.github+json"})
+            if not isinstance(raw, list):
+                with self.lock:
+                    self.update_state["status"] = "error"
+                    self.update_state["error"] = "Unable to reach GitHub Releases API."
+                    self.update_state["message"] = "Could not check GitHub Releases."
+                return self.get_update_status()
+
+            install_kind = _detect_linux_install_kind()
+            preferred_asset = "LootStreamHost-Linux.deb" if install_kind == "deb" else "LootStreamHost-Linux.run"
+            fallback_asset = "LootStreamHost-Linux.run" if install_kind == "deb" else "LootStreamHost-Linux.deb"
+            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 0, 0)
+            local_epoch = _local_host_build_epoch()
+
+            chosen_rel = None
+            chosen_asset = None
+            for rel in raw:
+                if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
+                    continue
+                assets = rel.get("assets") or []
+                asset_map = {
+                    str(a.get("name") or ""): a
+                    for a in assets
+                    if isinstance(a, dict) and a.get("browser_download_url")
+                }
+                cand_asset = asset_map.get(preferred_asset) or asset_map.get(fallback_asset)
+                if cand_asset is not None:
+                    chosen_rel = rel
+                    chosen_asset = cand_asset
+                    break
+                if chosen_rel is None:
+                    chosen_rel = rel
+
+            now_sec = int(time.time())
+            if chosen_rel is None:
+                with self.lock:
+                    self.last_update_check_at = now_sec
+                    self.update_state.update(
+                        {
+                            "status": "up_to_date",
+                            "installKind": install_kind,
+                            "updateAvailable": False,
+                            "lastCheckedAt": now_sec,
+                            "message": f"You are running LootStream v{APP_VERSION}.",
+                            "error": "",
+                        }
+                    )
+                    self._save_state()
+                return self.get_update_status()
+
+            tag = str(chosen_rel.get("tag_name") or "").strip()
+            rel_name = str(chosen_rel.get("name") or tag or "Latest Release").strip()
+            rel_notes = str(chosen_rel.get("body") or "").strip()
+            rel_url = str(chosen_rel.get("html_url") or f"https://github.com/{DEFAULT_GITHUB_REPO}/releases").strip()
+            published_at = str(chosen_rel.get("published_at") or "").strip()
+            asset_name = str(chosen_asset.get("name") or "") if chosen_asset else ""
+            asset_url = str(chosen_asset.get("browser_download_url") or "") if chosen_asset else ""
+            asset_size = int(chosen_asset.get("size") or 0) if chosen_asset else 0
+            asset_updated = str((chosen_asset or {}).get("updated_at") or published_at or chosen_rel.get("id") or "")
+
+            remote_sem = _parse_semver_tuple(tag)
+            with self.lock:
+                installed_stamp = self.installed_update_stamp
+            if remote_sem is not None:
+                release_stamp = tag
+                is_newer = (remote_sem > local_sem) and (release_stamp != installed_stamp)
+            else:
+                release_stamp = f"{tag}:{asset_updated}"
+                remote_epoch = _parse_iso_utc_epoch(asset_updated or published_at)
+                is_newer = bool(asset_url) and (remote_epoch > local_epoch + 300.0) and (release_stamp != installed_stamp)
+
+            msg = (
+                f"Update available: {rel_name} ({asset_name or tag})"
+                if is_newer
+                else f"LootStream Linux Host v{APP_VERSION} is up to date."
+            )
+            with self.lock:
+                self.last_update_check_at = now_sec
+                self.update_state.update(
+                    {
+                        "status": "update_available" if is_newer else "up_to_date",
+                        "installKind": install_kind,
+                        "autoCheckUpdates": self.auto_check_updates,
+                        "updateAvailable": is_newer,
+                        "latestTag": tag,
+                        "releaseName": rel_name,
+                        "releaseNotes": rel_notes[:2000],
+                        "releaseUrl": rel_url,
+                        "assetName": asset_name,
+                        "assetUrl": asset_url,
+                        "assetSize": asset_size,
+                        "publishedAt": published_at,
+                        "releaseStamp": release_stamp,
+                        "lastCheckedAt": now_sec,
+                        "message": msg,
+                        "error": "",
+                    }
+                )
+                self._save_state()
+            if is_newer:
+                self.log_event(f"GitHub update available: {rel_name}")
+            elif manual:
+                self.log_event(f"Checked GitHub Releases: up to date (v{APP_VERSION})")
+            return self.get_update_status()
+        finally:
+            self._update_lock.release()
+
+    def trigger_background_update_check(self, delay_sec: float = 2.0, force: bool = False) -> None:
+        with self.lock:
+            if not force and not self.auto_check_updates:
+                return
+            if not force and self.last_update_check_at > 0 and (time.time() - self.last_update_check_at) < UPDATE_CHECK_INTERVAL_SEC:
+                return
+
+        def worker() -> None:
+            if delay_sec > 0:
+                time.sleep(delay_sec)
+            self.check_github_updates(manual=False)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def install_github_update(self) -> Tuple[bool, dict]:
+        status = self.get_update_status()
+        if not status.get("assetUrl"):
+            status = self.check_github_updates(manual=True)
+        asset_url = str(status.get("assetUrl") or "")
+        asset_name = str(status.get("assetName") or "")
+        release_url = str(status.get("releaseUrl") or f"https://github.com/{DEFAULT_GITHUB_REPO}/releases")
+        release_stamp = str(status.get("releaseStamp") or "")
+        if not asset_url or not (
+            asset_url.startswith("https://github.com/")
+            or asset_url.startswith("https://objects.githubusercontent.com/")
+        ):
+            return False, {"ok": False, "error": "No Linux installer asset URL found on GitHub Release.", "releaseUrl": release_url}
+
+        with self.lock:
+            self.update_state["status"] = "installing"
+            self.update_state["message"] = f"Downloading {asset_name}..."
+
+        suffix = ".deb" if asset_name.endswith(".deb") else ".run"
+        fd, tmp_path = tempfile.mkstemp(prefix="LootStreamHost-Update-", suffix=suffix)
+        os.close(fd)
+        try:
+            req = UrlRequest(asset_url, headers={"User-Agent": f"LootStream-LinuxHost/{APP_VERSION}"})
+            with urlopen(req, timeout=90) as resp, open(tmp_path, "wb") as out_f:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+        except Exception as exc:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            with self.lock:
+                self.update_state["status"] = "error"
+                self.update_state["error"] = f"Download failed: {exc}"
+            return False, {"ok": False, "error": f"Download failed: {exc}", "releaseUrl": release_url}
+
+        if suffix == ".run":
+            try:
+                os.chmod(tmp_path, 0o755)
+                res = subprocess.run(
+                    [tmp_path, "--install-only", "--silent", "--skip-deps"],
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                if res.returncode != 0:
+                    err_msg = (res.stderr or res.stdout or "Installer returned an error").strip()[:300]
+                    with self.lock:
+                        self.update_state["status"] = "error"
+                        self.update_state["error"] = err_msg
+                    return False, {"ok": False, "error": err_msg, "releaseUrl": release_url}
+
+                with self.lock:
+                    self.installed_update_stamp = release_stamp
+                    self.update_state["status"] = "up_to_date"
+                    self.update_state["updateAvailable"] = False
+                    self.update_state["error"] = ""
+                    self.update_state["message"] = "Updated cleanly! Restarting LootStream Host..."
+                    self._save_state()
+
+                self.log_event(f"Installed GitHub update ({status.get('releaseName') or status.get('latestTag')})")
+                if shutil.which("systemctl"):
+                    try:
+                        svc = subprocess.run(
+                            ["systemctl", "--user", "is-active", "lootstream-host.service"],
+                            capture_output=True,
+                            text=True,
+                            timeout=3,
+                        )
+                        if svc.returncode == 0:
+                            subprocess.Popen(
+                                ["bash", "-c", "sleep 1 && systemctl --user restart lootstream-host.service"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                start_new_session=True,
+                            )
+                    except Exception:
+                        pass
+
+                relaunch_cb = self._relaunch_callback
+                if relaunch_cb is not None:
+                    threading.Timer(0.8, relaunch_cb).start()
+                return True, {
+                    "ok": True,
+                    "restarting": relaunch_cb is not None,
+                    "message": "LootStream Host updated! Reloading application..." if relaunch_cb else "LootStream Host updated cleanly! Relaunch to use the latest build.",
+                }
+            except Exception as exc:
+                return False, {"ok": False, "error": str(exc), "releaseUrl": release_url}
+
+        # .deb install requires elevated privileges (pkexec in GUI session)
+        if (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("pkexec"):
+            try:
+                res = subprocess.run(
+                    ["pkexec", "apt-get", "install", "-y", tmp_path],
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                if res.returncode == 0:
+                    with self.lock:
+                        self.installed_update_stamp = release_stamp
+                        self.update_state["status"] = "up_to_date"
+                        self.update_state["updateAvailable"] = False
+                        self.update_state["error"] = ""
+                        self.update_state["message"] = "Debian package updated! Restarting LootStream Host..."
+                        self._save_state()
+                    self.log_event("Installed updated .deb package from GitHub Releases")
+                    relaunch_cb = self._relaunch_callback
+                    if relaunch_cb is not None:
+                        threading.Timer(0.8, relaunch_cb).start()
+                    return True, {
+                        "ok": True,
+                        "restarting": relaunch_cb is not None,
+                        "message": "Updated Debian package cleanly! Relaunching..." if relaunch_cb else "Updated cleanly! Please restart LootStream Host.",
+                    }
+            except Exception:
+                pass
+
+        return True, {
+            "ok": True,
+            "manualRequired": True,
+            "downloadedPath": tmp_path,
+            "releaseUrl": release_url,
+            "message": f"Downloaded {asset_name} to {tmp_path}. Run: sudo apt install -y {tmp_path}",
+        }
 
 
 class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
@@ -788,7 +1613,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     {
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
-                        "version": "1.0.0",
+                        "version": APP_VERSION,
                         "hostPlatform": "Linux",
                         "requiresPin": bool(self.store.pin),
                         "itemCount": len(self.store.catalog),
@@ -853,13 +1678,49 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             year_val = int(year_raw) if year_raw.isdigit() else None
             mtype = (qs.get("type") or ["movie"])[0].strip()
             data_saver = (qs.get("dataSaver") or ["0"])[0] == "1"
-            configured, meta = self.store.lookup_metadata(title, year_val, mtype, data_saver=data_saver)
+            tmdb_id = (qs.get("tmdbId") or [""])[0].strip()
+            imdb_id = (qs.get("imdbId") or [""])[0].strip()
+            configured, meta = self.store.lookup_metadata(
+                title,
+                year_val,
+                mtype,
+                data_saver=data_saver,
+                tmdb_id=tmdb_id or None,
+                imdb_id=imdb_id or None,
+            )
             self._send_json(
                 200,
                 {
                     "providerConfigured": configured,
                     "matched": meta is not None,
                     "metadata": meta,
+                },
+            )
+            return
+
+        if path == "/api/metadata/search":
+            if not self._is_local_loopback() and not self.store.is_valid_token(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            qs = parse_qs(parsed.query)
+            title = (qs.get("title") or [""])[0].strip()
+            year_raw = (qs.get("year") or [""])[0].strip()
+            year_val = int(year_raw) if year_raw.isdigit() else None
+            mtype = (qs.get("type") or ["movie"])[0].strip()
+            tmdb_id = (qs.get("tmdbId") or [""])[0].strip()
+            imdb_id = (qs.get("imdbId") or [""])[0].strip()
+            configured, candidates = self.store.search_metadata_candidates(
+                title,
+                year=year_val,
+                media_type=mtype,
+                imdb_id=imdb_id,
+                tmdb_id=tmdb_id,
+            )
+            self._send_json(
+                200,
+                {
+                    "providerConfigured": configured,
+                    "candidates": candidates,
                 },
             )
             return
@@ -876,6 +1737,8 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             lan_urls = [f"http://{ip}:{self.store.port}" for ip in lan_ips]
             primary_url = lan_urls[0] if lan_urls else f"http://127.0.0.1:{self.store.port}"
             providers_configured = self.store.has_metadata_keys()
+            tmdb_set, omdb_set = self.store.get_metadata_provider_status()
+            upd_info = self.store.get_update_status()
             with self.store.lock:
                 quick_code = self.store.quick_code
                 quick_pair_uri = (
@@ -888,10 +1751,13 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     {
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
+                        "version": APP_VERSION,
                         "hostPlatform": "Linux",
                         "port": self.store.port,
                         "requiresPin": bool(self.store.pin),
                         "metadataProvidersConfigured": providers_configured,
+                        "tmdbConfigured": tmdb_set,
+                        "omdbConfigured": omdb_set,
                         "quickCode": quick_code,
                         "quickPairUri": quick_pair_uri,
                         "lanUrls": lan_urls,
@@ -899,9 +1765,14 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "pairedDevices": list(self.store.paired_devices),
                         "activityLog": list(self.store.activity_log[-30:]),
                         "ffprobeAvailable": shutil.which("ffprobe") is not None,
+                        "updateInfo": upd_info,
                         "items": items,
                     },
                 )
+            return
+
+        if path == "/api/host/updates":
+            self._send_json(200, self.store.get_update_status())
             return
 
         if path == "/api/host/browse-dirs":
@@ -961,7 +1832,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     "token": token,
                     "serverId": self.store.server_id,
                     "serverName": self.store.server_name,
-                    "version": "1.0.0",
+                    "version": APP_VERSION,
                     "hostPlatform": "Linux",
                 }
             self.store.log_event(f"Paired Android device: {device_name}")
@@ -1056,6 +1927,81 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200 if ok else 400, {"ok": ok, "path": picked, "message": msg})
             else:
                 self._send_json(200, {"ok": False, "cancelled": True})
+            return
+
+        if path == "/api/host/metadata-keys":
+            payload = self._read_json_body()
+            tmdb_in = payload["tmdbApiKey"] if "tmdbApiKey" in payload else None
+            omdb_in = payload["omdbApiKey"] if "omdbApiKey" in payload else None
+            tmdb_ok, omdb_ok = save_private_api_keys(
+                self.store.state_path,
+                tmdb_key=str(tmdb_in) if tmdb_in is not None else None,
+                omdb_key=str(omdb_in) if omdb_in is not None else None,
+            )
+            with self.store.lock:
+                self.store.metadata_cache.clear()
+            if tmdb_ok or omdb_ok:
+                self.store.trigger_background_enrichment(force=False)
+            self.store.log_event("Updated private host metadata keys in secrets.env")
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "metadataProvidersConfigured": tmdb_ok or omdb_ok,
+                    "tmdbConfigured": tmdb_ok,
+                    "omdbConfigured": omdb_ok,
+                },
+            )
+            return
+
+        if path == "/api/host/metadata/enrich-all":
+            payload = self._read_json_body()
+            force = bool(payload.get("force", False))
+            if not self.store.has_metadata_keys():
+                self._send_json(400, {"ok": False, "error": "No TMDB/OMDb key configured in secrets.env"})
+                return
+            self.store.trigger_background_enrichment(force=force)
+            self._send_json(200, {"ok": True, "started": True})
+            return
+
+        if path.startswith("/api/host/items/") and path.endswith("/metadata"):
+            item_id = unquote(path[len("/api/host/items/") : -len("/metadata")]).strip("/")
+            payload = self._read_json_body()
+            action = str(payload.get("action") or "save").lower()
+            if action == "reset":
+                fresh = self.store.reset_item_metadata(item_id)
+                self._send_json(200, {"ok": True, "metadata": fresh})
+                return
+            if action == "auto":
+                configured, fresh = self.store.enrich_item_metadata(item_id, force=True)
+                self._send_json(
+                    200,
+                    {"ok": configured and fresh is not None, "providerConfigured": configured, "metadata": fresh},
+                )
+                return
+            saved = self.store.apply_item_metadata(item_id, payload, manual=bool(payload.get("manual", True)))
+            if saved is None:
+                self._send_json(404, {"error": "Item not found"})
+                return
+            self._send_json(200, {"ok": True, "metadata": saved})
+            return
+
+        if path == "/api/host/updates/check":
+            res = self.store.check_github_updates(manual=True)
+            self._send_json(200, res)
+            return
+
+        if path == "/api/host/updates/prefs":
+            payload = self._read_json_body()
+            auto_chk = payload["autoCheckUpdates"] if "autoCheckUpdates" in payload else None
+            dismiss_st = payload["dismissStamp"] if "dismissStamp" in payload else None
+            res = self.store.set_update_preferences(auto_check=auto_chk, dismiss_stamp=dismiss_st)
+            self._send_json(200, res)
+            return
+
+        if path == "/api/host/updates/install":
+            ok, res = self.store.install_github_update()
+            self._send_json(200 if ok else 500, res)
             return
 
         self._send_json(404, {"error": "Not found"})
@@ -1222,6 +2168,7 @@ def start_linux_host(
     state_path: Optional[str] = None,
     enable_ffprobe: bool = True,
     discovery_port: int = DISCOVERY_PORT,
+    enable_update_autocheck: bool = True,
 ) -> ThreadingHttpServer:
     store = LinuxHostStore(
         folders=folders,
@@ -1251,6 +2198,8 @@ def start_linux_host(
     httpd.server_close = close_all  # type: ignore[method-assign]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
+    if enable_update_autocheck:
+        store.trigger_background_update_check(delay_sec=2.0, force=False)
     return httpd
 
 
@@ -1336,6 +2285,19 @@ def main() -> None:
         print(f"  Android LAN URL: {u}")
     print(f"  Indexed items: {len(srv.store.catalog)}")  # type: ignore[attr-defined]
 
+    relaunch_event = threading.Event()
+
+    def request_relaunch() -> None:
+        relaunch_event.set()
+        close_cb = getattr(srv.store, "_close_window_callback", None)  # type: ignore[attr-defined]
+        if close_cb is not None:
+            try:
+                close_cb()
+            except Exception:
+                pass
+
+    srv.store._relaunch_callback = request_relaunch  # type: ignore[attr-defined]
+
     if not args.no_open:
         closed_from_app = launch_desktop_window(
             local_url,
@@ -1347,15 +2309,25 @@ def main() -> None:
             print("LootStream desktop app closed. Stopping server...")
             srv.shutdown()
             srv.server_close()
+            if relaunch_event.is_set():
+                time.sleep(0.25)
+                os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
             return
 
     try:
-        while True:
-            time.sleep(1)
+        while not relaunch_event.is_set():
+            time.sleep(0.5)
     except KeyboardInterrupt:
         print("\nShutting down LootStream Linux Host...")
         srv.shutdown()
         srv.server_close()
+        return
+
+    srv.shutdown()
+    srv.server_close()
+    if relaunch_event.is_set():
+        time.sleep(0.25)
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
 if __name__ == "__main__":

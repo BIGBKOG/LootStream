@@ -501,6 +501,20 @@ object LootStreamHostClient {
                 }
             }
 
+            val castArr = obj.optJSONArray("cast")
+            val castList = buildList {
+                if (castArr != null) {
+                    for (c in 0 until castArr.length()) {
+                        val actor = castArr.optString(c).trim()
+                        if (actor.isNotEmpty()) add(actor)
+                    }
+                }
+            }
+
+            val rawMetaUpdatedAt = obj.optLong("metadataUpdatedAt", 0L).coerceAtLeast(0L)
+            val isHostManualMeta = obj.optBoolean("isMetadataManual", false)
+            val effectiveMetaFetchedAt = if (isHostManualMeta && rawMetaUpdatedAt == 0L) 1L else rawMetaUpdatedAt
+
             val posMs = obj.optLong("playbackPositionMs", 0L).coerceAtLeast(0L)
             val durMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
             val seasonNum = if (obj.has("seasonNumber") && !obj.isNull("seasonNumber")) obj.optInt("seasonNumber") else null
@@ -522,6 +536,10 @@ object LootStreamHostClient {
                     releaseYear = if (obj.has("releaseYear") && !obj.isNull("releaseYear")) obj.optInt("releaseYear") else null,
                     communityRating = if (obj.has("communityRating") && !obj.isNull("communityRating")) obj.optDouble("communityRating") else null,
                     genres = genres,
+                    cast = castList,
+                    director = obj.optString("director", "").trim(),
+                    imdbId = obj.optString("imdbId", "").trim(),
+                    metadataFetchedAt = effectiveMetaFetchedAt,
                     codecBadge = obj.optString("codecBadge", "HOST"),
                     serverId = server.id,
                     remoteItemId = remoteId,

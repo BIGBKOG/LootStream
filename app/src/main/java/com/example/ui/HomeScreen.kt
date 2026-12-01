@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -34,10 +35,15 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.remote.GitHubUpdateChecker
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -111,6 +117,19 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val isLowEndOptimization by viewModel.isLowEndOptimization.collectAsState()
     val userProfile by viewModel.userProfile.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
+    val appUpdateState by viewModel.appUpdateState.collectAsState()
+    val dismissedUpdateVersion by viewModel.dismissedUpdateVersion.collectAsState()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPendingInstallPermission(autoLaunchIfGranted = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
@@ -303,6 +322,8 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                     isLowEndOptimization = isLowEndOptimization,
                     statusMessage = statusMessage,
                     errorMessage = errorMessage,
+                    appUpdateState = appUpdateState,
+                    dismissedUpdateVersion = dismissedUpdateVersion,
                     onOpenProfile = { viewModel.setShowProfileDialog(true) },
                     onToggleSearch = {
                         if (currentTab == MainTab.SETTINGS || currentTab == MainTab.HOME) {
@@ -320,7 +341,20 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                     },
                     onAddMediaClick = { viewModel.setShowAddMediaSheet(true) },
                     onDismissStatusBanner = { viewModel.dismissStatusMessage() },
-                    onDismissErrorBanner = { viewModel.dismissErrorMessage() }
+                    onDismissErrorBanner = { viewModel.dismissErrorMessage() },
+                    onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
+                    onInstallReadyApk = { viewModel.launchPendingApkInstall() },
+                    onOpenUnknownSourcesSettings = {
+                        runCatching {
+                            context.startActivity(GitHubUpdateChecker.createUnknownSourcesSettingsIntent(context))
+                        }
+                    },
+                    onOpenUpdateRelease = { release ->
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl)))
+                        }
+                    },
+                    onDismissUpdateBanner = { tag -> viewModel.dismissAvailableUpdate(tag) }
                 )
 
                 AnimatedVisibility(

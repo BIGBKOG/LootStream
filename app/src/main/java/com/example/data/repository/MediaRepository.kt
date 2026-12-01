@@ -185,25 +185,27 @@ class MediaRepository(private val context: Context) {
             val server = entity.toDomain()
             val fetchedItems = LootStreamHostClient.fetchLibraryItems(context, server).getOrThrow()
 
-            // Preserve local watchlist flags and previously fetched OMDb/TMDb metadata across server refreshes
+            // Sync host metadata updates (including desktop Fix Match corrections) while preserving local enrichment if host has none
             val existingById = itemDao.getAllOnce().associateBy { it.id }
             val merged = fetchedItems.map { item ->
                 val prev = existingById[item.id]?.toDomain()
                 val preservedWatchlist = prev?.isWatchlist ?: item.isWatchlist
                 val preservedAddedAt = prev?.addedAt ?: item.addedAt
-                val keepEnriched = prev != null && prev.metadataFetchedAt > 0L
+                val hostHasNewerMeta = item.metadataFetchedAt > 0L &&
+                    (prev == null || item.metadataFetchedAt >= prev.metadataFetchedAt)
+                val keepPrevEnriched = !hostHasNewerMeta && prev != null && prev.metadataFetchedAt > 0L
                 MediaItemEntity.fromDomain(
                     item.copy(
-                        posterUrl = if (keepEnriched && prev!!.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
-                        backdropUrl = if (keepEnriched && prev!!.backdropUrl.isNotBlank()) prev.backdropUrl else item.backdropUrl.ifBlank { prev?.backdropUrl.orEmpty() },
-                        overview = if (keepEnriched && prev!!.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
-                        releaseYear = item.releaseYear ?: prev?.releaseYear,
-                        communityRating = item.communityRating ?: prev?.communityRating,
-                        genres = item.genres.ifEmpty { prev?.genres.orEmpty() },
-                        cast = item.cast.ifEmpty { prev?.cast.orEmpty() },
-                        director = item.director.ifBlank { prev?.director.orEmpty() },
-                        imdbId = item.imdbId.ifBlank { prev?.imdbId.orEmpty() },
-                        metadataFetchedAt = prev?.metadataFetchedAt ?: item.metadataFetchedAt,
+                        posterUrl = if (keepPrevEnriched && prev!!.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
+                        backdropUrl = if (keepPrevEnriched && prev!!.backdropUrl.isNotBlank()) prev.backdropUrl else item.backdropUrl.ifBlank { prev?.backdropUrl.orEmpty() },
+                        overview = if (keepPrevEnriched && prev!!.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
+                        releaseYear = if (hostHasNewerMeta) (item.releaseYear ?: prev?.releaseYear) else (prev?.releaseYear ?: item.releaseYear),
+                        communityRating = if (hostHasNewerMeta) (item.communityRating ?: prev?.communityRating) else (prev?.communityRating ?: item.communityRating),
+                        genres = if (hostHasNewerMeta) item.genres.ifEmpty { prev?.genres.orEmpty() } else (prev?.genres?.ifEmpty { item.genres } ?: item.genres),
+                        cast = if (hostHasNewerMeta) item.cast.ifEmpty { prev?.cast.orEmpty() } else (prev?.cast?.ifEmpty { item.cast } ?: item.cast),
+                        director = if (hostHasNewerMeta) item.director.ifBlank { prev?.director.orEmpty() } else (prev?.director?.ifBlank { item.director } ?: item.director),
+                        imdbId = if (hostHasNewerMeta) item.imdbId.ifBlank { prev?.imdbId.orEmpty() } else (prev?.imdbId?.ifBlank { item.imdbId } ?: item.imdbId),
+                        metadataFetchedAt = if (hostHasNewerMeta) item.metadataFetchedAt else (prev?.metadataFetchedAt ?: item.metadataFetchedAt),
                         isWatchlist = preservedWatchlist,
                         addedAt = preservedAddedAt
                     )

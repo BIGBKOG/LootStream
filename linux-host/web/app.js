@@ -1,6 +1,7 @@
 (() => {
   const state = {
     view: "home",
+    filter: "ALL",
     search: "",
     host: null,
     items: [],
@@ -8,6 +9,9 @@
     videoQueue: [],
     activeTrack: null,
     audioQueue: [],
+    activeDetailItem: null,
+    activeMetaItem: null,
+    metaTab: "search",
     browseCurrentPath: "",
     browseParentPath: null,
     progressTimer: null,
@@ -16,6 +20,13 @@
   const viewEl = document.getElementById("view-container");
   const searchInput = document.getElementById("search-input");
   const toastEl = document.getElementById("toast");
+  const btnUpdatesTop = document.getElementById("btn-updates-top");
+  const updateBanner = document.getElementById("update-banner");
+  const updateBannerTitle = document.getElementById("update-banner-title");
+  const updateBannerSub = document.getElementById("update-banner-sub");
+  const updateBannerInstall = document.getElementById("update-banner-install");
+  const updateBannerNotes = document.getElementById("update-banner-notes");
+  const updateBannerDismiss = document.getElementById("update-banner-dismiss");
 
   // Video elements
   const theaterModal = document.getElementById("theater-modal");
@@ -45,11 +56,54 @@
   const dirCurrentLabel = document.getElementById("dir-current-label");
   const dirListEl = document.getElementById("dir-list");
 
+  // Detail modal
+  const detailModal = document.getElementById("detail-modal");
+  const detailBackdropImg = document.getElementById("detail-backdrop-img");
+  const detailPosterImg = document.getElementById("detail-poster-img");
+  const detailPosterFallback = document.getElementById("detail-poster-fallback");
+  const detailBadges = document.getElementById("detail-badges");
+  const detailTitle = document.getElementById("detail-title");
+  const detailMetaLine = document.getElementById("detail-meta-line");
+  const detailDirector = document.getElementById("detail-director");
+  const detailPlayBtn = document.getElementById("detail-play-btn");
+  const detailFavBtn = document.getElementById("detail-fav-btn");
+  const detailWatchedBtn = document.getElementById("detail-watched-btn");
+  const detailFixMatchBtn = document.getElementById("detail-fix-match-btn");
+  const detailAutoPickBtn = document.getElementById("detail-auto-pick-btn");
+  const detailGenres = document.getElementById("detail-genres");
+  const detailOverview = document.getElementById("detail-overview");
+  const detailCastSection = document.getElementById("detail-cast-section");
+  const detailCast = document.getElementById("detail-cast");
+  const detailFootnote = document.getElementById("detail-footnote");
+
+  // Fix Match / Edit Metadata modal
+  const metadataModal = document.getElementById("metadata-modal");
+  const metaModalSubtitle = document.getElementById("meta-modal-subtitle");
+  const metaTabSearchBtn = document.getElementById("meta-tab-search-btn");
+  const metaTabManualBtn = document.getElementById("meta-tab-manual-btn");
+  const metaPaneSearch = document.getElementById("meta-pane-search");
+  const metaPaneManual = document.getElementById("meta-pane-manual");
+  const metaSearchTitle = document.getElementById("meta-search-title");
+  const metaSearchYear = document.getElementById("meta-search-year");
+  const metaSearchType = document.getElementById("meta-search-type");
+  const metaSearchImdb = document.getElementById("meta-search-imdb");
+  const metaSearchStatus = document.getElementById("meta-search-status");
+  const metaCandidateList = document.getElementById("meta-candidate-list");
+  const metaEditTitle = document.getElementById("meta-edit-title");
+  const metaEditYear = document.getElementById("meta-edit-year");
+  const metaEditType = document.getElementById("meta-edit-type");
+  const metaEditPoster = document.getElementById("meta-edit-poster");
+  const metaEditDirector = document.getElementById("meta-edit-director");
+  const metaEditRating = document.getElementById("meta-edit-rating");
+  const metaEditGenres = document.getElementById("meta-edit-genres");
+  const metaEditCast = document.getElementById("meta-edit-cast");
+  const metaEditOverview = document.getElementById("meta-edit-overview");
+
   function showToast(msg) {
     toastEl.textContent = msg;
     toastEl.classList.remove("hidden");
     clearTimeout(toastEl._timer);
-    toastEl._timer = setTimeout(() => toastEl.classList.add("hidden"), 2800);
+    toastEl._timer = setTimeout(() => toastEl.classList.add("hidden"), 2900);
   }
 
   function escapeHtml(str) {
@@ -83,6 +137,21 @@
     const mb = bytes / (1024 * 1024);
     const gb = mb / 1024;
     return gb >= 1 ? `${gb.toFixed(2)} GB` : `${Math.round(mb)} MB`;
+  }
+
+  function isGenericOverview(text) {
+    if (!text) return true;
+    const t = text.trim();
+    return !t || t.startsWith("Hosted from ") || t.startsWith("Streamed directly from ");
+  }
+
+  function cleanQueryTitle(item) {
+    let raw = item.mediaType === "EPISODE" && item.seriesName ? item.seriesName : (item.originalTitle || item.title || "");
+    raw = raw.replace(/[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b.*$/i, " ");
+    raw = raw.replace(/[._]+/g, " ");
+    raw = raw.replace(/\b(2160p|1080p|720p|480p|4k|uhd|bluray|blu-ray|web-dl|webdl|webrip|hdtv|x264|x265|hevc|av1)\b.*$/i, " ");
+    raw = raw.replace(/\[[^\]]*\]|\([^)]*\)/g, " ");
+    return raw.replace(/\s+/g, " ").trim() || item.title || "";
   }
 
   // Standard ISO/IEC 18004 Byte-mode QR Code Generator (ECC Level M, Versions 1-9)
@@ -307,7 +376,6 @@
           if (!isFunc[r][c] && pred(r, c)) m[r][c] = !m[r][c];
         }
       }
-      // ECC Level M format bits = 0b00
       const data5 = (0b00 << 3) | maskId;
       let rem = data5;
       for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >> 9) * 0x537);
@@ -374,7 +442,7 @@
         }
       }
     }
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${pxSize}" height="${pxSize}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#0b0f19">${rects.join("")}</g></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${pxSize}" height="${pxSize}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><g fill="#090d16">${rects.join("")}</g></svg>`;
   }
 
   function formatSixDigit(code) {
@@ -412,21 +480,109 @@
       state.host = data;
       state.items = data.items || [];
       updateSidebarCounters();
+      renderUpdateBanner();
       renderCurrentView();
+      if (state.activeDetailItem) {
+        const updated = state.items.find((x) => x.id === state.activeDetailItem.id);
+        if (updated) {
+          state.activeDetailItem = updated;
+          populateDetailModal(updated);
+        }
+      }
     } catch (err) {
-      showToast("Failed to load Linux host state");
+      showToast("Failed to load host state");
     }
   }
 
-  function filteredItems(predicate) {
+  function formatRelativeCheck(epochSec) {
+    if (!epochSec) return "Never checked";
+    try {
+      return new Date(epochSec * 1000).toLocaleString();
+    } catch (_) {
+      return "Recently";
+    }
+  }
+
+  function renderUpdateBanner() {
+    const upd = state.host && state.host.updateInfo;
+    if (btnUpdatesTop) {
+      if (upd && upd.updateAvailable) {
+        btnUpdatesTop.classList.add("has-update");
+        btnUpdatesTop.innerHTML = "&#8679; Update Ready";
+      } else {
+        btnUpdatesTop.classList.remove("has-update");
+        btnUpdatesTop.innerHTML = `&#8679; v${escapeHtml((state.host && state.host.version) || "1.0.0")}`;
+      }
+    }
+    if (!updateBanner) return;
+    if (upd && upd.updateAvailable && !upd.dismissed) {
+      const label = upd.releaseName || upd.latestTag || "Latest Release";
+      updateBannerTitle.textContent = `Update Available: ${label}`;
+      updateBannerSub.textContent = upd.assetName
+        ? `Ready to install ${upd.assetName} from GitHub Releases.`
+        : "A newer version is available on GitHub Releases.";
+      if (upd.releaseUrl) updateBannerNotes.href = upd.releaseUrl;
+      updateBanner.classList.remove("hidden");
+    } else {
+      updateBanner.classList.add("hidden");
+    }
+  }
+
+  async function checkUpdatesNow() {
+    try {
+      if (btnUpdatesTop) btnUpdatesTop.disabled = true;
+      showToast("Checking GitHub Releases...");
+      const res = await apiJson("/api/host/updates/check", { method: "POST", body: "{}" });
+      if (state.host) state.host.updateInfo = res;
+      renderUpdateBanner();
+      if (state.view === "host") renderHostView();
+      showToast(res.message || (res.updateAvailable ? "Update available!" : "You are up to date"));
+    } catch (_) {
+      showToast("Could not reach GitHub Releases");
+    } finally {
+      if (btnUpdatesTop) btnUpdatesTop.disabled = false;
+    }
+  }
+
+  async function installUpdateNow() {
+    try {
+      if (updateBannerInstall) updateBannerInstall.disabled = true;
+      showToast("Downloading & installing update from GitHub...");
+      const res = await apiJson("/api/host/updates/install", { method: "POST", body: "{}" });
+      showToast(res.message || "Update installed!");
+      if (res.restarting) {
+        setTimeout(() => location.reload(), 2500);
+      } else {
+        refreshState();
+      }
+    } catch (err) {
+      showToast("Update installation failed — try View Notes to download manually");
+    } finally {
+      if (updateBannerInstall) updateBannerInstall.disabled = false;
+    }
+  }
+
+  function matchesCategoryFilter(item) {
+    if (state.filter === "FAV") return !!item.isFavorite;
+    if (state.filter === "UNWATCHED") return item.watchStatus !== "WATCHED";
+    if (state.filter === "UNMATCHED") return !isAudio(item) && (!item.posterUrl || isGenericOverview(item.overview));
+    return true;
+  }
+
+  function filteredItems(predicate, applyFilter = false) {
     const q = state.search.trim().toLowerCase();
     return state.items.filter((item) => {
       if (predicate && !predicate(item)) return false;
+      if (applyFilter && !matchesCategoryFilter(item)) return false;
       if (!q) return true;
       return (
         (item.title || "").toLowerCase().includes(q) ||
         (item.subtitle || "").toLowerCase().includes(q) ||
-        (item.seriesName || "").toLowerCase().includes(q)
+        (item.seriesName || "").toLowerCase().includes(q) ||
+        (item.director || "").toLowerCase().includes(q) ||
+        (item.overview || "").toLowerCase().includes(q) ||
+        (item.genres || []).some((g) => g.toLowerCase().includes(q)) ||
+        (item.cast || []).some((c) => c.toLowerCase().includes(q))
       );
     });
   }
@@ -458,41 +614,80 @@
     }
   }
 
+  function buildFilterBar() {
+    const wrap = document.createElement("div");
+    wrap.className = "filter-pills";
+    const tabs = [
+      { id: "ALL", label: "All" },
+      { id: "UNWATCHED", label: "Unwatched" },
+      { id: "FAV", label: "Favorites" },
+      { id: "UNMATCHED", label: "Needs Metadata" },
+    ];
+    tabs.forEach((t) => {
+      const btn = document.createElement("button");
+      btn.className = `filter-pill ${state.filter === t.id ? "active" : ""}`;
+      btn.textContent = t.label;
+      btn.addEventListener("click", () => {
+        state.filter = t.id;
+        renderCurrentView();
+      });
+      wrap.appendChild(btn);
+    });
+    return wrap;
+  }
+
   function renderMediaCard(item, queueList) {
     const prog = item.durationMs > 0 && item.playbackPositionMs > 0
       ? Math.min(100, Math.round((item.playbackPositionMs / item.durationMs) * 100))
       : 0;
     const typeIcon = isAudio(item) ? "&#9835;" : isShowOrEpisode(item) ? "&#128250;" : "&#127909;";
+    const genreLabel = (item.genres || []).filter(Boolean).slice(0, 2).join(", ");
     const subParts = [
-      item.subtitle,
       item.releaseYear,
+      genreLabel || item.subtitle,
       formatDuration(item.durationMs),
-      formatSize(item.fileSizeBytes),
     ].filter(Boolean);
+    const hasOverview = !isGenericOverview(item.overview);
 
     const card = document.createElement("div");
     card.className = "media-card";
     card.innerHTML = `
       <div class="card-thumb">
         ${item.posterUrl ? `<img src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)}" />` : `<div class="card-thumb-icon">${typeIcon}</div>`}
-        <span class="card-badge-tl">${escapeHtml(item.codecBadge || item.mediaType)}</span>
+        <div class="card-thumb-scrim"></div>
+        <span class="card-badge-tl">${escapeHtml(item.codecBadge || item.mediaType)}${item.isMetadataManual ? " • EDITED" : ""}</span>
         ${item.watchStatus === "WATCHED" ? `<span class="card-badge-tr">&#10003; WATCHED</span>` : ""}
+        ${item.communityRating ? `<span class="card-rating-pill">&#9733; ${Number(item.communityRating).toFixed(1)}</span>` : ""}
         <div class="card-play-overlay">&#9654;</div>
         ${prog > 1 ? `<div class="card-progress-bar"><div class="card-progress-fill" style="width:${prog}%"></div></div>` : ""}
       </div>
       <div class="card-body">
         <div class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
-        <div class="card-sub">${escapeHtml(subParts.join(" • ") || "Linux Host Media")}</div>
+        <div class="card-sub">${escapeHtml(subParts.join(" • ") || formatSize(item.fileSizeBytes) || "Media Host")}</div>
+        <div class="card-overview-mini">${escapeHtml(hasOverview ? item.overview : (item.director ? `Dir. ${item.director}` : (formatSize(item.fileSizeBytes) || "Tap Info or Fix Match to load details")))}</div>
         <div class="card-actions">
           <button class="btn-primary btn-play">${prog > 2 && item.watchStatus !== "WATCHED" ? "Resume" : "Play"}</button>
+          ${!isAudio(item) ? `<button class="icon-square-btn btn-info" title="Movie/Show Details">&#9432;</button>` : ""}
+          ${!isAudio(item) ? `<button class="icon-square-btn btn-fix" title="Fix Match / Edit Metadata">&#9998;</button>` : ""}
           <button class="icon-square-btn btn-fav ${item.isFavorite ? "active" : ""}" title="Toggle Favorite">${item.isFavorite ? "&#9829;" : "&#9825;"}</button>
         </div>
       </div>
     `;
 
     const playFn = () => playMedia(item, queueList);
-    card.querySelector(".card-thumb").addEventListener("click", playFn);
+    card.querySelector(".card-thumb").addEventListener("click", () => {
+      if (isAudio(item)) playFn();
+      else openDetailModal(item, queueList);
+    });
+    card.querySelector(".card-title").addEventListener("click", () => {
+      if (isAudio(item)) playFn();
+      else openDetailModal(item, queueList);
+    });
     card.querySelector(".btn-play").addEventListener("click", playFn);
+    const infoBtn = card.querySelector(".btn-info");
+    if (infoBtn) infoBtn.addEventListener("click", () => openDetailModal(item, queueList));
+    const fixBtn = card.querySelector(".btn-fix");
+    if (fixBtn) fixBtn.addEventListener("click", () => openMetadataModal(item, "search"));
     card.querySelector(".btn-fav").addEventListener("click", () => toggleFavorite(item));
     return card;
   }
@@ -515,15 +710,15 @@
     hero.className = "hero-banner";
     hero.innerHTML = `
       <div>
-        <span class="hero-badge">AMPCHOR-INSPIRED PERSONAL MEDIA HUB</span>
+        <span class="hero-badge">PERSONAL MEDIA CENTER &amp; ANDROID LAN HOST</span>
         <h1 class="hero-title">${escapeHtml((state.host && state.host.serverName) || "LootStream Media Host")}</h1>
         <p class="hero-desc">
-          Watch your movies &amp; TV shows, listen to lossless music directly in this desktop app, or pair your Android LootStream app instantly on the same Wi-Fi.
+          Watch Movies &amp; TV Shows with rich posters, plots, ratings &amp; cast info, fix any mistitled matches in one click, and pair Android over Wi-Fi.
         </p>
         <div class="hero-cta-row">
-          <button class="btn-primary" id="hero-open-folders">+ Manage Media Folders</button>
-          <button class="btn-outline" id="hero-copy-lan">Copy Pairing URL</button>
-          <button class="btn-outline" id="hero-new-code">&#8635; New 6-Digit Code</button>
+          <button class="btn-primary btn-pill" id="hero-open-folders">+ Manage Media Folders</button>
+          <button class="btn-outline btn-pill" id="hero-enrich-btn">&#10024; Auto-Fetch Metadata</button>
+          <button class="btn-outline btn-pill" id="hero-new-code">&#8635; New 6-Digit Code</button>
         </div>
       </div>
       <div class="easy-pair-widget">
@@ -536,19 +731,21 @@
       </div>
     `;
     hero.querySelector("#hero-open-folders").addEventListener("click", () => switchView("host"));
-    hero.querySelector("#hero-copy-lan").addEventListener("click", () => copyText(lanUrl));
+    hero.querySelector("#hero-enrich-btn").addEventListener("click", triggerEnrichAll);
     hero.querySelector("#hero-new-code").addEventListener("click", refreshQuickCode);
     viewEl.appendChild(hero);
 
     const stats = document.createElement("section");
     stats.className = "stats-grid";
     stats.innerHTML = `
-      <div class="stat-card"><div class="stat-value">${state.items.length}</div><div class="stat-label">Total Media Items</div></div>
-      <div class="stat-card"><div class="stat-value">${movies.length}</div><div class="stat-label">Movies &amp; Videos</div></div>
-      <div class="stat-card"><div class="stat-value">${shows.length}</div><div class="stat-label">TV Episodes</div></div>
-      <div class="stat-card"><div class="stat-value">${music.length}</div><div class="stat-label">Music Tracks</div></div>
-      <div class="stat-card"><div class="stat-value">${(state.host && state.host.pairedDevices && state.host.pairedDevices.length) || 0}</div><div class="stat-label">Paired Android Devices</div></div>
+      <div class="stat-card" data-nav="movies"><div class="stat-value">${movies.length}</div><div class="stat-label">Movies &amp; Videos</div></div>
+      <div class="stat-card" data-nav="shows"><div class="stat-value" style="color:var(--purple)">${shows.length}</div><div class="stat-label">TV Episodes</div></div>
+      <div class="stat-card" data-nav="music"><div class="stat-value" style="color:var(--green)">${music.length}</div><div class="stat-label">Music Tracks</div></div>
+      <div class="stat-card" data-nav="host"><div class="stat-value" style="color:var(--gold)">${(state.host && state.host.pairedDevices && state.host.pairedDevices.length) || 0}</div><div class="stat-label">Paired Android Devices</div></div>
     `;
+    stats.querySelectorAll(".stat-card").forEach((c) => {
+      c.addEventListener("click", () => switchView(c.dataset.nav));
+    });
     viewEl.appendChild(stats);
 
     if (continueList.length > 0) {
@@ -575,10 +772,19 @@
   }
 
   function renderMoviesView() {
-    const movies = filteredItems(isMovieOrVideo);
-    viewEl.innerHTML = `<div class="section-header"><h2 class="section-title">Movies &amp; Videos (${movies.length})</h2></div>`;
+    const movies = filteredItems(isMovieOrVideo, true);
+    viewEl.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = "section-header";
+    hdr.innerHTML = `<h2 class="section-title">Movies &amp; Videos (${movies.length})</h2>`;
+    hdr.appendChild(buildFilterBar());
+    viewEl.appendChild(hdr);
+
     if (movies.length === 0) {
-      viewEl.innerHTML += `<div class="empty-card">No movies or videos found matching your filter.</div>`;
+      const emp = document.createElement("div");
+      emp.className = "empty-card";
+      emp.textContent = "No movies or videos found matching this filter.";
+      viewEl.appendChild(emp);
       return;
     }
     const grid = document.createElement("div");
@@ -588,10 +794,19 @@
   }
 
   function renderShowsView() {
-    const episodes = filteredItems(isShowOrEpisode);
-    viewEl.innerHTML = `<div class="section-header"><h2 class="section-title">TV Shows &amp; Series (${episodes.length} episodes)</h2></div>`;
+    const episodes = filteredItems(isShowOrEpisode, true);
+    viewEl.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = "section-header";
+    hdr.innerHTML = `<h2 class="section-title">TV Shows &amp; Series (${episodes.length} episodes)</h2>`;
+    hdr.appendChild(buildFilterBar());
+    viewEl.appendChild(hdr);
+
     if (episodes.length === 0) {
-      viewEl.innerHTML += `<div class="empty-card">No TV shows found. Name episode files like <code>Show.S01E02.mkv</code> or place them inside a <code>TV/</code> or <code>Shows/</code> folder.</div>`;
+      const emp = document.createElement("div");
+      emp.className = "empty-card";
+      emp.innerHTML = `No TV shows found. Name episode files like <code>Show.S01E02.mkv</code> or place them inside a <code>TV/</code> or <code>Shows/</code> folder.`;
+      viewEl.appendChild(emp);
       return;
     }
     const grouped = new Map();
@@ -624,7 +839,7 @@
     viewEl.innerHTML = `
       <div class="section-header">
         <h2 class="section-title">Music Library (${tracks.length} tracks)</h2>
-        ${tracks.length > 0 ? `<button class="btn-primary btn-sm" id="btn-play-all-music">&#9654; Play All</button>` : ""}
+        ${tracks.length > 0 ? `<button class="btn-primary btn-pill btn-sm" id="btn-play-all-music">&#9654; Play All</button>` : ""}
       </div>
     `;
     if (tracks.length === 0) {
@@ -646,7 +861,7 @@
           <div class="track-sub">${escapeHtml([tr.subtitle, tr.codecBadge, formatDuration(tr.durationMs), formatSize(tr.fileSizeBytes)].filter(Boolean).join(" • "))}</div>
         </div>
         <button class="icon-square-btn ${tr.isFavorite ? "active" : ""}">${tr.isFavorite ? "&#9829;" : "&#9825;"}</button>
-        <button class="btn-primary btn-sm">&#9654; Listen</button>
+        <button class="btn-primary btn-pill btn-sm">&#9654; Listen</button>
       `;
       row.querySelector(".icon-square-btn").addEventListener("click", () => toggleFavorite(tr));
       row.querySelector(".btn-primary").addEventListener("click", () => playAudioTrack(tr, tracks));
@@ -673,7 +888,7 @@
     pairCard.innerHTML = `
       <div class="section-header" style="margin-bottom:0">
         <h3>Easy Wi-Fi Android Login</h3>
-        <button class="btn-outline btn-sm" id="host-refresh-code-btn">&#8635; New Code</button>
+        <button class="btn-outline btn-pill btn-sm" id="host-refresh-code-btn">&#8635; New Code</button>
       </div>
       <div class="easy-pair-widget" style="background:var(--surface-var)">
         <div class="qr-frame">${renderQrSvg(pairUri, 148)}</div>
@@ -700,16 +915,13 @@
         <label>Static Manual PIN (optional; QR &amp; 6-digit code always work)</label>
         <div style="display:flex;gap:8px;align-items:center">
           <input id="cfg-pin" type="password" autocomplete="off" value="" placeholder="${host.requiresPin ? "PIN active (leave blank to keep)" : "e.g. 1234"}" style="flex:1" />
-          ${host.requiresPin ? `<button class="btn-outline btn-sm" id="cfg-clear-pin-btn" type="button">Clear PIN</button>` : ""}
+          ${host.requiresPin ? `<button class="btn-outline btn-pill btn-sm" id="cfg-clear-pin-btn" type="button">Clear PIN</button>` : ""}
         </div>
       </div>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px">
-        Private Metadata Keys (TMDB / OMDb): <strong style="color:${host.metadataProvidersConfigured ? "var(--green)" : "var(--gold)"}">${host.metadataProvidersConfigured ? "Configured privately on this host" : "Not set (set TMDB_API_KEY / OMDB_API_KEY in host secrets.env)"}</strong>
-      </div>
-      <button class="btn-primary" id="cfg-save-btn">Save Host Settings</button>
+      <button class="btn-primary btn-pill" id="cfg-save-btn">Save Host Settings</button>
       <div class="field-group">
         <label>Android App LAN Endpoints</label>
-        ${lanUrls.map((u) => `<div class="folder-item"><code>${escapeHtml(u)}</code><button class="btn-outline btn-sm copy-btn" data-url="${escapeHtml(u)}">Copy</button></div>`).join("")}
+        ${lanUrls.map((u) => `<div class="folder-item"><code>${escapeHtml(u)}</code><button class="btn-outline btn-pill btn-sm copy-btn" data-url="${escapeHtml(u)}">Copy</button></div>`).join("")}
       </div>
     `;
     cfgCard.querySelector("#cfg-save-btn").addEventListener("click", async () => {
@@ -733,19 +945,69 @@
     });
     grid.appendChild(cfgCard);
 
+    // Private TMDb / OMDb Metadata Provider Keys Card
+    const metaKeyCard = document.createElement("div");
+    metaKeyCard.className = "panel-card";
+    metaKeyCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>Movie &amp; Show Metadata (TMDb / OMDb)</h3>
+        <button class="btn-secondary btn-pill btn-sm" id="cfg-enrich-all-btn">&#10024; Auto-Match Library</button>
+      </div>
+      <div style="font-size:12px;color:var(--text-sec);line-height:1.45">
+        Keys are saved strictly in owner-only local <code>secrets.env</code> (mode 0600) on this PC and are never sent over LAN or embedded in APKs.
+      </div>
+      <div class="field-group">
+        <label>TMDb API Key — <strong style="color:${host.tmdbConfigured ? "var(--green)" : "var(--gold)"}">${host.tmdbConfigured ? "Configured privately" : "Not set"}</strong></label>
+        <input id="cfg-tmdb-key" type="password" autocomplete="off" value="" placeholder="${host.tmdbConfigured ? "Saved privately (enter new key to replace)" : "Paste TMDb v3 API key"}" />
+      </div>
+      <div class="field-group">
+        <label>OMDb API Key — <strong style="color:${host.omdbConfigured ? "var(--green)" : "var(--gold)"}">${host.omdbConfigured ? "Configured privately" : "Not set"}</strong></label>
+        <input id="cfg-omdb-key" type="password" autocomplete="off" value="" placeholder="${host.omdbConfigured ? "Saved privately (enter new key to replace)" : "Paste OMDb API key"}" />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-primary btn-pill" id="cfg-save-keys-btn">Save Keys Privately</button>
+        <button class="btn-outline btn-pill btn-sm" id="cfg-clear-keys-btn">Clear Stored Keys</button>
+      </div>
+    `;
+    metaKeyCard.querySelector("#cfg-save-keys-btn").addEventListener("click", async () => {
+      const tmdbVal = metaKeyCard.querySelector("#cfg-tmdb-key").value.trim();
+      const omdbVal = metaKeyCard.querySelector("#cfg-omdb-key").value.trim();
+      const payload = {};
+      if (tmdbVal) payload.tmdbApiKey = tmdbVal;
+      if (omdbVal) payload.omdbApiKey = omdbVal;
+      if (!Object.keys(payload).length) {
+        showToast("Enter a TMDb or OMDb key to update");
+        return;
+      }
+      await apiJson("/api/host/metadata-keys", { method: "POST", body: JSON.stringify(payload) });
+      showToast("Saved keys privately in secrets.env & auto-matching...");
+      refreshState();
+      setTimeout(refreshState, 2400);
+    });
+    metaKeyCard.querySelector("#cfg-clear-keys-btn").addEventListener("click", async () => {
+      await apiJson("/api/host/metadata-keys", {
+        method: "POST",
+        body: JSON.stringify({ tmdbApiKey: "", omdbApiKey: "" }),
+      });
+      showToast("Cleared stored TMDb / OMDb keys");
+      refreshState();
+    });
+    metaKeyCard.querySelector("#cfg-enrich-all-btn").addEventListener("click", triggerEnrichAll);
+    grid.appendChild(metaKeyCard);
+
     // Shared Folders Card
     const foldersCard = document.createElement("div");
     foldersCard.className = "panel-card";
     foldersCard.innerHTML = `
       <div class="section-header" style="margin-bottom:0">
         <h3>Shared Media Folders</h3>
-        <button class="btn-primary btn-sm" id="host-add-folder-btn">+ Add Folder</button>
+        <button class="btn-primary btn-pill btn-sm" id="host-add-folder-btn">+ Add Folder</button>
       </div>
       <div class="track-list" id="host-folders-list">
         ${folders.length === 0 ? `<div class="empty-card">No folders shared yet.</div>` : folders.map((f) => `
           <div class="folder-item">
             <span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(f)}</span>
-            <button class="btn-danger btn-sm remove-folder-btn" data-path="${escapeHtml(f)}">Remove</button>
+            <button class="btn-danger btn-pill btn-sm remove-folder-btn" data-path="${escapeHtml(f)}">Remove</button>
           </div>
         `).join("")}
       </div>
@@ -763,6 +1025,46 @@
     });
     grid.appendChild(foldersCard);
 
+    // App Version & GitHub Auto-Updater Card
+    const upd = host.updateInfo || {};
+    const updCard = document.createElement("div");
+    updCard.className = "panel-card";
+    updCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>App Version &amp; GitHub Auto-Updater</h3>
+        <div class="version-pill-row">
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.0.0")} (${escapeHtml(upd.installKind || "run")})</span>
+          ${upd.updateAvailable ? `<span class="version-pill ready">Update Ready</span>` : ""}
+        </div>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-sec);line-height:1.45">
+        ${escapeHtml(upd.message || "Checks BIGBKOG/LootStream releases on GitHub automatically.")}
+        <br><span style="color:var(--text-muted);font-size:11.5px">Last checked: ${escapeHtml(formatRelativeCheck(upd.lastCheckedAt))}</span>
+      </div>
+      <div class="switch-row">
+        <label for="cfg-auto-updates">Automatically check GitHub Releases on launch</label>
+        <input type="checkbox" id="cfg-auto-updates" ${upd.autoCheckUpdates !== false ? "checked" : ""} />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-primary btn-pill btn-sm" id="cfg-check-updates-btn">&#8635; Check GitHub Releases</button>
+        ${upd.updateAvailable ? `<button class="btn-success btn-pill btn-sm" id="cfg-install-update-btn">&#8679; Download &amp; Install Update</button>` : ""}
+        <a class="btn-outline btn-pill btn-sm" style="text-decoration:none" href="${escapeHtml(upd.releaseUrl || "https://github.com/BIGBKOG/LootStream/releases")}" target="_blank" rel="noopener">View Releases</a>
+      </div>
+    `;
+    updCard.querySelector("#cfg-auto-updates").addEventListener("change", async (e) => {
+      const enabled = !!e.target.checked;
+      const res = await apiJson("/api/host/updates/prefs", {
+        method: "POST",
+        body: JSON.stringify({ autoCheckUpdates: enabled }),
+      });
+      if (state.host) state.host.updateInfo = res;
+      showToast(enabled ? "Enabled automatic GitHub update checks" : "Disabled automatic update checks");
+    });
+    updCard.querySelector("#cfg-check-updates-btn").addEventListener("click", checkUpdatesNow);
+    const installCardBtn = updCard.querySelector("#cfg-install-update-btn");
+    if (installCardBtn) installCardBtn.addEventListener("click", installUpdateNow);
+    grid.appendChild(updCard);
+
     // Activity Log Card
     const logCard = document.createElement("div");
     logCard.className = "panel-card";
@@ -773,6 +1075,191 @@
     grid.appendChild(logCard);
 
     viewEl.appendChild(grid);
+  }
+
+  async function triggerEnrichAll() {
+    try {
+      await apiJson("/api/host/metadata/enrich-all", { method: "POST", body: JSON.stringify({ force: false }) });
+      showToast("Auto-matching library metadata via TMDb/OMDb...");
+      setTimeout(refreshState, 1800);
+      setTimeout(refreshState, 4200);
+    } catch (_) {
+      showToast("Add a TMDb or OMDb key in Host & Folders first");
+    }
+  }
+
+  function populateDetailModal(item) {
+    if (!item) return;
+    const bgSrc = item.backdropUrl || item.posterUrl || "";
+    if (bgSrc) {
+      detailBackdropImg.src = bgSrc;
+      detailBackdropImg.classList.remove("hidden");
+    } else {
+      detailBackdropImg.classList.add("hidden");
+    }
+    if (item.posterUrl) {
+      detailPosterImg.src = item.posterUrl;
+      detailPosterImg.classList.remove("hidden");
+      detailPosterFallback.classList.add("hidden");
+    } else {
+      detailPosterImg.classList.add("hidden");
+      detailPosterFallback.classList.remove("hidden");
+    }
+
+    const badges = [];
+    badges.push(`<span class="detail-badge">${escapeHtml(item.mediaType || "MOVIE")}</span>`);
+    if (item.codecBadge) badges.push(`<span class="detail-badge purple">${escapeHtml(item.codecBadge)}</span>`);
+    if (item.communityRating) badges.push(`<span class="detail-badge gold">&#9733; ${Number(item.communityRating).toFixed(1)}</span>`);
+    if (item.metadataProvider) {
+      badges.push(`<span class="detail-badge">${escapeHtml(item.isMetadataManual ? `${item.metadataProvider} (Fixed)` : item.metadataProvider)}</span>`);
+    }
+    detailBadges.innerHTML = badges.join("");
+
+    detailTitle.textContent = item.title || "Untitled";
+    detailMetaLine.textContent = [
+      item.releaseYear,
+      item.subtitle,
+      formatDuration(item.durationMs),
+      formatSize(item.fileSizeBytes),
+      item.imdbId,
+    ].filter(Boolean).join(" • ");
+    detailDirector.textContent = item.director ? `Director / Creator: ${item.director}` : "";
+
+    detailGenres.innerHTML = (item.genres || [])
+      .filter(Boolean)
+      .map((g) => `<span class="detail-chip">${escapeHtml(g)}</span>`)
+      .join("");
+
+    detailOverview.textContent = !isGenericOverview(item.overview)
+      ? item.overview
+      : "No plot synopsis matched yet. Click 'Fix Match / Edit' to search TMDb/OMDb or enter details manually.";
+
+    const cast = item.cast || [];
+    if (cast.length > 0) {
+      detailCastSection.classList.remove("hidden");
+      detailCast.innerHTML = cast.map((c) => `<span class="detail-chip">${escapeHtml(c)}</span>`).join("");
+    } else {
+      detailCastSection.classList.add("hidden");
+      detailCast.innerHTML = "";
+    }
+
+    const prog = item.durationMs > 0 && item.playbackPositionMs > 5000 && item.watchStatus !== "WATCHED";
+    detailPlayBtn.innerHTML = prog ? "&#9654; Resume" : "&#9654; Play";
+    detailFavBtn.innerHTML = item.isFavorite ? "&#9829; Favorited" : "&#9734; Favorite";
+    detailWatchedBtn.innerHTML = item.watchStatus === "WATCHED" ? "&#10003; Watched" : "Mark Watched";
+    detailFootnote.textContent = item.originalTitle && item.originalTitle !== item.title
+      ? `Original filename: ${item.originalTitle}`
+      : "";
+  }
+
+  function openDetailModal(item, queueList) {
+    state.activeDetailItem = item;
+    state.detailQueue = queueList || state.items;
+    populateDetailModal(item);
+    detailModal.classList.remove("hidden");
+  }
+
+  function closeDetailModal() {
+    detailModal.classList.add("hidden");
+    state.activeDetailItem = null;
+  }
+
+  function setMetaTab(tabName) {
+    state.metaTab = tabName;
+    metaTabSearchBtn.classList.toggle("active", tabName === "search");
+    metaTabManualBtn.classList.toggle("active", tabName === "manual");
+    metaPaneSearch.classList.toggle("hidden", tabName !== "search");
+    metaPaneManual.classList.toggle("hidden", tabName !== "manual");
+  }
+
+  function openMetadataModal(item, initialTab = "search") {
+    state.activeMetaItem = item;
+    setMetaTab(initialTab);
+    metaModalSubtitle.textContent = item.originalTitle || item.title;
+
+    metaSearchTitle.value = cleanQueryTitle(item);
+    metaSearchYear.value = item.releaseYear ? String(item.releaseYear) : "";
+    metaSearchType.value = isShowOrEpisode(item) ? "tv" : "movie";
+    metaSearchImdb.value = item.imdbId || "";
+    metaCandidateList.innerHTML = "";
+    metaSearchStatus.textContent = "Searching TMDb / OMDb candidates...";
+
+    metaEditTitle.value = item.title || "";
+    metaEditYear.value = item.releaseYear ? String(item.releaseYear) : "";
+    metaEditType.value = item.mediaType || "MOVIE";
+    metaEditPoster.value = item.posterUrl || "";
+    metaEditDirector.value = item.director || "";
+    metaEditRating.value = item.communityRating ? String(item.communityRating) : "";
+    metaEditGenres.value = (item.genres || []).join(", ");
+    metaEditCast.value = (item.cast || []).join(", ");
+    metaEditOverview.value = isGenericOverview(item.overview) ? "" : (item.overview || "");
+
+    metadataModal.classList.remove("hidden");
+    runMetadataSearch();
+  }
+
+  function closeMetadataModal() {
+    metadataModal.classList.add("hidden");
+    state.activeMetaItem = null;
+  }
+
+  async function runMetadataSearch() {
+    const title = metaSearchTitle.value.trim();
+    const year = metaSearchYear.value.trim();
+    const type = metaSearchType.value;
+    const imdbId = metaSearchImdb.value.trim();
+    if (!title && !imdbId) {
+      metaSearchStatus.textContent = "Enter a title or IMDb ID (tt...) to search.";
+      return;
+    }
+    metaSearchStatus.textContent = "Searching TMDb / OMDb...";
+    metaCandidateList.innerHTML = "";
+    try {
+      const qs = new URLSearchParams({ title, type });
+      if (year) qs.set("year", year);
+      if (imdbId) qs.set("imdbId", imdbId);
+      const res = await apiJson(`/api/metadata/search?${qs.toString()}`);
+      if (!res.providerConfigured) {
+        metaSearchStatus.textContent = "No TMDb or OMDb key configured. Add a key in Host & Folders -> Movie & Show Metadata, or use Manual Edit.";
+        return;
+      }
+      const list = res.candidates || [];
+      metaSearchStatus.textContent = list.length
+        ? `Found ${list.length} possible matches — pick the right one:`
+        : "No matches found. Try shortening the title, removing the year, or editing manually.";
+
+      list.forEach((cand) => {
+        const row = document.createElement("div");
+        row.className = "candidate-row";
+        row.innerHTML = `
+          ${cand.posterUrl ? `<img class="candidate-poster" src="${escapeHtml(cand.posterUrl)}" alt="" />` : `<div class="candidate-poster">&#127909;</div>`}
+          <div class="candidate-info">
+            <div class="candidate-title">${escapeHtml(cand.title || "Untitled")}</div>
+            <div class="candidate-meta">${escapeHtml([cand.releaseYear, cand.mediaType, cand.providerName, cand.communityRating ? `★ ${cand.communityRating}` : "", cand.imdbId].filter(Boolean).join(" • "))}</div>
+            <div class="candidate-overview">${escapeHtml(cand.overview || "Click Apply Match to load full plot & cast.")}</div>
+          </div>
+          <button class="btn-primary btn-pill btn-sm apply-match-btn">Apply Match</button>
+        `;
+        row.querySelector(".apply-match-btn").addEventListener("click", async () => {
+          const item = state.activeMetaItem;
+          if (!item) return;
+          try {
+            await apiJson(`/api/host/items/${encodeURIComponent(item.id)}/metadata`, {
+              method: "POST",
+              body: JSON.stringify({ ...cand, fetchFullDetails: true, manual: true }),
+            });
+            showToast(`Matched "${cand.title}"`);
+            closeMetadataModal();
+            await refreshState();
+          } catch (_) {
+            showToast("Failed to apply match");
+          }
+        });
+        metaCandidateList.appendChild(row);
+      });
+    } catch (_) {
+      metaSearchStatus.textContent = "Metadata search error. Check host network connectivity or keys.";
+    }
   }
 
   function renderCurrentView() {
@@ -800,7 +1287,7 @@
     state.activeVideo = item;
     state.videoQueue = (queueList || state.items).filter((i) => !isAudio(i));
     theaterTitle.textContent = item.title;
-    theaterSubtitle.textContent = [item.subtitle, item.codecBadge, formatSize(item.fileSizeBytes)].filter(Boolean).join(" • ");
+    theaterSubtitle.textContent = [item.releaseYear, item.subtitle, item.codecBadge, formatSize(item.fileSizeBytes)].filter(Boolean).join(" • ");
     theaterFavBtn.innerHTML = item.isFavorite ? "&#9829; Favorited" : "&#9734; Favorite";
     theaterModal.classList.remove("hidden");
 
@@ -878,8 +1365,25 @@
     if (state.activeVideo && state.activeVideo.id === item.id) {
       theaterFavBtn.innerHTML = next ? "&#9829; Favorited" : "&#9734; Favorite";
     }
+    if (state.activeDetailItem && state.activeDetailItem.id === item.id) {
+      populateDetailModal(item);
+    }
     renderCurrentView();
     showToast(next ? `Added "${item.title}" to Favorites` : `Removed "${item.title}" from Favorites`);
+  }
+
+  async function toggleWatched(item) {
+    const nextStatus = item.watchStatus === "WATCHED" ? "UNWATCHED" : "WATCHED";
+    item.watchStatus = nextStatus;
+    await apiJson(`/api/items/${encodeURIComponent(item.id)}/watched`, {
+      method: "POST",
+      body: JSON.stringify({ watchStatus: nextStatus }),
+    });
+    if (state.activeDetailItem && state.activeDetailItem.id === item.id) {
+      populateDetailModal(item);
+    }
+    renderCurrentView();
+    showToast(nextStatus === "WATCHED" ? `Marked "${item.title}" watched` : `Marked "${item.title}" unwatched`);
   }
 
   function copyText(text) {
@@ -930,6 +1434,8 @@
   const refreshCodeBtn = document.getElementById("btn-refresh-code");
   if (refreshCodeBtn) refreshCodeBtn.addEventListener("click", refreshQuickCode);
 
+  document.getElementById("btn-enrich-top").addEventListener("click", triggerEnrichAll);
+
   document.getElementById("btn-rescan").addEventListener("click", async () => {
     const res = await apiJson("/api/host/rescan", { method: "POST", body: "{}" });
     showToast(`Rescanned library (${res.itemCount} items)`);
@@ -964,6 +1470,99 @@
     }
   });
 
+  // Detail modal bindings
+  document.getElementById("detail-modal-close").addEventListener("click", closeDetailModal);
+  detailModal.addEventListener("click", (e) => {
+    if (e.target === detailModal) closeDetailModal();
+  });
+  detailPlayBtn.addEventListener("click", () => {
+    const it = state.activeDetailItem;
+    if (!it) return;
+    closeDetailModal();
+    playMedia(it, state.detailQueue);
+  });
+  detailFavBtn.addEventListener("click", () => {
+    if (state.activeDetailItem) toggleFavorite(state.activeDetailItem);
+  });
+  detailWatchedBtn.addEventListener("click", () => {
+    if (state.activeDetailItem) toggleWatched(state.activeDetailItem);
+  });
+  detailFixMatchBtn.addEventListener("click", () => {
+    const it = state.activeDetailItem;
+    if (!it) return;
+    closeDetailModal();
+    openMetadataModal(it, "search");
+  });
+  detailAutoPickBtn.addEventListener("click", async () => {
+    const it = state.activeDetailItem;
+    if (!it) return;
+    try {
+      const res = await apiJson(`/api/host/items/${encodeURIComponent(it.id)}/metadata`, {
+        method: "POST",
+        body: JSON.stringify({ action: "auto" }),
+      });
+      if (!res.providerConfigured) {
+        showToast("Set a TMDb or OMDb key in Host & Folders first");
+        return;
+      }
+      showToast(res.ok ? `Re-matched "${it.title}"` : "No auto match found; try Fix Match");
+      await refreshState();
+    } catch (_) {
+      showToast("Auto-pick failed");
+    }
+  });
+
+  // Fix Match modal bindings
+  document.getElementById("metadata-modal-close").addEventListener("click", closeMetadataModal);
+  metadataModal.addEventListener("click", (e) => {
+    if (e.target === metadataModal) closeMetadataModal();
+  });
+  metaTabSearchBtn.addEventListener("click", () => setMetaTab("search"));
+  metaTabManualBtn.addEventListener("click", () => setMetaTab("manual"));
+  document.getElementById("meta-run-search-btn").addEventListener("click", runMetadataSearch);
+  metaSearchTitle.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") runMetadataSearch();
+  });
+
+  async function resetCurrentMetaItem() {
+    const it = state.activeMetaItem;
+    if (!it) return;
+    await apiJson(`/api/host/items/${encodeURIComponent(it.id)}/metadata`, {
+      method: "POST",
+      body: JSON.stringify({ action: "reset" }),
+    });
+    showToast("Reset override & re-ran auto match");
+    closeMetadataModal();
+    refreshState();
+  }
+  document.getElementById("meta-reset-auto-btn").addEventListener("click", resetCurrentMetaItem);
+  document.getElementById("meta-manual-reset-btn").addEventListener("click", resetCurrentMetaItem);
+
+  document.getElementById("meta-save-manual-btn").addEventListener("click", async () => {
+    const it = state.activeMetaItem;
+    if (!it) return;
+    const payload = {
+      manual: true,
+      providerName: "Manual Edit",
+      title: metaEditTitle.value.trim(),
+      releaseYear: metaEditYear.value.trim() || null,
+      mediaType: metaEditType.value,
+      posterUrl: metaEditPoster.value.trim(),
+      director: metaEditDirector.value.trim(),
+      communityRating: metaEditRating.value.trim() || null,
+      genres: metaEditGenres.value,
+      cast: metaEditCast.value,
+      overview: metaEditOverview.value.trim(),
+    };
+    await apiJson(`/api/host/items/${encodeURIComponent(it.id)}/metadata`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    showToast(`Saved metadata for "${payload.title || it.title}"`);
+    closeMetadataModal();
+    refreshState();
+  });
+
   // Theater controls
   document.getElementById("theater-close-btn").addEventListener("click", closeTheater);
   document.getElementById("theater-rew-btn").addEventListener("click", () => {
@@ -984,12 +1583,7 @@
   });
   theaterWatchedBtn.addEventListener("click", async () => {
     if (!state.activeVideo) return;
-    await apiJson(`/api/items/${encodeURIComponent(state.activeVideo.id)}/watched`, {
-      method: "POST",
-      body: JSON.stringify({ watchStatus: "WATCHED" }),
-    });
-    state.activeVideo.watchStatus = "WATCHED";
-    showToast("Marked as watched");
+    await toggleWatched(state.activeVideo);
   });
   document.getElementById("theater-next-btn").addEventListener("click", () => {
     if (!state.activeVideo || !state.videoQueue.length) return;
@@ -1031,5 +1625,31 @@
     audioEl.currentTime = (Number(musicSeek.value) / 1000) * audioEl.duration;
   });
 
+  if (btnUpdatesTop) btnUpdatesTop.addEventListener("click", checkUpdatesNow);
+  if (updateBannerInstall) updateBannerInstall.addEventListener("click", installUpdateNow);
+  if (updateBannerDismiss) {
+    updateBannerDismiss.addEventListener("click", async () => {
+      const stamp = (state.host && state.host.updateInfo && state.host.updateInfo.releaseStamp) || "";
+      if (stamp) {
+        const res = await apiJson("/api/host/updates/prefs", {
+          method: "POST",
+          body: JSON.stringify({ dismissStamp: stamp }),
+        });
+        if (state.host) state.host.updateInfo = res;
+      }
+      renderUpdateBanner();
+    });
+  }
+
   refreshState();
+  setTimeout(async () => {
+    try {
+      const res = await apiJson("/api/host/updates");
+      if (state.host) {
+        state.host.updateInfo = res;
+        renderUpdateBanner();
+        if (state.view === "host") renderHostView();
+      }
+    } catch (_) {}
+  }, 3200);
 })();

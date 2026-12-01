@@ -6,4 +6,23 @@
     <string name="shortcut_library_long">Open Media Library</string>
     <string name="shortcut_favorites_short">Collections</string>
     <string name="shortcut_favorites_long">My Vault &amp; Favorites</string>
+    <string name="update_banner_title">Update %1$s available on GitHub</string>
+    <string name="update_banner_action">Download &amp; Install</string>
+    <string name="update_banner_view_action">View Update</string>
+    <string name="update_banner_dismiss">Dismiss update alert</string>
+    <string name="update_section_title">APP UPDATES (GITHUB RELEASES)</string>
+    <string name="update_auto_check_title">Auto-check GitHub Releases on launch</string>
+    <string name="update_auto_check_subtitle">Checks BIGBKOG/LootStream releases every 12 hours</string>
+    <string name="update_check_now">Check for Updates</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_download_install">Download &amp; Install APK</string>
+    <string name="update_downloading">Downloading update (%1$d%%)…</string>
+    <string name="update_ready_to_install">Update downloaded and ready to install</string>
+    <string name="update_install_now">Install Update APK</string>
+    <string name="update_allow_install_sources">Allow App Installs &amp; Continue</string>
+    <string name="update_permission_hint">Grant \"Install unknown apps\" permission once so LootStream can install APK updates directly.</string>
+    <string name="update_open_release">Open Release on GitHub</string>
+    <string name="update_view_releases">View All Releases</string>
+    <string name="update_up_to_date">You are up to date (v%1$s)</string>
+    <string name="update_direct_note">Downloads the official APK from GitHub Releases and launches Android\'s package installer.</string>
 </resources>

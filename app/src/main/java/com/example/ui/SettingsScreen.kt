@@ -247,7 +247,7 @@ fun SettingsScreen(
                         onRequestResyncDialog = { showResyncDialog = true },
                         onRequestClearLocalDialog = { showClearLocalDialog = true }
                     )
-                    SettingsCategory.ABOUT -> AboutSettingsCategoryContent()
+                    SettingsCategory.ABOUT -> AboutSettingsCategoryContent(viewModel = viewModel)
                 }
             }
         }

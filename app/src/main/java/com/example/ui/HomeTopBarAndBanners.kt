@@ -29,17 +29,27 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -50,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +73,7 @@ import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
+import com.example.data.remote.GitHubAppUpdateInfo
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
@@ -88,12 +100,19 @@ internal fun HomeTopBarChrome(
     isLowEndOptimization: Boolean,
     statusMessage: String?,
     errorMessage: String?,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
+    dismissedUpdateVersion: String = "",
     onOpenProfile: () -> Unit,
     onToggleSearch: () -> Unit,
     onFilterClick: () -> Unit,
     onAddMediaClick: () -> Unit,
     onDismissStatusBanner: () -> Unit,
-    onDismissErrorBanner: () -> Unit
+    onDismissErrorBanner: () -> Unit,
+    onDownloadAndInstallUpdate: (GitHubAppUpdateInfo) -> Unit = {},
+    onInstallReadyApk: () -> Unit = {},
+    onOpenUnknownSourcesSettings: () -> Unit = {},
+    onOpenUpdateRelease: (GitHubAppUpdateInfo) -> Unit = {},
+    onDismissUpdateBanner: (String) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     Column(
@@ -266,6 +285,178 @@ internal fun HomeTopBarChrome(
                         contentDescription = "Dismiss",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        val bannerUpdateRelease: GitHubAppUpdateInfo? = when (appUpdateState) {
+            is AppUpdateUiState.UpdateAvailable -> appUpdateState.release
+            is AppUpdateUiState.Downloading -> appUpdateState.release
+            is AppUpdateUiState.ReadyToInstall -> appUpdateState.release
+            is AppUpdateUiState.Error -> appUpdateState.release
+            else -> null
+        }
+        val showUpdateBanner = currentTab == MainTab.HOME &&
+            bannerUpdateRelease != null &&
+            bannerUpdateRelease.releaseTag != dismissedUpdateVersion
+
+        AnimatedVisibility(
+            visible = showUpdateBanner,
+            enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
+            exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
+        ) {
+            val update = bannerUpdateRelease ?: return@AnimatedVisibility
+            val downloadingState = appUpdateState as? AppUpdateUiState.Downloading
+            val readyState = appUpdateState as? AppUpdateUiState.ReadyToInstall
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                NeonGreen.copy(alpha = 0.14f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                            )
+                        )
+                    )
+                    .border(1.dp, NeonGreen.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 6.dp)
+                    .testTag("home_github_update_banner"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(NeonGreen.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                readyState != null -> Icons.Default.InstallMobile
+                                downloadingState != null -> Icons.Default.Download
+                                else -> Icons.Default.SystemUpdate
+                            },
+                            contentDescription = null,
+                            tint = NeonGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                downloadingState != null -> stringResource(
+                                    R.string.update_downloading,
+                                    downloadingState.progressPercent
+                                )
+                                readyState != null -> stringResource(R.string.update_ready_to_install)
+                                else -> stringResource(R.string.update_banner_title, update.releaseTag)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                readyState?.needsInstallPermission == true -> stringResource(R.string.update_permission_hint)
+                                downloadingState != null && downloadingState.totalMb > 0f -> String.format(
+                                    Locale.US,
+                                    "%.1f / %.1f MB",
+                                    downloadingState.downloadedMb,
+                                    downloadingState.totalMb
+                                )
+                                else -> stringResource(R.string.update_direct_note)
+                            },
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (downloadingState == null) {
+                        Button(
+                            onClick = {
+                                when {
+                                    readyState?.needsInstallPermission == true -> onOpenUnknownSourcesSettings()
+                                    readyState != null -> onInstallReadyApk()
+                                    update.hasApkAsset -> onDownloadAndInstallUpdate(update)
+                                    else -> onOpenUpdateRelease(update)
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                contentColor = Color(0xFF06121A)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(48.dp)
+                                .testTag("home_update_view_button")
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    readyState?.needsInstallPermission == true -> Icons.Default.Security
+                                    readyState != null -> Icons.Default.InstallMobile
+                                    update.hasApkAsset -> Icons.Default.Download
+                                    else -> Icons.Default.OpenInBrowser
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = when {
+                                    readyState?.needsInstallPermission == true -> stringResource(R.string.update_allow_install_sources)
+                                    readyState != null -> stringResource(R.string.update_install_now)
+                                    update.hasApkAsset -> stringResource(R.string.update_banner_action)
+                                    else -> stringResource(R.string.update_banner_view_action)
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { onDismissUpdateBanner(update.releaseTag) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .testTag("home_update_dismiss_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.update_banner_dismiss),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                if (downloadingState != null) {
+                    LinearProgressIndicator(
+                        progress = { (downloadingState.progressPercent.coerceIn(0, 100)) / 100f },
+                        color = NeonGreen,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 6.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
                     )
                 }
             }

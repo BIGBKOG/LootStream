@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,46 +11,69 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.remote.GitHubUpdateChecker
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.ui.AppUpdateUiState
+import com.example.ui.LootStreamViewModel
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGreen
+import java.text.DateFormat
+import java.util.Date
 
 private data class TechCreditEntry(
     val title: String,
@@ -61,9 +86,13 @@ private data class TechCreditEntry(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AboutSettingsCategoryContent() {
+fun AboutSettingsCategoryContent(viewModel: LootStreamViewModel) {
+    val context = LocalContext.current
     val s = LocalAppStrings.current
     val lang = LocalAppLanguage.current
+    val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
+    val appUpdateState by viewModel.appUpdateState.collectAsState()
+    val lastUpdateCheckMs by viewModel.lastUpdateCheckMs.collectAsState()
 
     SectionHeader(
         title = when (lang) {
@@ -167,6 +196,322 @@ fun AboutSettingsCategoryContent() {
                 AboutPillBadge(text = "LootStream PC Host", accentColor = MaterialTheme.colorScheme.primary)
                 AboutPillBadge(text = "Zero Ads / Private", accentColor = NeonCyan)
             }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    SectionHeader(
+        title = stringResource(R.string.update_section_title),
+        icon = Icons.Default.SystemUpdate
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    val isUpdateHighlight = appUpdateState is AppUpdateUiState.UpdateAvailable ||
+        appUpdateState is AppUpdateUiState.Downloading ||
+        appUpdateState is AppUpdateUiState.ReadyToInstall
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("about_github_updater_card"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isUpdateHighlight) NeonGreen.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val statusHeadline = when (val st = appUpdateState) {
+                        is AppUpdateUiState.Checking -> stringResource(R.string.update_checking)
+                        is AppUpdateUiState.UpdateAvailable -> stringResource(R.string.update_banner_title, st.release.releaseTag)
+                        is AppUpdateUiState.Downloading -> stringResource(R.string.update_downloading, st.progressPercent)
+                        is AppUpdateUiState.ReadyToInstall -> stringResource(R.string.update_ready_to_install)
+                        is AppUpdateUiState.UpToDate -> stringResource(R.string.update_up_to_date, st.currentVersion)
+                        is AppUpdateUiState.Error -> st.message
+                        AppUpdateUiState.Idle -> stringResource(R.string.update_up_to_date, BuildConfig.VERSION_NAME)
+                    }
+                    Text(
+                        text = statusHeadline,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            isUpdateHighlight -> NeonGreen
+                            appUpdateState is AppUpdateUiState.Error -> Color(0xFFEF4444)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    val checkedText = when (val st = appUpdateState) {
+                        is AppUpdateUiState.Downloading -> if (st.totalMb > 0f) {
+                            String.format(java.util.Locale.US, "%.1f / %.1f MB • %s", st.downloadedMb, st.totalMb, st.release.releaseTag)
+                        } else {
+                            "Downloading ${st.release.releaseTag}..."
+                        }
+                        else -> if (lastUpdateCheckMs > 0L) {
+                            val formattedTime = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                                .format(Date(lastUpdateCheckMs))
+                            "Last checked: $formattedTime • github.com/BIGBKOG/LootStream"
+                        } else {
+                            "github.com/BIGBKOG/LootStream"
+                        }
+                    }
+                    Text(
+                        text = checkedText,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                val badgeText = when (val st = appUpdateState) {
+                    is AppUpdateUiState.UpdateAvailable -> "UPDATE"
+                    is AppUpdateUiState.Downloading -> "${st.progressPercent}%"
+                    is AppUpdateUiState.ReadyToInstall -> "READY"
+                    is AppUpdateUiState.Checking -> "SYNC"
+                    is AppUpdateUiState.Error -> "ERROR"
+                    else -> "v${BuildConfig.VERSION_NAME}"
+                }
+                val badgeColor = when {
+                    isUpdateHighlight -> NeonGreen
+                    appUpdateState is AppUpdateUiState.Error -> Color(0xFFEF4444)
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                AboutPillBadge(text = badgeText, accentColor = badgeColor)
+            }
+
+            when (val st = appUpdateState) {
+                is AppUpdateUiState.Downloading -> {
+                    LinearProgressIndicator(
+                        progress = { (st.progressPercent.coerceIn(0, 100)) / 100f },
+                        color = NeonGreen,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                }
+
+                is AppUpdateUiState.ReadyToInstall -> {
+                    if (st.needsInstallPermission) {
+                        Text(
+                            text = stringResource(R.string.update_permission_hint),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(GitHubUpdateChecker.createUnknownSourcesSettingsIntent(context))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                contentColor = Color(0xFF06121A)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("allow_unknown_sources_button")
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.update_allow_install_sources), fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.launchPendingApkInstall() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                contentColor = Color(0xFF06121A)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("install_downloaded_apk_button")
+                        ) {
+                            Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.update_install_now), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                is AppUpdateUiState.UpdateAvailable -> {
+                    val rel = st.release
+                    if (rel.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = rel.releaseNotes,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (rel.hasApkAsset) {
+                        Button(
+                            onClick = { viewModel.downloadAndInstallUpdate(rel) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                contentColor = Color(0xFF06121A)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("download_install_apk_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("${stringResource(R.string.update_download_install)} (${rel.releaseTag})", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.releaseUrl)))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                contentColor = Color(0xFF06121A)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_update_release_button")
+                        ) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.update_open_release), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                is AppUpdateUiState.Error -> {
+                    val retryRelease = st.release
+                    if (retryRelease != null && retryRelease.hasApkAsset) {
+                        Button(
+                            onClick = { viewModel.downloadAndInstallUpdate(retryRelease) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                contentColor = Color(0xFF06121A)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("retry_download_apk_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.update_download_install), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                else -> Unit
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+
+            SimpleSettingSwitchRow(
+                title = stringResource(R.string.update_auto_check_title),
+                subtitle = stringResource(R.string.update_auto_check_subtitle),
+                checked = autoCheckUpdates,
+                switchModifier = Modifier.testTag("switch_auto_check_updates"),
+                onCheckedChange = { viewModel.setAutoCheckUpdates(it) }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { viewModel.checkForAppUpdates(manual = true) },
+                    enabled = appUpdateState !is AppUpdateUiState.Checking &&
+                        appUpdateState !is AppUpdateUiState.Downloading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("check_app_updates_button")
+                ) {
+                    if (appUpdateState is AppUpdateUiState.Checking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.update_check_now),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(GitHubUpdateChecker.RELEASES_PAGE_URL))
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("view_github_releases_button")
+                ) {
+                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.update_view_releases),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.update_direct_note),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 

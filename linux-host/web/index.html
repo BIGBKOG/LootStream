@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Navigation Sidebar -->
+    <!-- Floating Curved Navigation Sidebar -->
     <aside class="sidebar">
       <div class="brand-card">
         <div class="brand-logo">LS</div>
@@ -53,11 +53,11 @@
         <div class="connect-label">EASY WI-FI LOGIN CODE</div>
         <div class="sidebar-code-row">
           <div class="sidebar-code-val" id="sidebar-quick-code">------</div>
-          <button class="btn-outline btn-sm" id="btn-refresh-code" title="New 6-digit code">&#8635;</button>
+          <button class="btn-outline btn-pill btn-sm" id="btn-refresh-code" title="New 6-digit code">&#8635;</button>
         </div>
         <div class="connect-label" style="margin-top:4px;">ANDROID LAN URL</div>
         <div class="connect-url" id="sidebar-lan-url">http://127.0.0.1:8765</div>
-        <button class="btn-secondary btn-sm" id="btn-copy-lan">Copy URL</button>
+        <button class="btn-secondary btn-pill btn-sm" id="btn-copy-lan">Copy URL</button>
       </div>
     </aside>
 
@@ -69,15 +69,32 @@
           <input
             type="search"
             id="search-input"
-            placeholder="Search movies, TV shows, episodes, music tracks..."
+            placeholder="Search movies, shows, cast, directors, genres, tracks..."
             autocomplete="off"
           />
         </div>
         <div class="topbar-actions">
-          <button class="btn-outline" id="btn-rescan">&#8635; Rescan Library</button>
-          <button class="btn-primary" id="btn-quick-add-folder">+ Add Folder</button>
+          <button class="btn-outline btn-pill" id="btn-updates-top" title="Check GitHub Releases for updates">&#8679; Updates</button>
+          <button class="btn-outline btn-pill" id="btn-enrich-top" title="Auto-fetch posters &amp; plot info">&#10024; Match Metadata</button>
+          <button class="btn-outline btn-pill" id="btn-rescan">&#8635; Rescan</button>
+          <button class="btn-primary btn-pill" id="btn-quick-add-folder">+ Add Folder</button>
         </div>
       </header>
+
+      <div class="update-banner hidden" id="update-banner">
+        <div class="update-banner-left">
+          <span class="update-badge-dot"></span>
+          <div>
+            <div class="update-banner-title" id="update-banner-title">GitHub Update Available</div>
+            <div class="update-banner-sub" id="update-banner-sub">A newer LootStream Host build is ready on GitHub Releases.</div>
+          </div>
+        </div>
+        <div class="update-banner-actions">
+          <button class="btn-success btn-pill btn-sm" id="update-banner-install">&#8679; Download &amp; Install</button>
+          <a class="btn-outline btn-pill btn-sm" id="update-banner-notes" href="https://github.com/BIGBKOG/LootStream/releases" target="_blank" rel="noopener">View Notes</a>
+          <button class="btn-outline btn-pill btn-sm" id="update-banner-dismiss">Dismiss</button>
+        </div>
+      </div>
 
       <main class="view-container" id="view-container">
         <!-- Populated dynamically by app.js -->
@@ -85,7 +102,7 @@
     </div>
   </div>
 
-  <!-- Persistent Bottom Music Player Dock -->
+  <!-- Persistent Floating Curved Music Player Dock -->
   <div class="music-dock hidden" id="music-dock">
     <div class="music-dock-left">
       <div class="music-art" id="music-dock-art">&#9835;</div>
@@ -122,8 +139,8 @@
         <div class="theater-subtitle" id="theater-subtitle">Linux Host Direct Stream</div>
       </div>
       <div class="theater-actions">
-        <button class="btn-outline btn-sm" id="theater-fav-btn">&#9734; Favorite</button>
-        <button class="btn-outline btn-sm" id="theater-watched-btn">&#10003; Mark Watched</button>
+        <button class="btn-outline btn-pill btn-sm" id="theater-fav-btn">&#9734; Favorite</button>
+        <button class="btn-outline btn-pill btn-sm" id="theater-watched-btn">&#10003; Mark Watched</button>
         <select id="theater-speed" class="speed-select" title="Playback Speed">
           <option value="0.75">0.75x</option>
           <option value="1" selected>1.0x</option>
@@ -131,18 +148,161 @@
           <option value="1.5">1.5x</option>
           <option value="2">2.0x</option>
         </select>
-        <button class="btn-outline btn-sm" id="theater-fit-btn">Fit</button>
-        <button class="btn-outline btn-sm" id="theater-next-btn">Next &#9197;</button>
-        <button class="btn-danger btn-sm" id="theater-close-btn">&#10005; Close</button>
+        <button class="btn-outline btn-pill btn-sm" id="theater-fit-btn">Fit</button>
+        <button class="btn-outline btn-pill btn-sm" id="theater-next-btn">Next &#9197;</button>
+        <button class="btn-danger btn-pill btn-sm" id="theater-close-btn">&#10005; Close</button>
       </div>
     </div>
     <div class="theater-stage">
       <video id="video-player" controls playsinline autoplay></video>
     </div>
     <div class="theater-footer">
-      <button class="btn-secondary btn-sm" id="theater-rew-btn">-10s</button>
-      <button class="btn-secondary btn-sm" id="theater-fwd-btn">+10s</button>
+      <button class="btn-secondary btn-pill btn-sm" id="theater-rew-btn">-10s</button>
+      <button class="btn-secondary btn-pill btn-sm" id="theater-fwd-btn">+10s</button>
       <span class="theater-sync-status" id="theater-sync-status">Watch progress auto-syncs with Android</span>
+    </div>
+  </div>
+
+  <!-- Movie / TV Detail Sheet Modal -->
+  <div class="modal-backdrop hidden" id="detail-modal">
+    <div class="modal-card modal-detail">
+      <div class="detail-hero" id="detail-hero">
+        <img id="detail-backdrop-img" class="hidden" alt="" />
+        <div class="detail-hero-scrim"></div>
+        <button class="modal-close-circle" id="detail-modal-close" title="Close">&#10005;</button>
+      </div>
+      <div class="detail-body">
+        <div class="detail-top-row">
+          <div class="detail-poster-wrap" id="detail-poster-wrap">
+            <img id="detail-poster-img" class="hidden" alt="" />
+            <div class="detail-poster-fallback" id="detail-poster-fallback">&#127909;</div>
+          </div>
+          <div class="detail-head-info">
+            <div class="detail-badges" id="detail-badges"></div>
+            <h2 class="detail-title" id="detail-title">Title</h2>
+            <div class="detail-meta-line" id="detail-meta-line"></div>
+            <div class="detail-director" id="detail-director"></div>
+            <div class="detail-action-row">
+              <button class="btn-primary btn-pill" id="detail-play-btn">&#9654; Play</button>
+              <button class="btn-outline btn-pill btn-sm" id="detail-fav-btn">&#9734; Favorite</button>
+              <button class="btn-outline btn-pill btn-sm" id="detail-watched-btn">&#10003; Watched</button>
+              <button class="btn-secondary btn-pill btn-sm" id="detail-fix-match-btn">&#9998; Fix Match / Edit</button>
+              <button class="btn-outline btn-pill btn-sm" id="detail-auto-pick-btn">&#10024; Re-Pick Auto</button>
+            </div>
+          </div>
+        </div>
+        <div class="detail-chips" id="detail-genres"></div>
+        <div class="detail-section">
+          <h4>Plot Summary</h4>
+          <p id="detail-overview"></p>
+        </div>
+        <div class="detail-section hidden" id="detail-cast-section">
+          <h4>Cast</h4>
+          <div class="detail-chips" id="detail-cast"></div>
+        </div>
+        <div class="detail-footnote" id="detail-footnote"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fix Match & Edit Metadata Modal -->
+  <div class="modal-backdrop hidden" id="metadata-modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3>Fix Match &amp; Edit Metadata</h3>
+          <div class="modal-sub" id="meta-modal-subtitle">Search TMDb/OMDb or customize details</div>
+        </div>
+        <button class="icon-btn" id="metadata-modal-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="pill-tabs">
+          <button class="pill-tab active" data-meta-tab="search" id="meta-tab-search-btn">&#128269; Search &amp; Pick Match</button>
+          <button class="pill-tab" data-meta-tab="manual" id="meta-tab-manual-btn">&#9998; Manual Edit</button>
+        </div>
+
+        <!-- Tab 1: Search TMDb / OMDb -->
+        <div id="meta-pane-search" class="meta-pane">
+          <div class="meta-search-grid">
+            <div class="field-group" style="flex:2;min-width:180px">
+              <label>Movie or Show Title</label>
+              <input type="text" id="meta-search-title" placeholder="e.g. Inception" />
+            </div>
+            <div class="field-group" style="width:96px">
+              <label>Year</label>
+              <input type="text" id="meta-search-year" placeholder="2010" />
+            </div>
+            <div class="field-group" style="width:128px">
+              <label>Category</label>
+              <select id="meta-search-type">
+                <option value="movie">Movie</option>
+                <option value="tv">TV Show</option>
+              </select>
+            </div>
+            <div class="field-group" style="width:130px">
+              <label>IMDb ID (opt.)</label>
+              <input type="text" id="meta-search-imdb" placeholder="tt1375666" />
+            </div>
+          </div>
+          <div class="meta-search-actions">
+            <button class="btn-primary btn-pill" id="meta-run-search-btn">&#128269; Find Matches</button>
+            <button class="btn-outline btn-pill btn-sm" id="meta-reset-auto-btn">&#8635; Reset Override &amp; Auto-Pick</button>
+          </div>
+          <div id="meta-search-status" class="meta-status-text">Enter title or IMDb ID to browse TMDb/OMDb matches.</div>
+          <div id="meta-candidate-list" class="candidate-list"></div>
+        </div>
+
+        <!-- Tab 2: Manual Metadata Editor -->
+        <div id="meta-pane-manual" class="meta-pane hidden">
+          <div class="meta-manual-grid">
+            <div class="field-group" style="grid-column:span 2">
+              <label>Title</label>
+              <input type="text" id="meta-edit-title" />
+            </div>
+            <div class="field-group">
+              <label>Release Year</label>
+              <input type="text" id="meta-edit-year" placeholder="e.g. 2024" />
+            </div>
+            <div class="field-group">
+              <label>Media Type</label>
+              <select id="meta-edit-type">
+                <option value="MOVIE">Movie</option>
+                <option value="SERIES">TV Series</option>
+                <option value="EPISODE">TV Episode</option>
+                <option value="VIDEO">Video</option>
+              </select>
+            </div>
+            <div class="field-group" style="grid-column:span 2">
+              <label>Poster Image URL</label>
+              <input type="text" id="meta-edit-poster" placeholder="https://image.tmdb.org/..." />
+            </div>
+            <div class="field-group">
+              <label>Director / Creator</label>
+              <input type="text" id="meta-edit-director" />
+            </div>
+            <div class="field-group">
+              <label>Rating (0 - 10)</label>
+              <input type="text" id="meta-edit-rating" placeholder="e.g. 8.4" />
+            </div>
+            <div class="field-group" style="grid-column:span 2">
+              <label>Genres (comma-separated)</label>
+              <input type="text" id="meta-edit-genres" placeholder="Sci-Fi, Action, Thriller" />
+            </div>
+            <div class="field-group" style="grid-column:span 2">
+              <label>Cast (comma-separated)</label>
+              <input type="text" id="meta-edit-cast" placeholder="Actor One, Actor Two, Actor Three" />
+            </div>
+            <div class="field-group" style="grid-column:span 2">
+              <label>Plot Summary</label>
+              <textarea id="meta-edit-overview" rows="4" placeholder="Enter movie or show synopsis..."></textarea>
+            </div>
+          </div>
+          <div class="meta-search-actions">
+            <button class="btn-primary btn-pill" id="meta-save-manual-btn">Save Metadata Changes</button>
+            <button class="btn-outline btn-pill btn-sm" id="meta-manual-reset-btn">Reset to Auto Match</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -156,11 +316,11 @@
       <div class="modal-body">
         <div class="folder-path-row">
           <input type="text" id="folder-manual-input" placeholder="/home/user/Videos" />
-          <button class="btn-primary btn-sm" id="btn-add-current-dir">Add This Path</button>
-          <button class="btn-outline btn-sm" id="btn-native-picker">OS Picker</button>
+          <button class="btn-primary btn-pill btn-sm" id="btn-add-current-dir">Add Path</button>
+          <button class="btn-outline btn-pill btn-sm" id="btn-native-picker">OS Picker</button>
         </div>
         <div class="dir-breadcrumb">
-          <button class="btn-outline btn-sm" id="btn-dir-up">&#8593; Up</button>
+          <button class="btn-outline btn-pill btn-sm" id="btn-dir-up">&#8593; Up</button>
           <span id="dir-current-label">/home</span>
         </div>
         <div class="dir-list" id="dir-list"></div>
