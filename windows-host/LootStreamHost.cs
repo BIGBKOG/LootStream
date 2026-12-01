@@ -20,8 +20,8 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace LootStreamHost
 {
@@ -73,6 +73,11 @@ namespace LootStreamHost
         public long LastUpdateCheckAt { get; set; }
         public string InstalledUpdateStamp { get; set; }
         public string DismissedUpdateStamp { get; set; }
+        public bool UseHttps { get; set; }
+        public string HttpsCertThumbprint { get; set; }
+        public bool? UdpDiscoveryEnabled { get; set; }
+        public bool? AutoWebFallbackOnDecodeFail { get; set; }
+        public bool? PreferWebTheaterPlayer { get; set; }
 
         public HostState()
         {
@@ -89,6 +94,11 @@ namespace LootStreamHost
             LastUpdateCheckAt = 0;
             InstalledUpdateStamp = "";
             DismissedUpdateStamp = "";
+            UseHttps = false;
+            HttpsCertThumbprint = "";
+            UdpDiscoveryEnabled = true;
+            AutoWebFallbackOnDecodeFail = true;
+            PreferWebTheaterPlayer = false;
         }
     }
 
@@ -144,7 +154,7 @@ namespace LootStreamHost
 
     public static class SelfInstaller
     {
-        public const string AppVersion = "1.1.0";
+        public const string AppVersion = "1.2.0";
         public const string AppDisplayName = "LootStream Host";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LootStreamHost";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -581,7 +591,7 @@ namespace LootStreamHost
             }
         }
 
-        private static void SetLaunchOnStartup(bool enable, string exePath)
+        public static void SetLaunchOnStartup(bool enable, string exePath)
         {
             try
             {
@@ -599,6 +609,23 @@ namespace LootStreamHost
                 }
             }
             catch { }
+        }
+
+        public static bool IsLaunchOnStartupEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunRegKey, false))
+                {
+                    if (key == null) return false;
+                    object val = key.GetValue(RunValueName, null);
+                    return val != null && !string.IsNullOrEmpty(val.ToString());
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void RegisterUninstallEntry(string exePath, string installDir)
@@ -658,7 +685,8 @@ namespace LootStreamHost
                     "netsh advfirewall firewall add rule name=\"LootStream Host (TCP {0})\" dir=in action=allow protocol=TCP localport={0} & " +
                     "netsh advfirewall firewall delete rule name=\"LootStream Host Discovery (UDP 8766)\" >nul 2>&1 & " +
                     "netsh advfirewall firewall add rule name=\"LootStream Host Discovery (UDP 8766)\" dir=in action=allow protocol=UDP localport=8766 & " +
-                    "netsh http add urlacl url=http://+:{0}/ sddl=D:(A;;GX;;;WD) >nul 2>&1",
+                    "netsh http add urlacl url=http://+:{0}/ sddl=D:(A;;GX;;;WD) >nul 2>&1 & " +
+                    "netsh http add urlacl url=https://+:{0}/ sddl=D:(A;;GX;;;WD) >nul 2>&1",
                     port
                 );
                 Process p = Process.Start(new ProcessStartInfo
@@ -670,11 +698,79 @@ namespace LootStreamHost
                     CreateNoWindow = true,
                     UseShellExecute = true
                 });
-                if (p != null) p.WaitForExit(6000);
+                if (p != null) p.WaitForExit(8000);
             }
             catch
             {
                 // User may decline UAC prompt; local playback and existing bindings still function.
+            }
+        }
+
+        public static bool GenerateAndBindSelfSignedHttpsCert(int port, string existingThumbprint, out string thumbprint, out string message)
+        {
+            thumbprint = (existingThumbprint ?? "").Trim();
+            message = "";
+            string outFile = Path.Combine(Path.GetTempPath(), "lootstream-tls-" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                string safeHash = Regex.Replace(thumbprint, @"[^0-9A-Fa-f]", "");
+                string ps =
+                    "$ErrorActionPreference = 'Stop'; " +
+                    "$tp = '" + safeHash + "'; " +
+                    "if ([string]::IsNullOrWhiteSpace($tp) -or -not (Test-Path ('Cert:\\LocalMachine\\My\\' + $tp))) { " +
+                    "  $dns = @('localhost', '127.0.0.1', $env:COMPUTERNAME); " +
+                    "  try { " +
+                    "    $ips = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | " +
+                    "      Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' } | " +
+                    "      ForEach-Object { $_.GetIPProperties().UnicastAddresses } | " +
+                    "      Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | " +
+                    "      ForEach-Object { $_.Address.ToString() }; " +
+                    "    foreach ($ip in $ips) { if ($dns -notcontains $ip) { $dns += $ip } } " +
+                    "  } catch {} ; " +
+                    "  $cert = New-SelfSignedCertificate -DnsName $dns -CertStoreLocation 'Cert:\\LocalMachine\\My' -FriendlyName 'LootStream Host TLS' -NotAfter (Get-Date).AddYears(3); " +
+                    "  $tp = $cert.Thumbprint; " +
+                    "} ; " +
+                    "netsh http delete sslcert ipport=0.0.0.0:" + port + " | Out-Null; " +
+                    "netsh http add sslcert ipport=0.0.0.0:" + port + " certhash=$tp appid='{8B94D055-351F-4484-9B19-6F7B0D6A7B11}' | Out-Null; " +
+                    "netsh http add urlacl url=https://+:" + port + "/ sddl='D:(A;;GX;;;WD)' | Out-Null; " +
+                    "netsh advfirewall firewall add rule name='LootStream Host (TCP " + port + ")' dir=in action=allow protocol=TCP localport=" + port + " | Out-Null; " +
+                    "[System.IO.File]::WriteAllText('" + EscapePs(outFile) + "', $tp);";
+
+                string encodedCmd = Convert.ToBase64String(Encoding.Unicode.GetBytes(ps));
+                Process p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encodedCmd,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    CreateNoWindow = true,
+                    UseShellExecute = true
+                });
+                if (p == null)
+                {
+                    message = "Could not launch PowerShell to configure HTTPS.";
+                    return false;
+                }
+                p.WaitForExit(20000);
+                if (File.Exists(outFile))
+                {
+                    string readTp = File.ReadAllText(outFile, Encoding.UTF8).Trim();
+                    try { File.Delete(outFile); } catch { }
+                    if (!string.IsNullOrEmpty(readTp))
+                    {
+                        thumbprint = readTp;
+                        message = "Configured self-signed HTTPS certificate and bound port " + port + ".";
+                        return true;
+                    }
+                }
+                message = "HTTPS setup did not complete (administrator prompt may have been cancelled or PowerShell New-SelfSignedCertificate unavailable).";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(outFile)) File.Delete(outFile); } catch { }
+                message = "HTTPS certificate setup cancelled or failed: " + ex.Message;
+                return false;
             }
         }
     }
@@ -714,14 +810,14 @@ namespace LootStreamHost
 
         private void BuildUi()
         {
-            Color bg = Color.FromArgb(19, 36, 82);
-            Color surface = Color.FromArgb(24, 42, 90);
-            Color surfaceVar = Color.FromArgb(34, 58, 116);
-            Color cyan = Color.FromArgb(0, 229, 255);
-            Color green = Color.FromArgb(0, 255, 135);
-            Color purple = Color.FromArgb(176, 102, 255);
-            Color textPrimary = Color.FromArgb(248, 250, 252);
-            Color textSecondary = Color.FromArgb(175, 192, 220);
+            Color bg = Color.FromArgb(8, 12, 21);
+            Color surface = Color.FromArgb(17, 24, 41);
+            Color surfaceVar = Color.FromArgb(24, 34, 56);
+            Color cyan = Color.FromArgb(0, 216, 255);
+            Color green = Color.FromArgb(16, 245, 158);
+            Color purple = Color.FromArgb(167, 139, 250);
+            Color textPrimary = Color.FromArgb(241, 245, 249);
+            Color textSecondary = Color.FromArgb(148, 163, 184);
 
             bool isUpdate = SelfInstaller.IsAlreadyInstalled();
 
@@ -1086,10 +1182,10 @@ namespace LootStreamHost
 
         public UninstallForm()
         {
-            Color bg = Color.FromArgb(19, 36, 82);
-            Color surfaceVar = Color.FromArgb(34, 58, 116);
-            Color textPrimary = Color.FromArgb(248, 250, 252);
-            Color textSecondary = Color.FromArgb(175, 192, 220);
+            Color bg = Color.FromArgb(8, 12, 21);
+            Color surfaceVar = Color.FromArgb(24, 34, 56);
+            Color textPrimary = Color.FromArgb(241, 245, 249);
+            Color textSecondary = Color.FromArgb(148, 163, 184);
 
             this.Text = "Uninstall LootStream Host";
             this.Size = new Size(440, 230);
@@ -1246,17 +1342,21 @@ namespace LootStreamHost
         public Color GradientBottomColor { get; set; }
         public Color TopAccentColor { get; set; }
         public int TopAccentHeight { get; set; }
+        public Color LeftAccentColor { get; set; }
+        public int LeftAccentWidth { get; set; }
 
         public RoundedPanel()
         {
-            CornerRadius = 18;
-            BorderColor = Color.FromArgb(44, 62, 98);
+            CornerRadius = 14;
+            BorderColor = Color.FromArgb(34, 48, 77);
             BorderWidth = 1;
             ClipToRoundedRegion = false;
             GradientTopColor = Color.Transparent;
             GradientBottomColor = Color.Transparent;
             TopAccentColor = Color.Transparent;
-            TopAccentHeight = 3;
+            TopAccentHeight = 0;
+            LeftAccentColor = Color.Transparent;
+            LeftAccentWidth = 0;
             this.DoubleBuffered = true;
             this.ResizeRedraw = true;
         }
@@ -1278,8 +1378,8 @@ namespace LootStreamHost
             }
             else
             {
-                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(13, 21, 42);
-                if (parentBg == Color.Transparent) parentBg = Color.FromArgb(19, 28, 50);
+                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(8, 12, 21);
+                if (parentBg == Color.Transparent) parentBg = Color.FromArgb(11, 16, 28);
                 using (SolidBrush outerBrush = new SolidBrush(parentBg))
                 {
                     e.Graphics.FillRectangle(outerBrush, this.ClientRectangle);
@@ -1313,11 +1413,18 @@ namespace LootStreamHost
                     {
                         e.Graphics.FillRectangle(accentBr, 0, 0, this.Width, TopAccentHeight);
                     }
-                    using (Pen sheenPen = new Pen(Color.FromArgb(30, 255, 255, 255), 1f))
-                    {
-                        e.Graphics.DrawLine(sheenPen, 0, TopAccentHeight, this.Width, TopAccentHeight);
-                    }
                     e.Graphics.Restore(saved);
+                }
+
+                if (LeftAccentColor != Color.Transparent && LeftAccentWidth > 0)
+                {
+                    GraphicsState savedL = e.Graphics.Save();
+                    e.Graphics.SetClip(path);
+                    using (SolidBrush leftBr = new SolidBrush(LeftAccentColor))
+                    {
+                        e.Graphics.FillRectangle(leftBr, 0, 0, LeftAccentWidth, this.Height);
+                    }
+                    e.Graphics.Restore(savedL);
                 }
 
                 if (BorderWidth > 0 && BorderColor != Color.Transparent)
@@ -1341,15 +1448,19 @@ namespace LootStreamHost
         public Color GradientStartColor { get; set; }
         public Color GradientEndColor { get; set; }
         public float BorderThickness { get; set; }
+        public string LeftGlyph { get; set; }
+        public Color LeftIndicatorColor { get; set; }
 
         public CyberPillButton()
         {
-            CornerRadius = 16;
+            CornerRadius = 12;
             PillBorderColor = Color.Transparent;
             LeftAlignedText = false;
             GradientStartColor = Color.Transparent;
             GradientEndColor = Color.Transparent;
-            BorderThickness = 1.2f;
+            BorderThickness = 1.0f;
+            LeftGlyph = "";
+            LeftIndicatorColor = Color.Transparent;
             this.FlatStyle = FlatStyle.Flat;
             this.FlatAppearance.BorderSize = 0;
             this.Cursor = Cursors.Hand;
@@ -1398,8 +1509,8 @@ namespace LootStreamHost
             }
             else
             {
-                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(19, 28, 50);
-                if (parentBg == Color.Transparent) parentBg = Color.FromArgb(19, 28, 50);
+                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(11, 16, 28);
+                if (parentBg == Color.Transparent) parentBg = Color.FromArgb(11, 16, 28);
                 using (SolidBrush parentBr = new SolidBrush(parentBg))
                 {
                     g.FillRectangle(parentBr, this.ClientRectangle);
@@ -1410,10 +1521,11 @@ namespace LootStreamHost
             Rectangle rect = new Rectangle(0, 0, Math.Max(2, this.Width - 1), Math.Max(2, this.Height - 1));
             using (GraphicsPath path = CyberShape.CreateRoundedRect(rect, CornerRadius))
             {
-                if (GradientStartColor != Color.Transparent && GradientEndColor != Color.Transparent)
+                if (GradientStartColor != Color.Transparent && GradientStartColor != Color.Empty &&
+                    GradientEndColor != Color.Transparent && GradientEndColor != Color.Empty)
                 {
-                    Color gStart = (_isHovered && this.Enabled) ? BrightenColor(GradientStartColor, 20) : GradientStartColor;
-                    Color gEnd = (_isHovered && this.Enabled) ? BrightenColor(GradientEndColor, 20) : GradientEndColor;
+                    Color gStart = (_isHovered && this.Enabled) ? BrightenColor(GradientStartColor, 18) : GradientStartColor;
+                    Color gEnd = (_isHovered && this.Enabled) ? BrightenColor(GradientEndColor, 18) : GradientEndColor;
                     using (LinearGradientBrush grad = new LinearGradientBrush(rect, gStart, gEnd, LinearGradientMode.Horizontal))
                     {
                         g.FillPath(grad, path);
@@ -1424,7 +1536,7 @@ namespace LootStreamHost
                     Color fill = this.BackColor;
                     if (_isHovered && this.Enabled)
                     {
-                        fill = BrightenColor(fill, 20);
+                        fill = BrightenColor(fill, 14);
                     }
                     using (SolidBrush br = new SolidBrush(fill))
                     {
@@ -1432,43 +1544,493 @@ namespace LootStreamHost
                     }
                 }
 
-                GraphicsState saved = g.Save();
-                g.SetClip(path);
-                using (SolidBrush topGlow = new SolidBrush(Color.FromArgb(20, 255, 255, 255)))
+                if (LeftIndicatorColor != Color.Transparent && LeftIndicatorColor != Color.Empty)
                 {
-                    g.FillRectangle(topGlow, 0, 0, this.Width, Math.Max(2, this.Height / 2));
+                    GraphicsState savedInd = g.Save();
+                    g.SetClip(path);
+                    using (SolidBrush indBr = new SolidBrush(LeftIndicatorColor))
+                    {
+                        g.FillRectangle(indBr, 0, 6, 3, Math.Max(4, this.Height - 12));
+                    }
+                    g.Restore(savedInd);
                 }
-                g.Restore(saved);
 
-                if (PillBorderColor != Color.Transparent)
+                if (PillBorderColor != Color.Transparent && PillBorderColor != Color.Empty)
                 {
-                    float w = (_isHovered && this.Enabled) ? Math.Max(1.8f, BorderThickness) : BorderThickness;
-                    using (Pen pen = new Pen(PillBorderColor, w))
+                    float w = (_isHovered && this.Enabled) ? Math.Max(1.4f, BorderThickness) : BorderThickness;
+                    Color bc = (_isHovered && this.Enabled) ? BrightenColor(PillBorderColor, 26) : PillBorderColor;
+                    using (Pen pen = new Pen(bc, w))
                     {
                         g.DrawPath(pen, path);
                     }
                 }
                 else if (_isHovered && this.Enabled)
                 {
-                    using (Pen hoverPen = new Pen(Color.FromArgb(130, 0, 229, 255), 1.3f))
+                    using (Pen hoverPen = new Pen(Color.FromArgb(72, 0, 216, 255), 1.0f))
                     {
                         g.DrawPath(hoverPen, path);
                     }
                 }
             }
 
+            bool hasGlyph = !string.IsNullOrEmpty(LeftGlyph);
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
             Rectangle textRect = this.ClientRectangle;
             if (LeftAlignedText)
             {
                 flags |= TextFormatFlags.Left;
-                textRect = new Rectangle(14, 0, Math.Max(10, this.Width - 22), this.Height);
+                if (hasGlyph)
+                {
+                    float gs = 15f;
+                    float gy = (this.Height - gs) / 2f;
+                    CyberUiAssets.DrawVectorGlyph(g, LeftGlyph, new RectangleF(14f, gy, gs, gs), this.ForeColor);
+                    textRect = new Rectangle(37, 0, Math.Max(10, this.Width - 45), this.Height);
+                }
+                else
+                {
+                    textRect = new Rectangle(14, 0, Math.Max(10, this.Width - 22), this.Height);
+                }
             }
             else
             {
-                flags |= TextFormatFlags.HorizontalCenter;
+                if (hasGlyph)
+                {
+                    Size measured = TextRenderer.MeasureText(this.Text ?? "", this.Font);
+                    float gs = 13f;
+                    float totalW = gs + 6f + measured.Width;
+                    float startX = Math.Max(8f, (this.Width - totalW) / 2f);
+                    float gy = (this.Height - gs) / 2f;
+                    CyberUiAssets.DrawVectorGlyph(g, LeftGlyph, new RectangleF(startX, gy, gs, gs), this.ForeColor);
+                    flags |= TextFormatFlags.Left;
+                    textRect = new Rectangle((int)(startX + gs + 5f), 0, Math.Max(10, this.Width - (int)(startX + gs + 9f)), this.Height);
+                }
+                else
+                {
+                    flags |= TextFormatFlags.HorizontalCenter;
+                }
             }
-            TextRenderer.DrawText(g, this.Text ?? "", this.Font, textRect, this.ForeColor, flags);
+            TextRenderer.DrawText(g, (this.Text ?? "").TrimStart(), this.Font, textRect, this.ForeColor, flags);
+        }
+    }
+
+    internal sealed class CinemaSlider : Control
+    {
+        private int _minimum = 0;
+        private int _maximum = 100;
+        private int _value = 0;
+        private bool _isDragging = false;
+        private bool _isHovered = false;
+
+        public int Minimum
+        {
+            get { return _minimum; }
+            set { _minimum = value; if (_maximum < _minimum) _maximum = _minimum; if (_value < _minimum) _value = _minimum; Invalidate(); }
+        }
+
+        public int Maximum
+        {
+            get { return _maximum; }
+            set { _maximum = Math.Max(_minimum + 1, value); if (_value > _maximum) _value = _maximum; Invalidate(); }
+        }
+
+        public int Value
+        {
+            get { return _value; }
+            set
+            {
+                int clamped = Math.Max(_minimum, Math.Min(_maximum, value));
+                if (_value != clamped)
+                {
+                    _value = clamped;
+                    Invalidate();
+                }
+            }
+        }
+
+        public Color TrackBackColor { get; set; }
+        public Color FillStartColor { get; set; }
+        public Color FillEndColor { get; set; }
+        public Color ThumbColor { get; set; }
+
+        public event EventHandler Scroll;
+
+        public CinemaSlider()
+        {
+            TrackBackColor = Color.FromArgb(30, 41, 64);
+            FillStartColor = Color.FromArgb(0, 216, 255);
+            FillEndColor = Color.FromArgb(16, 245, 158);
+            ThumbColor = Color.FromArgb(241, 245, 249);
+            this.Cursor = Cursors.Hand;
+            this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        private void UpdateValueFromPoint(int mouseX, bool raiseScroll)
+        {
+            int pad = 9;
+            int trackW = Math.Max(10, this.Width - pad * 2);
+            double ratio = (double)(mouseX - pad) / (double)trackW;
+            ratio = Math.Max(0.0, Math.Min(1.0, ratio));
+            int nextVal = _minimum + (int)Math.Round(ratio * (_maximum - _minimum));
+            if (nextVal != _value)
+            {
+                _value = nextVal;
+                Invalidate();
+            }
+            if (raiseScroll && Scroll != null)
+            {
+                Scroll(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _isHovered = true;
+            base.OnMouseEnter(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _isHovered = false;
+            base.OnMouseLeave(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                _isDragging = true;
+                this.Capture = true;
+                UpdateValueFromPoint(e.X, true);
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (_isDragging)
+            {
+                UpdateValueFromPoint(e.X, true);
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (_isDragging)
+            {
+                _isDragging = false;
+                this.Capture = false;
+                UpdateValueFromPoint(e.X, true);
+            }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Color bg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(11, 16, 28);
+            if (bg == Color.Transparent) bg = Color.FromArgb(11, 16, 28);
+            using (SolidBrush bgBr = new SolidBrush(bg))
+            {
+                g.FillRectangle(bgBr, this.ClientRectangle);
+            }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int pad = 9;
+            int trackH = (_isHovered || _isDragging) ? 6 : 5;
+            int cy = this.Height / 2;
+            int trackW = Math.Max(10, this.Width - pad * 2);
+            Rectangle trackRect = new Rectangle(pad, cy - trackH / 2, trackW, trackH);
+
+            using (GraphicsPath bgPath = CyberShape.CreateRoundedRect(trackRect, trackH / 2))
+            using (SolidBrush trackBr = new SolidBrush(TrackBackColor))
+            {
+                g.FillPath(trackBr, bgPath);
+            }
+
+            double ratio = _maximum > _minimum ? (double)(_value - _minimum) / (double)(_maximum - _minimum) : 0.0;
+            ratio = Math.Max(0.0, Math.Min(1.0, ratio));
+            int fillW = (int)Math.Round(trackW * ratio);
+            if (fillW >= 3)
+            {
+                Rectangle fillRect = new Rectangle(pad, cy - trackH / 2, fillW, trackH);
+                using (GraphicsPath fillPath = CyberShape.CreateRoundedRect(fillRect, trackH / 2))
+                using (LinearGradientBrush fillBr = new LinearGradientBrush(
+                    new Rectangle(pad, cy - trackH / 2, Math.Max(8, trackW), trackH),
+                    FillStartColor,
+                    FillEndColor,
+                    LinearGradientMode.Horizontal))
+                {
+                    g.FillPath(fillBr, fillPath);
+                }
+            }
+
+            float thumbR = (_isHovered || _isDragging) ? 7.0f : 5.0f;
+            float thumbX = pad + fillW;
+            if (_isHovered || _isDragging)
+            {
+                using (SolidBrush haloBr = new SolidBrush(Color.FromArgb(64, FillStartColor)))
+                {
+                    g.FillEllipse(haloBr, thumbX - thumbR - 3f, cy - thumbR - 3f, (thumbR + 3f) * 2f, (thumbR + 3f) * 2f);
+                }
+            }
+            using (SolidBrush thumbBr = new SolidBrush(ThumbColor))
+            {
+                g.FillEllipse(thumbBr, thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f);
+            }
+        }
+    }
+
+    internal sealed class CinemaPosterCanvas : Control
+    {
+        private Image _coverImg;
+        private bool _isHovered;
+
+        public Color AccentColor { get; set; }
+        public string CategoryKind { get; set; }
+        public string BadgeTopLeft { get; set; }
+        public Color BadgeTopLeftColor { get; set; }
+        public string BadgeTopRight { get; set; }
+        public Color BadgeTopRightBack { get; set; }
+        public Color BadgeTopRightFore { get; set; }
+        public bool IsWatchedDot { get; set; }
+        public bool IsFavoriteBadge { get; set; }
+        public double ProgressRatio { get; set; }
+        public string FallbackSubLabel { get; set; }
+
+        public CinemaPosterCanvas()
+        {
+            AccentColor = Color.FromArgb(0, 216, 255);
+            CategoryKind = "movie";
+            BadgeTopLeft = "";
+            BadgeTopLeftColor = Color.FromArgb(251, 191, 36);
+            BadgeTopRight = "";
+            BadgeTopRightBack = Color.FromArgb(20, 28, 48);
+            BadgeTopRightFore = Color.FromArgb(241, 245, 249);
+            IsWatchedDot = false;
+            IsFavoriteBadge = false;
+            ProgressRatio = 0.0;
+            FallbackSubLabel = "";
+            this.Cursor = Cursors.Hand;
+            this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        public void SetSourceImage(Image img)
+        {
+            if (img == null || this.IsDisposed) return;
+            int tw = Math.Max(160, this.Width > 20 ? this.Width : 196);
+            int th = Math.Max(160, this.Height > 20 ? this.Height : 252);
+            Image cropped = CyberUiAssets.CreateCoverBitmap(img, tw, th);
+            if (_coverImg != null)
+            {
+                try { _coverImg.Dispose(); } catch { }
+            }
+            _coverImg = cropped;
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _coverImg != null)
+            {
+                try { _coverImg.Dispose(); } catch { }
+                _coverImg = null;
+            }
+            base.Dispose(disposing);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _isHovered = true;
+            base.OnMouseEnter(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _isHovered = false;
+            base.OnMouseLeave(e);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+            Color outerBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(17, 24, 41);
+            if (outerBg == Color.Transparent) outerBg = Color.FromArgb(17, 24, 41);
+            using (SolidBrush ob = new SolidBrush(outerBg))
+            {
+                g.FillRectangle(ob, this.ClientRectangle);
+            }
+
+            Rectangle rect = new Rectangle(0, 0, Math.Max(4, this.Width - 1), Math.Max(4, this.Height - 1));
+            using (GraphicsPath clipPath = CyberShape.CreateRoundedRect(rect, 12))
+            {
+                GraphicsState saved = g.Save();
+                g.SetClip(clipPath);
+
+                if (_coverImg != null)
+                {
+                    g.DrawImage(_coverImg, new Rectangle(0, 0, this.Width, this.Height));
+                }
+                else
+                {
+                    using (LinearGradientBrush fb = new LinearGradientBrush(
+                        rect,
+                        Color.FromArgb(19, 28, 50),
+                        Color.FromArgb(11, 16, 28),
+                        LinearGradientMode.ForwardDiagonal))
+                    {
+                        g.FillRectangle(fb, rect);
+                    }
+                    CyberUiAssets.PaintRadialGlowPublic(g, this.Width * 0.5f, this.Height * 0.42f, this.Width * 0.55f, Color.FromArgb(34, AccentColor));
+                    float gs = Math.Min(42f, this.Width * 0.24f);
+                    CyberUiAssets.DrawVectorGlyph(
+                        g,
+                        CategoryKind,
+                        new RectangleF((this.Width - gs) / 2f, (this.Height - gs) / 2f - 8f, gs, gs),
+                        Color.FromArgb(190, AccentColor)
+                    );
+                    if (!string.IsNullOrEmpty(FallbackSubLabel))
+                    {
+                        using (Font subF = new Font("Segoe UI", 7.5f, FontStyle.Bold))
+                        {
+                            TextRenderer.DrawText(
+                                g,
+                                FallbackSubLabel,
+                                subF,
+                                new Rectangle(8, (int)((this.Height + gs) / 2f), Math.Max(20, this.Width - 16), 20),
+                                Color.FromArgb(148, 163, 184),
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis
+                            );
+                        }
+                    }
+                }
+
+                // Bottom studio scrim for badge readability and depth
+                int scrimH = Math.Min(68, this.Height / 2);
+                Rectangle scrimRect = new Rectangle(0, this.Height - scrimH, this.Width, scrimH);
+                using (LinearGradientBrush scrimBr = new LinearGradientBrush(
+                    scrimRect,
+                    Color.FromArgb(0, 8, 12, 21),
+                    Color.FromArgb(205, 8, 12, 21),
+                    LinearGradientMode.Vertical))
+                {
+                    g.FillRectangle(scrimBr, scrimRect);
+                }
+
+                // Hover overlay + circular center play button
+                if (_isHovered)
+                {
+                    using (SolidBrush hOv = new SolidBrush(Color.FromArgb(95, 8, 12, 21)))
+                    {
+                        g.FillRectangle(hOv, rect);
+                    }
+                    float pr = 22f;
+                    float cx = this.Width / 2f;
+                    float cy = this.Height / 2f;
+                    using (SolidBrush circleBr = new SolidBrush(Color.FromArgb(235, AccentColor)))
+                    {
+                        g.FillEllipse(circleBr, cx - pr, cy - pr, pr * 2f, pr * 2f);
+                    }
+                    CyberUiAssets.DrawVectorGlyph(
+                        g,
+                        "play",
+                        new RectangleF(cx - 8f, cy - 9f, 18f, 18f),
+                        Color.FromArgb(8, 12, 21)
+                    );
+                }
+
+                // Top-left rating or favorite badge
+                if (!string.IsNullOrEmpty(BadgeTopLeft))
+                {
+                    Size bSz = TextRenderer.MeasureText(BadgeTopLeft, this.Font);
+                    RectangleF pillR = new RectangleF(8f, 8f, Math.Min(this.Width - 62, bSz.Width + 20), 20f);
+                    using (GraphicsPath bp = CyberShape.CreateRoundedRect(Rectangle.Round(pillR), 9))
+                    using (SolidBrush bBg = new SolidBrush(Color.FromArgb(196, 10, 15, 28)))
+                    {
+                        g.FillPath(bBg, bp);
+                    }
+                    CyberUiAssets.DrawVectorGlyph(g, "star", new RectangleF(13f, 13f, 10f, 10f), BadgeTopLeftColor);
+                    using (Font bf = new Font("Segoe UI", 7.5f, FontStyle.Bold))
+                    {
+                        TextRenderer.DrawText(
+                            g,
+                            BadgeTopLeft,
+                            bf,
+                            new Rectangle(24, 9, (int)pillR.Width - 16, 18),
+                            Color.FromArgb(241, 245, 249),
+                            TextFormatFlags.VerticalCenter | TextFormatFlags.Left
+                        );
+                    }
+                }
+                else if (IsFavoriteBadge)
+                {
+                    using (SolidBrush favBg = new SolidBrush(Color.FromArgb(196, 10, 15, 28)))
+                    {
+                        g.FillEllipse(favBg, 8f, 8f, 22f, 22f);
+                    }
+                    CyberUiAssets.DrawVectorGlyph(g, "heart", new RectangleF(13f, 13f, 12f, 12f), Color.FromArgb(251, 113, 133));
+                }
+
+                // Top-right watched checkmark dot or codec/season pill
+                if (IsWatchedDot)
+                {
+                    float wx = this.Width - 28f;
+                    using (SolidBrush wBr = new SolidBrush(Color.FromArgb(225, 16, 245, 158)))
+                    {
+                        g.FillEllipse(wBr, wx, 8f, 20f, 20f);
+                    }
+                    CyberUiAssets.DrawVectorGlyph(g, "check", new RectangleF(wx + 4f, 12f, 12f, 12f), Color.FromArgb(8, 12, 21));
+                }
+                else if (!string.IsNullOrEmpty(BadgeTopRight))
+                {
+                    using (Font rf = new Font("Consolas", 7.2f, FontStyle.Bold))
+                    {
+                        Size rSz = TextRenderer.MeasureText(BadgeTopRight, rf);
+                        int rw = Math.Min(82, rSz.Width + 10);
+                        Rectangle pillRect = new Rectangle(this.Width - rw - 8, 8, rw, 19);
+                        using (GraphicsPath rp = CyberShape.CreateRoundedRect(pillRect, 8))
+                        using (SolidBrush rb = new SolidBrush(BadgeTopRightBack))
+                        {
+                            g.FillPath(rb, rp);
+                        }
+                        TextRenderer.DrawText(g, BadgeTopRight, rf, pillRect, BadgeTopRightFore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    }
+                }
+
+                // Progress bar across bottom
+                if (ProgressRatio > 0.01)
+                {
+                    double pClamped = Math.Min(1.0, Math.Max(0.0, ProgressRatio));
+                    using (SolidBrush pbBg = new SolidBrush(Color.FromArgb(140, 15, 23, 42)))
+                    {
+                        g.FillRectangle(pbBg, 0, this.Height - 4, this.Width, 4);
+                    }
+                    int pw = Math.Max(6, (int)Math.Round(this.Width * pClamped));
+                    using (LinearGradientBrush pbFill = new LinearGradientBrush(
+                        new Rectangle(0, this.Height - 4, Math.Max(8, this.Width), 4),
+                        Color.FromArgb(0, 216, 255),
+                        Color.FromArgb(16, 245, 158),
+                        LinearGradientMode.Horizontal))
+                    {
+                        g.FillRectangle(pbFill, 0, this.Height - 4, pw, 4);
+                    }
+                }
+
+                g.Restore(saved);
+
+                Color borderC = _isHovered ? AccentColor : Color.FromArgb(34, 48, 77);
+                using (Pen bp = new Pen(borderC, _isHovered ? 1.5f : 1.0f))
+                {
+                    g.DrawPath(bp, clipPath);
+                }
+            }
         }
     }
 
@@ -1482,31 +2044,21 @@ namespace LootStreamHost
 
             using (LinearGradientBrush baseGrad = new LinearGradientBrush(
                 bounds,
-                Color.FromArgb(18, 38, 86),
-                Color.FromArgb(42, 24, 86),
-                LinearGradientMode.ForwardDiagonal))
+                Color.FromArgb(10, 15, 27),
+                Color.FromArgb(7, 10, 18),
+                LinearGradientMode.Vertical))
             {
-                ColorBlend cb = new ColorBlend(3);
-                cb.Colors = new Color[]
-                {
-                    Color.FromArgb(17, 38, 88),
-                    Color.FromArgb(21, 34, 82),
-                    Color.FromArgb(44, 24, 88)
-                };
-                cb.Positions = new float[] { 0.0f, 0.50f, 1.0f };
-                baseGrad.InterpolationColors = cb;
                 g.FillRectangle(baseGrad, bounds);
             }
 
-            PaintRadialGlow(g, bounds.X + bounds.Width * 0.86f, bounds.Y + bounds.Height * 0.08f, Math.Max(bounds.Width, bounds.Height) * 0.54f, Color.FromArgb(92, 0, 229, 255));
-            PaintRadialGlow(g, bounds.X + bounds.Width * 0.12f, bounds.Y + bounds.Height * 0.88f, Math.Max(bounds.Width, bounds.Height) * 0.58f, Color.FromArgb(90, 176, 102, 255));
-            PaintRadialGlow(g, bounds.X + bounds.Width * 0.44f, bounds.Y + bounds.Height * 0.38f, Math.Max(bounds.Width, bounds.Height) * 0.48f, Color.FromArgb(48, 0, 255, 135));
-            PaintRadialGlow(g, bounds.X + bounds.Width * 0.78f, bounds.Y + bounds.Height * 0.84f, Math.Max(bounds.Width, bounds.Height) * 0.46f, Color.FromArgb(52, 251, 113, 133));
+            PaintRadialGlowPublic(g, bounds.X + bounds.Width * 0.86f, bounds.Y + bounds.Height * 0.08f, Math.Max(bounds.Width, bounds.Height) * 0.50f, Color.FromArgb(24, 0, 216, 255));
+            PaintRadialGlowPublic(g, bounds.X + bounds.Width * 0.10f, bounds.Y + bounds.Height * 0.88f, Math.Max(bounds.Width, bounds.Height) * 0.52f, Color.FromArgb(20, 167, 139, 250));
+            PaintRadialGlowPublic(g, bounds.X + bounds.Width * 0.52f, bounds.Y + bounds.Height * 0.36f, Math.Max(bounds.Width, bounds.Height) * 0.40f, Color.FromArgb(10, 16, 245, 158));
 
             g.SmoothingMode = prevMode;
         }
 
-        private static void PaintRadialGlow(Graphics g, float cx, float cy, float radius, Color centerColor)
+        public static void PaintRadialGlowPublic(Graphics g, float cx, float cy, float radius, Color centerColor)
         {
             if (radius < 12f) return;
             using (GraphicsPath gp = new GraphicsPath())
@@ -1522,6 +2074,194 @@ namespace LootStreamHost
             }
         }
 
+        public static Image CreateCoverBitmap(Image src, int targetW, int targetH)
+        {
+            if (src == null || targetW < 8 || targetH < 8) return null;
+            try
+            {
+                Bitmap bmp = new Bitmap(targetW, targetH);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    double srcRatio = (double)src.Width / Math.Max(1.0, (double)src.Height);
+                    double dstRatio = (double)targetW / (double)targetH;
+                    int cropX = 0;
+                    int cropY = 0;
+                    int cropW = src.Width;
+                    int cropH = src.Height;
+                    if (srcRatio > dstRatio)
+                    {
+                        cropW = Math.Max(1, (int)Math.Round(src.Height * dstRatio));
+                        cropX = Math.Max(0, (src.Width - cropW) / 2);
+                    }
+                    else
+                    {
+                        cropH = Math.Max(1, (int)Math.Round(src.Width / dstRatio));
+                        cropY = Math.Max(0, (src.Height - cropH) / 4);
+                    }
+                    g.DrawImage(src, new Rectangle(0, 0, targetW, targetH), new Rectangle(cropX, cropY, cropW, cropH), GraphicsUnit.Pixel);
+                }
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static void DrawVectorGlyph(Graphics g, string kind, RectangleF rect, Color color)
+        {
+            if (g == null || rect.Width < 4f || rect.Height < 4f) return;
+            SmoothingMode prev = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float x = rect.X;
+            float y = rect.Y;
+            float w = rect.Width;
+            float h = rect.Height;
+            float strokeW = Math.Max(1.4f, w * 0.11f);
+            string k = (kind ?? "").ToLowerInvariant();
+
+            using (Pen pen = new Pen(color, strokeW))
+            using (SolidBrush brush = new SolidBrush(color))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+
+                if (k == "play")
+                {
+                    PointF[] tri = new PointF[]
+                    {
+                        new PointF(x + w * 0.22f, y + h * 0.14f),
+                        new PointF(x + w * 0.88f, y + h * 0.50f),
+                        new PointF(x + w * 0.22f, y + h * 0.86f)
+                    };
+                    g.FillPolygon(brush, tri);
+                }
+                else if (k == "home")
+                {
+                    PointF[] roof = new PointF[]
+                    {
+                        new PointF(x + w * 0.12f, y + h * 0.46f),
+                        new PointF(x + w * 0.50f, y + h * 0.14f),
+                        new PointF(x + w * 0.88f, y + h * 0.46f)
+                    };
+                    g.DrawLines(pen, roof);
+                    g.DrawLine(pen, x + w * 0.22f, y + h * 0.42f, x + w * 0.22f, y + h * 0.86f);
+                    g.DrawLine(pen, x + w * 0.78f, y + h * 0.42f, x + w * 0.78f, y + h * 0.86f);
+                    g.DrawLine(pen, x + w * 0.22f, y + h * 0.86f, x + w * 0.78f, y + h * 0.86f);
+                }
+                else if (k == "movie")
+                {
+                    g.DrawRectangle(pen, x + w * 0.14f, y + h * 0.16f, w * 0.72f, h * 0.68f);
+                    g.DrawLine(pen, x + w * 0.30f, y + h * 0.16f, x + w * 0.30f, y + h * 0.84f);
+                    g.DrawLine(pen, x + w * 0.70f, y + h * 0.16f, x + w * 0.70f, y + h * 0.84f);
+                    g.DrawLine(pen, x + w * 0.14f, y + h * 0.50f, x + w * 0.86f, y + h * 0.50f);
+                }
+                else if (k == "tv" || k == "theater")
+                {
+                    g.DrawRectangle(pen, x + w * 0.12f, y + h * 0.22f, w * 0.76f, h * 0.54f);
+                    g.DrawLine(pen, x + w * 0.34f, y + h * 0.86f, x + w * 0.66f, y + h * 0.86f);
+                    g.DrawLine(pen, x + w * 0.50f, y + h * 0.76f, x + w * 0.50f, y + h * 0.86f);
+                    if (k == "tv")
+                    {
+                        g.DrawLine(pen, x + w * 0.36f, y + h * 0.10f, x + w * 0.50f, y + h * 0.22f);
+                        g.DrawLine(pen, x + w * 0.64f, y + h * 0.10f, x + w * 0.50f, y + h * 0.22f);
+                    }
+                }
+                else if (k == "game")
+                {
+                    g.DrawEllipse(pen, x + w * 0.10f, y + h * 0.26f, w * 0.38f, h * 0.48f);
+                    g.DrawEllipse(pen, x + w * 0.52f, y + h * 0.26f, w * 0.38f, h * 0.48f);
+                    g.DrawLine(pen, x + w * 0.22f, y + h * 0.50f, x + w * 0.36f, y + h * 0.50f);
+                    g.DrawLine(pen, x + w * 0.29f, y + h * 0.43f, x + w * 0.29f, y + h * 0.57f);
+                    g.FillEllipse(brush, x + w * 0.68f, y + h * 0.44f, w * 0.12f, h * 0.12f);
+                }
+                else if (k == "music")
+                {
+                    g.DrawLine(pen, x + w * 0.36f, y + h * 0.74f, x + w * 0.36f, y + h * 0.22f);
+                    g.DrawLine(pen, x + w * 0.76f, y + h * 0.66f, x + w * 0.76f, y + h * 0.16f);
+                    g.DrawLine(pen, x + w * 0.36f, y + h * 0.22f, x + w * 0.76f, y + h * 0.16f);
+                    g.FillEllipse(brush, x + w * 0.18f, y + h * 0.64f, w * 0.22f, h * 0.20f);
+                    g.FillEllipse(brush, x + w * 0.58f, y + h * 0.56f, w * 0.22f, h * 0.20f);
+                }
+                else if (k == "folder")
+                {
+                    PointF[] fPts = new PointF[]
+                    {
+                        new PointF(x + w * 0.12f, y + h * 0.24f),
+                        new PointF(x + w * 0.42f, y + h * 0.24f),
+                        new PointF(x + w * 0.52f, y + h * 0.34f),
+                        new PointF(x + w * 0.88f, y + h * 0.34f),
+                        new PointF(x + w * 0.88f, y + h * 0.80f),
+                        new PointF(x + w * 0.12f, y + h * 0.80f)
+                    };
+                    g.DrawPolygon(pen, fPts);
+                }
+                else if (k == "settings")
+                {
+                    g.DrawEllipse(pen, x + w * 0.30f, y + h * 0.30f, w * 0.40f, h * 0.40f);
+                    g.DrawLine(pen, x + w * 0.50f, y + h * 0.10f, x + w * 0.50f, y + h * 0.24f);
+                    g.DrawLine(pen, x + w * 0.50f, y + h * 0.76f, x + w * 0.50f, y + h * 0.90f);
+                    g.DrawLine(pen, x + w * 0.10f, y + h * 0.50f, x + w * 0.24f, y + h * 0.50f);
+                    g.DrawLine(pen, x + w * 0.76f, y + h * 0.50f, x + w * 0.90f, y + h * 0.50f);
+                }
+                else if (k == "search")
+                {
+                    g.DrawEllipse(pen, x + w * 0.14f, y + h * 0.14f, w * 0.54f, h * 0.54f);
+                    g.DrawLine(pen, x + w * 0.60f, y + h * 0.60f, x + w * 0.86f, y + h * 0.86f);
+                }
+                else if (k == "qr")
+                {
+                    g.DrawRectangle(pen, x + w * 0.14f, y + h * 0.14f, w * 0.28f, h * 0.28f);
+                    g.DrawRectangle(pen, x + w * 0.58f, y + h * 0.14f, w * 0.28f, h * 0.28f);
+                    g.DrawRectangle(pen, x + w * 0.14f, y + h * 0.58f, w * 0.28f, h * 0.28f);
+                    g.FillRectangle(brush, x + w * 0.60f, y + h * 0.60f, w * 0.24f, h * 0.24f);
+                }
+                else if (k == "star")
+                {
+                    PointF[] starPts = new PointF[10];
+                    float cx = x + w * 0.5f;
+                    float cy = y + h * 0.5f;
+                    float rOut = Math.Min(w, h) * 0.46f;
+                    float rIn = rOut * 0.42f;
+                    for (int i = 0; i < 10; i++)
+                    {
+                        double ang = -Math.PI / 2.0 + i * (Math.PI / 5.0);
+                        float r = (i % 2 == 0) ? rOut : rIn;
+                        starPts[i] = new PointF(cx + (float)(Math.Cos(ang) * r), cy + (float)(Math.Sin(ang) * r));
+                    }
+                    g.FillPolygon(brush, starPts);
+                }
+                else if (k == "check")
+                {
+                    PointF[] chk = new PointF[]
+                    {
+                        new PointF(x + w * 0.18f, y + h * 0.52f),
+                        new PointF(x + w * 0.42f, y + h * 0.76f),
+                        new PointF(x + w * 0.84f, y + h * 0.26f)
+                    };
+                    g.DrawLines(pen, chk);
+                }
+                else if (k == "heart")
+                {
+                    PointF[] hPts = new PointF[]
+                    {
+                        new PointF(x + w * 0.50f, y + h * 0.84f),
+                        new PointF(x + w * 0.14f, y + h * 0.44f),
+                        new PointF(x + w * 0.30f, y + h * 0.20f),
+                        new PointF(x + w * 0.50f, y + h * 0.34f),
+                        new PointF(x + w * 0.70f, y + h * 0.20f),
+                        new PointF(x + w * 0.86f, y + h * 0.44f)
+                    };
+                    g.FillPolygon(brush, hPts);
+                }
+            }
+            g.SmoothingMode = prev;
+        }
+
         public static void DrawLootStreamMark(Graphics g, RectangleF bounds)
         {
             if (g == null || bounds.Width < 8f || bounds.Height < 8f) return;
@@ -1532,19 +2272,19 @@ namespace LootStreamHost
             float oy = bounds.Y;
 
             RectangleF shieldRect = new RectangleF(ox + 6f * sx, oy + 6f * sy, 96f * sx, 96f * sy);
-            using (GraphicsPath shieldPath = CreateScaledRoundedRect(shieldRect, 12f * sx))
+            using (GraphicsPath shieldPath = CreateScaledRoundedRect(shieldRect, 14f * sx))
             using (LinearGradientBrush shieldBr = new LinearGradientBrush(
                 new PointF(ox + 6f * sx, oy + 6f * sy),
                 new PointF(ox + 102f * sx, oy + 102f * sy),
-                Color.FromArgb(9, 15, 29),
-                Color.FromArgb(21, 37, 66)))
+                Color.FromArgb(11, 16, 28),
+                Color.FromArgb(20, 34, 62)))
             {
                 g.FillPath(shieldBr, shieldPath);
             }
 
             RectangleF ringRect = new RectangleF(ox + 9f * sx, oy + 9f * sy, 90f * sx, 90f * sy);
-            using (GraphicsPath ringPath = CreateScaledRoundedRect(ringRect, 11f * sx))
-            using (Pen ringPen = new Pen(Color.FromArgb(77, 0, 229, 255), Math.Max(1.0f, 2.5f * sx)))
+            using (GraphicsPath ringPath = CreateScaledRoundedRect(ringRect, 12f * sx))
+            using (Pen ringPen = new Pen(Color.FromArgb(85, 0, 216, 255), Math.Max(1.0f, 2.5f * sx)))
             {
                 g.DrawPath(ringPen, ringPath);
             }
@@ -1557,7 +2297,7 @@ namespace LootStreamHost
                     ox + 83f * sx, oy + 66f * sy,
                     ox + 73f * sx, oy + 78f * sy
                 );
-                using (Pen arcPen = new Pen(Color.FromArgb(0, 255, 135), Math.Max(1.6f, 5f * sx)))
+                using (Pen arcPen = new Pen(Color.FromArgb(16, 245, 158), Math.Max(1.6f, 5f * sx)))
                 {
                     arcPen.StartCap = LineCap.Round;
                     arcPen.EndCap = LineCap.Round;
@@ -1592,8 +2332,8 @@ namespace LootStreamHost
                 using (LinearGradientBrush prismBr = new LinearGradientBrush(
                     new PointF(ox + 34f * sx, oy + 24f * sy),
                     new PointF(ox + 75f * sx, oy + 84f * sy),
-                    Color.FromArgb(0, 229, 255),
-                    Color.FromArgb(0, 255, 135)))
+                    Color.FromArgb(0, 216, 255),
+                    Color.FromArgb(16, 245, 158)))
                 {
                     g.FillPath(prismBr, prismPath);
                 }
@@ -1736,10 +2476,14 @@ namespace LootStreamHost
             }
         }
 
+        private DateTime _loadStartedUtc = DateTime.MinValue;
+
         public bool TryLoad(string filePath, double resumeSeconds)
         {
             try
             {
+                _lastError = "";
+                _loadStartedUtc = DateTime.UtcNow;
                 _pendingResumeSec = (resumeSeconds > 2.0) ? resumeSeconds : 0.0;
                 EnsureOcx();
                 if (_ocx == null) return false;
@@ -1866,6 +2610,57 @@ namespace LootStreamHost
             catch { }
         }
 
+        public void GetVideoHealth(out int playState, out int videoWidth, out int videoHeight, out double elapsedSec, out string errorMsg)
+        {
+            playState = 0;
+            videoWidth = 0;
+            videoHeight = 0;
+            elapsedSec = (_loadStartedUtc == DateTime.MinValue) ? 0.0 : (DateTime.UtcNow - _loadStartedUtc).TotalSeconds;
+            errorMsg = _lastError ?? "";
+            try
+            {
+                if (_ocx == null) return;
+                object ps = GetProp(_ocx, "playState");
+                if (ps != null) playState = Convert.ToInt32(ps);
+                object media = GetProp(_ocx, "currentMedia");
+                if (media != null)
+                {
+                    try
+                    {
+                        object w = GetProp(media, "imageSourceWidth");
+                        object h = GetProp(media, "imageSourceHeight");
+                        if (w != null) videoWidth = Convert.ToInt32(w);
+                        if (h != null) videoHeight = Convert.ToInt32(h);
+                    }
+                    catch { }
+                }
+                try
+                {
+                    object errObj = GetProp(_ocx, "Error");
+                    if (errObj != null)
+                    {
+                        object cntObj = GetProp(errObj, "errorCount");
+                        int cnt = cntObj != null ? Convert.ToInt32(cntObj) : 0;
+                        if (cnt > 0)
+                        {
+                            object item0 = errObj.GetType().InvokeMember("Item", BindingFlags.GetProperty, null, errObj, new object[] { 0 });
+                            if (item0 != null)
+                            {
+                                object desc = GetProp(item0, "errorDescription");
+                                if (desc != null && !string.IsNullOrEmpty(desc.ToString()))
+                                {
+                                    errorMsg = desc.ToString();
+                                }
+                            }
+                            if (string.IsNullOrEmpty(errorMsg)) errorMsg = "Windows Media Player error";
+                        }
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
         private static object GetProp(object target, string name)
         {
             return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
@@ -1891,6 +2686,8 @@ namespace LootStreamHost
         private bool _isPlaying;
         private bool _isPaused;
         private bool _isEnded;
+        private bool _hasFailed;
+        private DateTime _loadStartedUtc = DateTime.MinValue;
         private double _pendingResumeSec;
         private string _lastError = "";
 
@@ -1926,6 +2723,7 @@ namespace LootStreamHost
                 _media.MediaOpened += delegate(object sender, System.Windows.RoutedEventArgs e)
                 {
                     _isOpened = true;
+                    _hasFailed = false;
                     _initFailed = false;
                     if (_pendingResumeSec > 2.0)
                     {
@@ -1954,6 +2752,7 @@ namespace LootStreamHost
                     _lastError = (e != null && e.ErrorException != null) ? e.ErrorException.Message : "Unsupported codec or container";
                     _isPlaying = false;
                     _isOpened = false;
+                    _hasFailed = true;
                     Action<string> handler = MediaFailedOccurred;
                     if (handler != null) handler(_lastError);
                 };
@@ -1964,6 +2763,7 @@ namespace LootStreamHost
             catch (Exception ex)
             {
                 _initFailed = true;
+                _hasFailed = true;
                 _lastError = ex.Message;
             }
         }
@@ -1975,9 +2775,11 @@ namespace LootStreamHost
             {
                 _lastError = "";
                 _isOpened = false;
+                _hasFailed = false;
                 _isEnded = false;
                 _isPaused = false;
                 _isPlaying = false;
+                _loadStartedUtc = DateTime.UtcNow;
                 _pendingResumeSec = (resumeSeconds > 2.0) ? resumeSeconds : 0.0;
 
                 _media.Stop();
@@ -1992,6 +2794,7 @@ namespace LootStreamHost
             {
                 _lastError = ex.Message;
                 _isPlaying = false;
+                _hasFailed = true;
                 return false;
             }
         }
@@ -2028,6 +2831,7 @@ namespace LootStreamHost
             _isPaused = false;
             _isEnded = false;
             _isOpened = false;
+            _hasFailed = false;
             if (_initFailed || _media == null) return;
             try
             {
@@ -2089,6 +2893,24 @@ namespace LootStreamHost
             }
             catch { }
         }
+
+        public void GetVideoHealth(out bool isOpened, out bool hasFailed, out bool hasVideo, out int videoWidth, out int videoHeight, out double elapsedSec)
+        {
+            isOpened = _isOpened;
+            hasFailed = _hasFailed || _initFailed;
+            hasVideo = false;
+            videoWidth = 0;
+            videoHeight = 0;
+            elapsedSec = (_loadStartedUtc == DateTime.MinValue) ? 0.0 : (DateTime.UtcNow - _loadStartedUtc).TotalSeconds;
+            if (_initFailed || _media == null) return;
+            try
+            {
+                hasVideo = _media.HasVideo;
+                videoWidth = _media.NaturalVideoWidth;
+                videoHeight = _media.NaturalVideoHeight;
+            }
+            catch { }
+        }
     }
 
     public class MainForm : Form
@@ -2111,27 +2933,29 @@ namespace LootStreamHost
             Games,
             Music,
             Theater,
-            Folders
+            Folders,
+            Settings
         }
 
-        private readonly Color _bg = Color.FromArgb(19, 36, 82);
-        private readonly Color _surface = Color.FromArgb(24, 42, 90);
-        private readonly Color _surfaceAlt = Color.FromArgb(34, 58, 116);
-        private readonly Color _border = Color.FromArgb(62, 96, 166);
-        private readonly Color _cyan = Color.FromArgb(0, 229, 255);
+        private readonly Color _bg = Color.FromArgb(8, 12, 21);
+        private readonly Color _sidebarBg = Color.FromArgb(11, 16, 28);
+        private readonly Color _surface = Color.FromArgb(17, 24, 41);
+        private readonly Color _surfaceAlt = Color.FromArgb(24, 34, 56);
+        private readonly Color _border = Color.FromArgb(34, 48, 77);
+        private readonly Color _cyan = Color.FromArgb(0, 216, 255);
         private readonly Color _sky = Color.FromArgb(56, 189, 248);
-        private readonly Color _green = Color.FromArgb(0, 255, 135);
-        private readonly Color _purple = Color.FromArgb(176, 102, 255);
+        private readonly Color _green = Color.FromArgb(16, 245, 158);
+        private readonly Color _purple = Color.FromArgb(167, 139, 250);
         private readonly Color _indigo = Color.FromArgb(129, 140, 248);
         private readonly Color _gold = Color.FromArgb(251, 191, 36);
         private readonly Color _coral = Color.FromArgb(251, 113, 133);
-        private readonly Color _tintCyan = Color.FromArgb(18, 48, 86);
-        private readonly Color _tintPurple = Color.FromArgb(38, 28, 76);
-        private readonly Color _tintGold = Color.FromArgb(48, 38, 22);
-        private readonly Color _tintGreen = Color.FromArgb(16, 54, 48);
-        private readonly Color _tintCoral = Color.FromArgb(54, 26, 54);
-        private readonly Color _textPrimary = Color.FromArgb(248, 250, 252);
-        private readonly Color _textSecondary = Color.FromArgb(178, 195, 224);
+        private readonly Color _tintCyan = Color.FromArgb(14, 30, 48);
+        private readonly Color _tintPurple = Color.FromArgb(24, 22, 46);
+        private readonly Color _tintGold = Color.FromArgb(34, 29, 20);
+        private readonly Color _tintGreen = Color.FromArgb(12, 34, 34);
+        private readonly Color _tintCoral = Color.FromArgb(36, 20, 32);
+        private readonly Color _textPrimary = Color.FromArgb(241, 245, 249);
+        private readonly Color _textSecondary = Color.FromArgb(148, 163, 184);
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
         private readonly object _syncLock = new object();
@@ -2156,6 +2980,7 @@ namespace LootStreamHost
         private string _searchQuery = "";
         private string _selectedSeriesKey = null;
         private int? _selectedSeasonNumber = null;
+        private int _homeSpotlightIndex = 0;
         private bool _isFullscreen = false;
         private FormBorderStyle _savedBorderStyle;
         private FormWindowState _savedWindowState;
@@ -2174,9 +2999,11 @@ namespace LootStreamHost
         private Button _navMusic;
         private Button _navTheater;
         private Button _navFolders;
+        private Button _navSettings;
 
-        // Server & Folder Controls (Folders Tab)
+        // Server, Settings & Folder Controls
         private Panel _foldersPage;
+        private Panel _settingsPage;
         private TextBox _txtServerName;
         private TextBox _txtPort;
         private TextBox _txtPin;
@@ -2188,6 +3015,14 @@ namespace LootStreamHost
         private Label _lblQuickCode;
         private Label _lblMediaCount;
         private Button _btnToggleServer;
+        private CheckBox _chkUseHttps;
+        private Label _lblHttpsStatus;
+        private CheckBox _chkUdpDiscovery;
+        private CheckBox _chkAutoWebFallback;
+        private CheckBox _chkPreferWebPlayer;
+        private CheckBox _chkLaunchOnStartup;
+        private volatile bool _httpsActive;
+        private bool _autoWebFallbackTriggeredForCurrent;
         private ListBox _lstFolders;
         private ListBox _lstPairedDevices;
         private TextBox _txtLog;
@@ -2230,8 +3065,8 @@ namespace LootStreamHost
         private Button _btnTheaterWatched;
         private Button _btnTheaterMute;
         private Button _btnTheaterFullscreen;
-        private TrackBar _seekBar;
-        private TrackBar _volumeBar;
+        private CinemaSlider _seekBar;
+        private CinemaSlider _volumeBar;
         private bool _isSeekingDrag;
         private bool _isMuted;
 
@@ -2410,10 +3245,12 @@ namespace LootStreamHost
             BuildLibraryPage();
             BuildTheaterPage();
             BuildFoldersPage();
+            BuildSettingsPage();
 
             _mainContentHost.Controls.Add(_libraryPage);
             _mainContentHost.Controls.Add(_theaterPage);
             _mainContentHost.Controls.Add(_foldersPage);
+            _mainContentHost.Controls.Add(_settingsPage);
 
             // Dock order matters in WinForms: Fill first, then sides/top/bottom
             this.Controls.Add(_mainContentHost);
@@ -2445,58 +3282,162 @@ namespace LootStreamHost
 
         private void BuildTopBar()
         {
-            _topBar = new AuroraPanel();
+            _topBar = new DoubleBufferedPanel();
             _topBar.Dock = DockStyle.Top;
-            _topBar.Height = 72;
-            _topBar.BackColor = _bg;
-            _topBar.Padding = new Padding(12, 8, 12, 6);
+            _topBar.Height = 64;
+            _topBar.BackColor = _sidebarBg;
+            _topBar.Padding = new Padding(14, 10, 16, 10);
+            _topBar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen hairline = new Pen(Color.FromArgb(25, 35, 58), 1f))
+                {
+                    e.Graphics.DrawLine(hairline, 0, _topBar.Height - 1, _topBar.Width, _topBar.Height - 1);
+                }
+            };
 
-            RoundedPanel topInner = new RoundedPanel();
-            topInner.Dock = DockStyle.Fill;
-            topInner.BackColor = _surface;
-            topInner.GradientTopColor = Color.FromArgb(21, 32, 56);
-            topInner.GradientBottomColor = _surface;
-            topInner.TopAccentColor = _cyan;
-            topInner.TopAccentHeight = 3;
-            topInner.CornerRadius = 18;
-            topInner.BorderColor = Color.FromArgb(30, 86, 122);
+            Panel brandPanel = new DoubleBufferedPanel();
+            brandPanel.Dock = DockStyle.Left;
+            brandPanel.Width = 208;
+            brandPanel.BackColor = _sidebarBg;
 
             Panel logoBox = new DoubleBufferedPanel();
-            logoBox.Size = new Size(40, 40);
-            logoBox.Location = new Point(14, 9);
-            logoBox.BackColor = _surface;
+            logoBox.Size = new Size(34, 34);
+            logoBox.Location = new Point(2, 5);
+            logoBox.BackColor = _sidebarBg;
             logoBox.Paint += delegate(object s, PaintEventArgs e)
             {
                 CyberUiAssets.DrawLootStreamMark(e.Graphics, new RectangleF(0f, 0f, logoBox.Width, logoBox.Height));
             };
 
             Label lblBrand = new Label();
-            lblBrand.Text = "LOOTSTREAM";
-            lblBrand.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
-            lblBrand.ForeColor = _cyan;
+            lblBrand.Text = "LootStream";
+            lblBrand.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
+            lblBrand.ForeColor = _textPrimary;
             lblBrand.BackColor = Color.Transparent;
-            lblBrand.Location = new Point(60, 8);
+            lblBrand.Location = new Point(44, 2);
             lblBrand.AutoSize = true;
 
             Label lblTag = new Label();
-            lblTag.Text = "Desktop Media App";
-            lblTag.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblTag.ForeColor = _purple;
+            lblTag.Text = "Cinema Studio  v" + SelfInstaller.AppVersion;
+            lblTag.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            lblTag.ForeColor = _cyan;
             lblTag.BackColor = Color.Transparent;
-            lblTag.Location = new Point(61, 32);
+            lblTag.Location = new Point(45, 25);
             lblTag.AutoSize = true;
 
+            brandPanel.Controls.Add(logoBox);
+            brandPanel.Controls.Add(lblBrand);
+            brandPanel.Controls.Add(lblTag);
+
+            FlowLayoutPanel rightActions = new FlowLayoutPanel();
+            rightActions.Dock = DockStyle.Right;
+            rightActions.AutoSize = true;
+            rightActions.WrapContents = false;
+            rightActions.FlowDirection = FlowDirection.LeftToRight;
+            rightActions.BackColor = _sidebarBg;
+            rightActions.Padding = new Padding(8, 4, 0, 0);
+
+            _btnUpdatesTop = CreatePillButton("Updates v" + SelfInstaller.AppVersion, _surface, _cyan, 114, 34, 17, _border);
+            _btnUpdatesTop.Margin = new Padding(0, 0, 8, 0);
+            _btnUpdatesTop.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _btnUpdatesTop.Click += delegate
+            {
+                bool hasAvail;
+                lock (_updateCheckLock) { hasAvail = _updateAvailable; }
+                lock (_syncLock) { _state.DismissedUpdateStamp = ""; SaveState(); }
+                if (hasAvail)
+                {
+                    RefreshUpdateUi();
+                    SwitchTab(AppTab.Settings);
+                }
+                else
+                {
+                    TriggerBackgroundUpdateCheck(true, 0);
+                }
+            };
+
+            CyberPillButton btnAutoMatchTop = CreatePillButton("Match Art", _surface, _purple, 94, 34, 17, _border);
+            btnAutoMatchTop.Margin = new Padding(0, 0, 8, 0);
+            btnAutoMatchTop.Click += delegate
+            {
+                TriggerBackgroundEnrichment(false);
+            };
+
+            CyberPillButton btnRescanTop = CreatePillButton("Rescan", _surface, _textPrimary, 78, 34, 17, _border);
+            btnRescanTop.Margin = new Padding(0, 0, 8, 0);
+            btnRescanTop.Click += delegate
+            {
+                RescanLibrary();
+                RenderActiveTab();
+            };
+
+            CyberPillButton btnWebTop = CreatePillButton("Website", _surface, _sky, 86, 34, 17, Color.FromArgb(30, 82, 120));
+            btnWebTop.Margin = new Padding(0, 0, 8, 0);
+            btnWebTop.LeftGlyph = "theater";
+            btnWebTop.Click += delegate
+            {
+                OpenCurrentInWebTheater();
+            };
+
+            CyberPillButton btnAddTop = CreatePillButton("+ Folder", _surface, _textPrimary, 86, 34, 17, _border);
+            btnAddTop.Margin = new Padding(0, 0, 8, 0);
+            btnAddTop.Click += delegate
+            {
+                AddFolder();
+                RenderActiveTab();
+            };
+
+            CyberPillButton btnQrTop = CreatePillButton("Pair QR", _green, _bg, 94, 34, 17, _cyan);
+            btnQrTop.GradientStartColor = _green;
+            btnQrTop.GradientEndColor = _cyan;
+            btnQrTop.LeftGlyph = "qr";
+            btnQrTop.Margin = new Padding(0);
+            btnQrTop.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            btnQrTop.Click += delegate { ShowQrLoginDialog(); };
+
+            rightActions.Controls.Add(_btnUpdatesTop);
+            rightActions.Controls.Add(btnAutoMatchTop);
+            rightActions.Controls.Add(btnRescanTop);
+            rightActions.Controls.Add(btnWebTop);
+            rightActions.Controls.Add(btnAddTop);
+            rightActions.Controls.Add(btnQrTop);
+
+            Panel searchHost = new DoubleBufferedPanel();
+            searchHost.Dock = DockStyle.Fill;
+            searchHost.BackColor = _sidebarBg;
+            searchHost.Padding = new Padding(8, 3, 12, 3);
+
             RoundedPanel searchWrap = new RoundedPanel();
-            searchWrap.Location = new Point(214, 11);
-            searchWrap.Size = new Size(188, 36);
-            searchWrap.BackColor = _surfaceAlt;
+            searchWrap.Dock = DockStyle.Fill;
+            searchWrap.BackColor = _surface;
             searchWrap.CornerRadius = 18;
-            searchWrap.BorderColor = Color.FromArgb(40, 84, 128);
+            searchWrap.BorderColor = _border;
+
+            Panel searchGlyph = new DoubleBufferedPanel();
+            searchGlyph.Size = new Size(34, 36);
+            searchGlyph.Dock = DockStyle.Left;
+            searchGlyph.BackColor = _surface;
+            searchGlyph.Paint += delegate(object s, PaintEventArgs e)
+            {
+                CyberUiAssets.DrawVectorGlyph(e.Graphics, "search", new RectangleF(12f, 11f, 14f, 14f), _textSecondary);
+            };
+
+            CyberPillButton btnClearSearch = CreatePillButton("X", _surface, _textSecondary, 30, 32, 16, Color.Transparent);
+            btnClearSearch.Dock = DockStyle.Right;
+            btnClearSearch.Click += delegate
+            {
+                _txtSearch.Text = "";
+                _searchQuery = "";
+            };
+
+            Panel txtPad = new Panel();
+            txtPad.Dock = DockStyle.Fill;
+            txtPad.BackColor = _surface;
+            txtPad.Padding = new Padding(2, 9, 4, 6);
 
             _txtSearch = new TextBox();
-            _txtSearch.Location = new Point(14, 7);
-            _txtSearch.Size = new Size(134, 22);
-            _txtSearch.BackColor = _surfaceAlt;
+            _txtSearch.Dock = DockStyle.Fill;
+            _txtSearch.BackColor = _surface;
             _txtSearch.ForeColor = _textPrimary;
             _txtSearch.BorderStyle = BorderStyle.None;
             _txtSearch.Font = new Font("Segoe UI", 10f);
@@ -2509,139 +3450,67 @@ namespace LootStreamHost
                 }
             };
 
-            CyberPillButton btnClearSearch = CreatePillButton("X", _surfaceAlt, _textSecondary, 28, 26, 13, Color.Transparent);
-            btnClearSearch.Location = new Point(152, 5);
-            btnClearSearch.Click += delegate
-            {
-                _txtSearch.Text = "";
-                _searchQuery = "";
-            };
-
-            searchWrap.Controls.Add(_txtSearch);
+            txtPad.Controls.Add(_txtSearch);
+            searchWrap.Controls.Add(txtPad);
             searchWrap.Controls.Add(btnClearSearch);
+            searchWrap.Controls.Add(searchGlyph);
+            searchHost.Controls.Add(searchWrap);
 
-            _btnUpdatesTop = CreatePillButton("Updates v" + SelfInstaller.AppVersion, _surfaceAlt, _cyan, 122, 34, 17, Color.FromArgb(40, 96, 140));
-            _btnUpdatesTop.Location = new Point(534, 12);
-            _btnUpdatesTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnUpdatesTop.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            _btnUpdatesTop.Click += delegate
-            {
-                bool hasAvail;
-                lock (_updateCheckLock) { hasAvail = _updateAvailable; }
-                lock (_syncLock) { _state.DismissedUpdateStamp = ""; SaveState(); }
-                if (hasAvail)
-                {
-                    RefreshUpdateUi();
-                    SwitchTab(AppTab.Folders);
-                }
-                else
-                {
-                    TriggerBackgroundUpdateCheck(true, 0);
-                }
-            };
-
-            _btnLanStatus = CreatePillButton("OFFLINE", _surfaceAlt, _textSecondary, 198, 34, 17, _border);
-            _btnLanStatus.Location = new Point(664, 12);
-            _btnLanStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnLanStatus.Font = new Font("Consolas", 8.5f, FontStyle.Bold);
-            _btnLanStatus.Click += delegate
-            {
-                try
-                {
-                    string u = GetLanUrl();
-                    Clipboard.SetText(u);
-                    AppendLog("Copied LAN URL: " + u);
-                }
-                catch { }
-            };
-
-            CyberPillButton btnAutoMatchTop = CreatePillButton("Match Metadata", _tintPurple, Color.FromArgb(233, 213, 255), 118, 34, 17, _purple);
-            btnAutoMatchTop.Location = new Point(872, 12);
-            btnAutoMatchTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnAutoMatchTop.Click += delegate
-            {
-                TriggerBackgroundEnrichment(false);
-            };
-
-            CyberPillButton btnRescanTop = CreatePillButton("Rescan", _tintCyan, _sky, 82, 34, 17, _sky);
-            btnRescanTop.Location = new Point(998, 12);
-            btnRescanTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRescanTop.Click += delegate
-            {
-                RescanLibrary();
-                RenderActiveTab();
-            };
-
-            CyberPillButton btnQrTop = CreatePillButton("QR Login", _green, _bg, 92, 34, 17, _cyan);
-            btnQrTop.GradientStartColor = _green;
-            btnQrTop.GradientEndColor = _cyan;
-            btnQrTop.Location = new Point(1088, 12);
-            btnQrTop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnQrTop.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
-            btnQrTop.Click += delegate { ShowQrLoginDialog(); };
-
-            topInner.Controls.Add(logoBox);
-            topInner.Controls.Add(lblBrand);
-            topInner.Controls.Add(lblTag);
-            topInner.Controls.Add(searchWrap);
-            topInner.Controls.Add(_btnUpdatesTop);
-            topInner.Controls.Add(_btnLanStatus);
-            topInner.Controls.Add(btnAutoMatchTop);
-            topInner.Controls.Add(btnRescanTop);
-            topInner.Controls.Add(btnQrTop);
-            _topBar.Controls.Add(topInner);
+            // Dock Fill first, then Right and Left so edges reserve space cleanly without overlap
+            _topBar.Controls.Add(searchHost);
+            _topBar.Controls.Add(rightActions);
+            _topBar.Controls.Add(brandPanel);
         }
 
         private void BuildUpdateBanner()
         {
             _updateBannerHost = new AuroraPanel();
             _updateBannerHost.Dock = DockStyle.Top;
-            _updateBannerHost.Height = 58;
+            _updateBannerHost.Height = 56;
             _updateBannerHost.BackColor = _bg;
-            _updateBannerHost.Padding = new Padding(12, 2, 12, 6);
+            _updateBannerHost.Padding = new Padding(14, 6, 16, 4);
             _updateBannerHost.Visible = false;
 
             RoundedPanel bannerCard = new RoundedPanel();
             bannerCard.Dock = DockStyle.Fill;
-            bannerCard.BackColor = Color.FromArgb(14, 34, 52);
-            bannerCard.GradientTopColor = Color.FromArgb(15, 42, 52);
-            bannerCard.GradientBottomColor = Color.FromArgb(15, 26, 46);
-            bannerCard.TopAccentColor = _green;
-            bannerCard.CornerRadius = 16;
-            bannerCard.BorderColor = _green;
+            bannerCard.BackColor = Color.FromArgb(14, 30, 42);
+            bannerCard.LeftAccentColor = _green;
+            bannerCard.LeftAccentWidth = 4;
+            bannerCard.CornerRadius = 12;
+            bannerCard.BorderColor = Color.FromArgb(24, 118, 86);
 
             _lblUpdateBannerTitle = new Label();
             _lblUpdateBannerTitle.Text = "GitHub Update Available";
             _lblUpdateBannerTitle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             _lblUpdateBannerTitle.ForeColor = _green;
             _lblUpdateBannerTitle.BackColor = Color.Transparent;
-            _lblUpdateBannerTitle.Location = new Point(16, 6);
+            _lblUpdateBannerTitle.Location = new Point(16, 5);
             _lblUpdateBannerTitle.Size = new Size(760, 18);
             _lblUpdateBannerTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblUpdateBannerSub = new Label();
             _lblUpdateBannerSub.Text = "A newer LootStream Host release is ready on GitHub.";
-            _lblUpdateBannerSub.Font = new Font("Segoe UI", 8.5f);
+            _lblUpdateBannerSub.Font = new Font("Segoe UI", 8.3f);
             _lblUpdateBannerSub.ForeColor = _textSecondary;
             _lblUpdateBannerSub.BackColor = Color.Transparent;
-            _lblUpdateBannerSub.Location = new Point(16, 26);
+            _lblUpdateBannerSub.Location = new Point(16, 24);
             _lblUpdateBannerSub.Size = new Size(760, 16);
             _lblUpdateBannerSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            CyberPillButton btnInstallBanner = CreatePillButton("Download & Install", _green, _bg, 152, 32, 16, _cyan);
+            CyberPillButton btnInstallBanner = CreatePillButton("Download & Install", _green, _bg, 150, 30, 15, _cyan);
             btnInstallBanner.GradientStartColor = _green;
             btnInstallBanner.GradientEndColor = _cyan;
-            btnInstallBanner.Location = new Point(794, 9);
+            btnInstallBanner.Location = new Point(794, 8);
             btnInstallBanner.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnInstallBanner.Click += delegate { InstallGitHubUpdateAsync(); };
 
-            CyberPillButton btnNotesBanner = CreatePillButton("View Notes", _surfaceAlt, _textPrimary, 102, 32, 16, Color.FromArgb(72, 96, 146));
-            btnNotesBanner.Location = new Point(954, 9);
+            CyberPillButton btnNotesBanner = CreatePillButton("Release Notes", _surfaceAlt, _textPrimary, 108, 30, 15, _border);
+            btnNotesBanner.Location = new Point(952, 8);
             btnNotesBanner.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnNotesBanner.Click += delegate { OpenGitHubReleasePage(); };
 
-            CyberPillButton btnDismissBanner = CreatePillButton("Dismiss", _surfaceAlt, _textSecondary, 88, 32, 16, _border);
-            btnDismissBanner.Location = new Point(1064, 9);
+            CyberPillButton btnDismissBanner = CreatePillButton("Dismiss", _surfaceAlt, _textSecondary, 82, 30, 15, _border);
+            btnDismissBanner.Location = new Point(1068, 8);
             btnDismissBanner.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnDismissBanner.Click += delegate { DismissAvailableUpdate(); };
 
@@ -2655,99 +3524,121 @@ namespace LootStreamHost
 
         private void BuildSidebar()
         {
-            _sidebar = new AuroraPanel();
+            _sidebar = new DoubleBufferedPanel();
             _sidebar.Dock = DockStyle.Left;
-            _sidebar.Width = 232;
-            _sidebar.BackColor = _bg;
-            _sidebar.Padding = new Padding(12, 6, 8, 10);
+            _sidebar.Width = 222;
+            _sidebar.BackColor = _sidebarBg;
+            _sidebar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen hairline = new Pen(Color.FromArgb(25, 35, 58), 1f))
+                {
+                    e.Graphics.DrawLine(hairline, _sidebar.Width - 1, 0, _sidebar.Width - 1, _sidebar.Height);
+                }
+            };
 
-            RoundedPanel sideInner = new RoundedPanel();
-            sideInner.Dock = DockStyle.Fill;
-            sideInner.BackColor = _surface;
-            sideInner.GradientTopColor = Color.FromArgb(20, 29, 52);
-            sideInner.GradientBottomColor = Color.FromArgb(14, 18, 34);
-            sideInner.TopAccentColor = _purple;
-            sideInner.CornerRadius = 22;
-            sideInner.BorderColor = Color.FromArgb(46, 68, 112);
+            Label lblBrowse = new Label();
+            lblBrowse.Text = "BROWSE";
+            lblBrowse.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            lblBrowse.ForeColor = Color.FromArgb(100, 116, 139);
+            lblBrowse.BackColor = Color.Transparent;
+            lblBrowse.Location = new Point(18, 16);
+            lblBrowse.AutoSize = true;
+            _sidebar.Controls.Add(lblBrowse);
 
-            Label lblNav = new Label();
-            lblNav.Text = "LIBRARY & HOST";
-            lblNav.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
-            lblNav.ForeColor = _cyan;
-            lblNav.BackColor = Color.Transparent;
-            lblNav.Location = new Point(18, 16);
-            lblNav.AutoSize = true;
-            sideInner.Controls.Add(lblNav);
+            _navHome = CreateSidebarButton("Home", "home", 38, delegate { SwitchTab(AppTab.Home); });
+            _navMovies = CreateSidebarButton("Movies", "movie", 80, delegate { SwitchTab(AppTab.Movies); });
+            _navTv = CreateSidebarButton("TV Shows", "tv", 122, delegate { SwitchTab(AppTab.TvShows); });
+            _navGames = CreateSidebarButton("Games", "game", 164, delegate { SwitchTab(AppTab.Games); });
+            _navMusic = CreateSidebarButton("Music", "music", 206, delegate { SwitchTab(AppTab.Music); });
 
-            _navHome = CreateSidebarButton("  Home & QR Login", 42, delegate { SwitchTab(AppTab.Home); });
-            _navMovies = CreateSidebarButton("  Movies", 88, delegate { SwitchTab(AppTab.Movies); });
-            _navTv = CreateSidebarButton("  TV Shows", 134, delegate { SwitchTab(AppTab.TvShows); });
-            _navGames = CreateSidebarButton("  Games", 180, delegate { SwitchTab(AppTab.Games); });
-            _navMusic = CreateSidebarButton("  Music", 226, delegate { SwitchTab(AppTab.Music); });
-            _navTheater = CreateSidebarButton("  Theater Player", 272, delegate { SwitchTab(AppTab.Theater); });
-            _navFolders = CreateSidebarButton("  Folders & Server", 318, delegate { SwitchTab(AppTab.Folders); });
+            Label lblStudio = new Label();
+            lblStudio.Text = "STUDIO & HOST";
+            lblStudio.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+            lblStudio.ForeColor = Color.FromArgb(100, 116, 139);
+            lblStudio.BackColor = Color.Transparent;
+            lblStudio.Location = new Point(18, 260);
+            lblStudio.AutoSize = true;
+            _sidebar.Controls.Add(lblStudio);
 
-            sideInner.Controls.Add(_navHome);
-            sideInner.Controls.Add(_navMovies);
-            sideInner.Controls.Add(_navTv);
-            sideInner.Controls.Add(_navGames);
-            sideInner.Controls.Add(_navMusic);
-            sideInner.Controls.Add(_navTheater);
-            sideInner.Controls.Add(_navFolders);
+            _navTheater = CreateSidebarButton("Theater Player", "theater", 282, delegate { SwitchTab(AppTab.Theater); });
+            _navFolders = CreateSidebarButton("Folders & Pairing", "folder", 324, delegate { SwitchTab(AppTab.Folders); });
+            _navSettings = CreateSidebarButton("Settings", "settings", 366, delegate { SwitchTab(AppTab.Settings); });
 
-            // Bottom Easy Wi-Fi Pill
+            _sidebar.Controls.Add(_navHome);
+            _sidebar.Controls.Add(_navMovies);
+            _sidebar.Controls.Add(_navTv);
+            _sidebar.Controls.Add(_navGames);
+            _sidebar.Controls.Add(_navMusic);
+            _sidebar.Controls.Add(_navTheater);
+            _sidebar.Controls.Add(_navFolders);
+            _sidebar.Controls.Add(_navSettings);
+
+            // Compact Bottom Android Wi-Fi Pairing Card
             RoundedPanel sideCard = new RoundedPanel();
-            sideCard.Size = new Size(188, 104);
-            sideCard.Location = new Point(12, 520);
+            sideCard.Size = new Size(196, 134);
+            sideCard.Location = new Point(13, 502);
             sideCard.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            sideCard.BackColor = _tintCyan;
-            sideCard.GradientTopColor = _tintCyan;
-            sideCard.GradientBottomColor = _tintGreen;
-            sideCard.TopAccentColor = _green;
-            sideCard.CornerRadius = 18;
-            sideCard.BorderColor = Color.FromArgb(24, 132, 128);
+            sideCard.BackColor = _surface;
+            sideCard.CornerRadius = 14;
+            sideCard.BorderColor = _border;
 
             Label lblSideHdr = new Label();
-            lblSideHdr.Text = "ANDROID EASY LOGIN";
+            lblSideHdr.Text = "ANDROID WI-FI CODE";
             lblSideHdr.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-            lblSideHdr.ForeColor = _cyan;
+            lblSideHdr.ForeColor = _textSecondary;
             lblSideHdr.BackColor = Color.Transparent;
             lblSideHdr.Location = new Point(12, 10);
             lblSideHdr.AutoSize = true;
 
             _lblSidebarQuickCode = new Label();
-            _lblSidebarQuickCode.Text = "Easy Code: " + FormatSixDigitCode(_quickCode);
-            _lblSidebarQuickCode.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
+            _lblSidebarQuickCode.Text = "Code: " + FormatSixDigitCode(_quickCode);
+            _lblSidebarQuickCode.Font = new Font("Consolas", 11.5f, FontStyle.Bold);
             _lblSidebarQuickCode.ForeColor = _green;
             _lblSidebarQuickCode.BackColor = Color.Transparent;
-            _lblSidebarQuickCode.Location = new Point(12, 32);
-            _lblSidebarQuickCode.AutoSize = true;
+            _lblSidebarQuickCode.Location = new Point(12, 30);
+            _lblSidebarQuickCode.Size = new Size(172, 22);
 
-            CyberPillButton btnSideQr = CreatePillButton("Open QR Popup", _cyan, _bg, 164, 30, 15, _cyan);
-            btnSideQr.GradientStartColor = _cyan;
-            btnSideQr.GradientEndColor = _indigo;
-            btnSideQr.Location = new Point(12, 62);
+            _btnLanStatus = CreatePillButton("OFFLINE", _surfaceAlt, _textSecondary, 172, 24, 12, _border);
+            _btnLanStatus.Location = new Point(12, 58);
+            _btnLanStatus.Font = new Font("Consolas", 7.5f, FontStyle.Bold);
+            _btnLanStatus.Click += delegate
+            {
+                try
+                {
+                    string u = GetLanUrl();
+                    Clipboard.SetText(u);
+                    AppendLog("Copied LAN URL: " + u);
+                }
+                catch { }
+            };
+
+            CyberPillButton btnSideQr = CreatePillButton("Show QR Code", _cyan, _bg, 172, 30, 15, _cyan);
+            btnSideQr.GradientStartColor = _green;
+            btnSideQr.GradientEndColor = _cyan;
+            btnSideQr.LeftGlyph = "qr";
+            btnSideQr.Location = new Point(12, 92);
             btnSideQr.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             btnSideQr.Click += delegate { ShowQrLoginDialog(); };
 
             sideCard.Controls.Add(lblSideHdr);
             sideCard.Controls.Add(_lblSidebarQuickCode);
+            sideCard.Controls.Add(_btnLanStatus);
             sideCard.Controls.Add(btnSideQr);
-            sideInner.Controls.Add(sideCard);
-            _sidebar.Controls.Add(sideInner);
+            _sidebar.Controls.Add(sideCard);
         }
 
-        private Button CreateSidebarButton(string text, int y, EventHandler onClick)
+        private Button CreateSidebarButton(string text, string glyphKind, int y, EventHandler onClick)
         {
             CyberPillButton btn = new CyberPillButton();
             btn.Text = text;
+            btn.LeftGlyph = glyphKind;
             btn.Location = new Point(12, y);
-            btn.Size = new Size(188, 40);
-            btn.CornerRadius = 20;
+            btn.Size = new Size(196, 38);
+            btn.CornerRadius = 11;
             btn.LeftAlignedText = true;
             btn.PillBorderColor = Color.Transparent;
-            btn.BackColor = Color.FromArgb(20, 29, 49);
-            btn.ForeColor = _textPrimary;
+            btn.BackColor = _sidebarBg;
+            btn.ForeColor = _textSecondary;
             btn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             btn.Click += onClick;
             return btn;
@@ -2773,45 +3664,44 @@ namespace LootStreamHost
 
         private void BuildMiniPlayerBar()
         {
-            _miniPlayerBar = new AuroraPanel();
+            _miniPlayerBar = new DoubleBufferedPanel();
             _miniPlayerBar.Dock = DockStyle.Bottom;
-            _miniPlayerBar.Height = 64;
-            _miniPlayerBar.BackColor = _bg;
-            _miniPlayerBar.Padding = new Padding(12, 4, 12, 8);
+            _miniPlayerBar.Height = 62;
+            _miniPlayerBar.BackColor = _sidebarBg;
+            _miniPlayerBar.Padding = new Padding(14, 6, 16, 8);
             _miniPlayerBar.Visible = false;
 
             RoundedPanel miniInner = new RoundedPanel();
             miniInner.Dock = DockStyle.Fill;
-            miniInner.BackColor = _tintGreen;
-            miniInner.GradientTopColor = Color.FromArgb(14, 34, 38);
-            miniInner.GradientBottomColor = Color.FromArgb(20, 22, 44);
-            miniInner.TopAccentColor = _green;
-            miniInner.CornerRadius = 18;
-            miniInner.BorderColor = Color.FromArgb(30, 140, 110);
+            miniInner.BackColor = _surface;
+            miniInner.LeftAccentColor = _green;
+            miniInner.LeftAccentWidth = 4;
+            miniInner.CornerRadius = 12;
+            miniInner.BorderColor = _border;
 
             _lblMiniNowPlaying = new Label();
             _lblMiniNowPlaying.Text = "Not playing";
             _lblMiniNowPlaying.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
-            _lblMiniNowPlaying.ForeColor = _green;
+            _lblMiniNowPlaying.ForeColor = _textPrimary;
             _lblMiniNowPlaying.BackColor = Color.Transparent;
-            _lblMiniNowPlaying.Location = new Point(18, 14);
+            _lblMiniNowPlaying.Location = new Point(16, 12);
             _lblMiniNowPlaying.Size = new Size(560, 24);
             _lblMiniNowPlaying.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            _btnMiniPlayPause = CreateCyberButton("Pause", _cyan, _bg, 84, 32);
-            _btnMiniPlayPause.Location = new Point(860, 10);
+            _btnMiniPlayPause = CreateCyberButton("Pause", _cyan, _bg, 84, 30);
+            _btnMiniPlayPause.Location = new Point(860, 9);
             _btnMiniPlayPause.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnMiniPlayPause.Click += delegate { TogglePlayPauseCurrent(); };
 
-            Button btnMiniStop = CreateCyberButton("Stop", _surfaceAlt, _textPrimary, 72, 32);
-            btnMiniStop.Location = new Point(952, 10);
+            Button btnMiniStop = CreatePillButton("Stop", _surfaceAlt, _textPrimary, 72, 30, 15, _border);
+            btnMiniStop.Location = new Point(952, 9);
             btnMiniStop.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMiniStop.Click += delegate { StopCurrentPlayback(); };
 
-            CyberPillButton btnMiniOpen = CreatePillButton("Open Theater", _purple, Color.White, 124, 32, 16, _coral);
+            CyberPillButton btnMiniOpen = CreatePillButton("Open Theater", _purple, Color.White, 124, 30, 15, Color.Transparent);
             btnMiniOpen.GradientStartColor = _purple;
             btnMiniOpen.GradientEndColor = _indigo;
-            btnMiniOpen.Location = new Point(1032, 10);
+            btnMiniOpen.Location = new Point(1032, 9);
             btnMiniOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMiniOpen.Click += delegate { SwitchTab(AppTab.Theater); };
 
@@ -2833,14 +3723,14 @@ namespace LootStreamHost
             headerArea.Dock = DockStyle.Top;
             headerArea.Height = 68;
             headerArea.BackColor = _bg;
-            headerArea.Padding = new Padding(14, 10, 14, 6);
+            headerArea.Padding = new Padding(18, 12, 18, 4);
 
             _lblPageHeading = new Label();
             _lblPageHeading.Text = "Home";
-            _lblPageHeading.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            _lblPageHeading.ForeColor = _cyan;
+            _lblPageHeading.Font = new Font("Segoe UI", 17.5f, FontStyle.Bold);
+            _lblPageHeading.ForeColor = _textPrimary;
             _lblPageHeading.BackColor = Color.Transparent;
-            _lblPageHeading.Location = new Point(14, 10);
+            _lblPageHeading.Location = new Point(18, 8);
             _lblPageHeading.AutoSize = true;
 
             _lblPageSubheading = new Label();
@@ -2848,7 +3738,7 @@ namespace LootStreamHost
             _lblPageSubheading.Font = new Font("Segoe UI", 9f);
             _lblPageSubheading.ForeColor = _textSecondary;
             _lblPageSubheading.BackColor = Color.Transparent;
-            _lblPageSubheading.Location = new Point(16, 40);
+            _lblPageSubheading.Location = new Point(19, 41);
             _lblPageSubheading.AutoSize = true;
 
             _filterBar = new AuroraPanel();
@@ -2861,15 +3751,15 @@ namespace LootStreamHost
             _btnFilterAll.Location = new Point(0, 2);
             _btnFilterAll.Click += delegate { _libraryFilter = "ALL"; RenderActiveTab(); };
 
-            _btnFilterFav = CreatePillButton("Favorites", _surfaceAlt, _gold, 98, 32, 16, _border);
+            _btnFilterFav = CreatePillButton("Favorites", _surface, _gold, 98, 32, 16, _border);
             _btnFilterFav.Location = new Point(84, 2);
             _btnFilterFav.Click += delegate { _libraryFilter = "FAV"; RenderActiveTab(); };
 
-            _btnFilterUnwatched = CreatePillButton("Unwatched", _surfaceAlt, _purple, 104, 32, 16, _border);
+            _btnFilterUnwatched = CreatePillButton("Unwatched", _surface, _purple, 104, 32, 16, _border);
             _btnFilterUnwatched.Location = new Point(190, 2);
             _btnFilterUnwatched.Click += delegate { _libraryFilter = "UNWATCHED"; RenderActiveTab(); };
 
-            _btnFilterNeedsMeta = CreatePillButton("Needs Metadata", _surfaceAlt, _coral, 134, 32, 16, _border);
+            _btnFilterNeedsMeta = CreatePillButton("Needs Metadata", _surface, _coral, 134, 32, 16, _border);
             _btnFilterNeedsMeta.Location = new Point(302, 2);
             _btnFilterNeedsMeta.Click += delegate { _libraryFilter = "NEEDSMETA"; RenderActiveTab(); };
 
@@ -2886,7 +3776,7 @@ namespace LootStreamHost
             _mediaGrid.Dock = DockStyle.Fill;
             _mediaGrid.AutoScroll = true;
             _mediaGrid.BackColor = _bg;
-            _mediaGrid.Padding = new Padding(10, 6, 14, 20);
+            _mediaGrid.Padding = new Padding(14, 6, 18, 22);
             _mediaGrid.WrapContents = true;
 
             _libraryPage.Controls.Add(_mediaGrid);
@@ -2901,13 +3791,20 @@ namespace LootStreamHost
             _theaterPage.Visible = false;
 
             // Theater Top Overlay Bar
-            Panel theaterTop = new Panel();
+            Panel theaterTop = new DoubleBufferedPanel();
             theaterTop.Dock = DockStyle.Top;
-            theaterTop.Height = 56;
-            theaterTop.BackColor = _surface;
+            theaterTop.Height = 58;
+            theaterTop.BackColor = _sidebarBg;
+            theaterTop.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen hairline = new Pen(_border, 1f))
+                {
+                    e.Graphics.DrawLine(hairline, 0, theaterTop.Height - 1, theaterTop.Width, theaterTop.Height - 1);
+                }
+            };
 
-            Button btnBack = CreateCyberButton("< Library", _surfaceAlt, _textPrimary, 96, 32);
-            btnBack.Location = new Point(14, 12);
+            Button btnBack = CreatePillButton("< Library", _surface, _textPrimary, 96, 32, 16, _border);
+            btnBack.Location = new Point(16, 13);
             btnBack.Click += delegate
             {
                 if (_isFullscreen) ToggleFullscreen();
@@ -2918,20 +3815,22 @@ namespace LootStreamHost
             _lblTheaterTitle.Text = "Select any Movie, TV Show, or Music track to play";
             _lblTheaterTitle.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
             _lblTheaterTitle.ForeColor = _textPrimary;
-            _lblTheaterTitle.Location = new Point(122, 8);
-            _lblTheaterTitle.Size = new Size(470, 22);
+            _lblTheaterTitle.BackColor = Color.Transparent;
+            _lblTheaterTitle.Location = new Point(124, 9);
+            _lblTheaterTitle.Size = new Size(460, 22);
             _lblTheaterTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblTheaterSub = new Label();
             _lblTheaterSub.Text = "Built-in Desktop Media Player";
             _lblTheaterSub.Font = new Font("Segoe UI", 8.5f);
             _lblTheaterSub.ForeColor = _cyan;
-            _lblTheaterSub.Location = new Point(123, 31);
-            _lblTheaterSub.Size = new Size(470, 18);
+            _lblTheaterSub.BackColor = Color.Transparent;
+            _lblTheaterSub.Location = new Point(125, 32);
+            _lblTheaterSub.Size = new Size(460, 18);
             _lblTheaterSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            _btnTheaterFav = CreateCyberButton("Favorite", _surfaceAlt, _textPrimary, 92, 32);
-            _btnTheaterFav.Location = new Point(530, 12);
+            _btnTheaterFav = CreatePillButton("Favorite", _surface, _textPrimary, 92, 32, 16, _border);
+            _btnTheaterFav.Location = new Point(530, 13);
             _btnTheaterFav.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterFav.Click += delegate
             {
@@ -2942,8 +3841,8 @@ namespace LootStreamHost
                 }
             };
 
-            _btnTheaterWatched = CreateCyberButton("Watched", _surfaceAlt, _textPrimary, 92, 32);
-            _btnTheaterWatched.Location = new Point(628, 12);
+            _btnTheaterWatched = CreatePillButton("Watched", _surface, _textPrimary, 92, 32, 16, _border);
+            _btnTheaterWatched.Location = new Point(628, 13);
             _btnTheaterWatched.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterWatched.Click += delegate
             {
@@ -2954,13 +3853,16 @@ namespace LootStreamHost
                 }
             };
 
-            Button btnWebTheater = CreateCyberButton("Web Theater", _surfaceAlt, _purple, 114, 32);
-            btnWebTheater.Location = new Point(726, 12);
+            CyberPillButton btnWebTheater = CreatePillButton("Web Player", _surface, _sky, 114, 32, 16, _border);
+            btnWebTheater.LeftGlyph = "theater";
+            btnWebTheater.Location = new Point(726, 13);
             btnWebTheater.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnWebTheater.Click += delegate { OpenCurrentInWebTheater(); };
 
-            _btnTheaterFullscreen = CreateCyberButton("Fullscreen", _cyan, _bg, 112, 32);
-            _btnTheaterFullscreen.Location = new Point(848, 12);
+            _btnTheaterFullscreen = CreatePillButton("Fullscreen", _cyan, _bg, 112, 32, 16, _cyan);
+            _btnTheaterFullscreen.GradientStartColor = _green;
+            _btnTheaterFullscreen.GradientEndColor = _cyan;
+            _btnTheaterFullscreen.Location = new Point(848, 13);
             _btnTheaterFullscreen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterFullscreen.Click += delegate { ToggleFullscreen(); };
 
@@ -2972,20 +3874,25 @@ namespace LootStreamHost
             theaterTop.Controls.Add(btnWebTheater);
             theaterTop.Controls.Add(_btnTheaterFullscreen);
 
-            // Theater Bottom Controls
-            Panel theaterBottom = new Panel();
+            // Theater Bottom Controls with Custom GDI+ CinemaSlider
+            Panel theaterBottom = new DoubleBufferedPanel();
             theaterBottom.Dock = DockStyle.Bottom;
-            theaterBottom.Height = 98;
-            theaterBottom.BackColor = _surface;
+            theaterBottom.Height = 96;
+            theaterBottom.BackColor = _sidebarBg;
+            theaterBottom.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen hairline = new Pen(_border, 1f))
+                {
+                    e.Graphics.DrawLine(hairline, 0, 0, theaterBottom.Width, 0);
+                }
+            };
 
-            _seekBar = new TrackBar();
-            _seekBar.Location = new Point(16, 8);
-            _seekBar.Size = new Size(850, 32);
+            _seekBar = new CinemaSlider();
+            _seekBar.Location = new Point(16, 10);
+            _seekBar.Size = new Size(850, 26);
             _seekBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _seekBar.Minimum = 0;
             _seekBar.Maximum = 1000;
-            _seekBar.TickStyle = TickStyle.None;
-            _seekBar.BackColor = _surface;
             _seekBar.MouseDown += delegate { _isSeekingDrag = true; };
             _seekBar.MouseUp += delegate
             {
@@ -2997,37 +3904,42 @@ namespace LootStreamHost
             _lblTheaterTime.Text = "0:00 / 0:00";
             _lblTheaterTime.Font = new Font("Consolas", 9.5f, FontStyle.Bold);
             _lblTheaterTime.ForeColor = _textSecondary;
+            _lblTheaterTime.BackColor = Color.Transparent;
             _lblTheaterTime.TextAlign = ContentAlignment.MiddleRight;
-            _lblTheaterTime.Location = new Point(874, 14);
+            _lblTheaterTime.Location = new Point(874, 12);
             _lblTheaterTime.Size = new Size(106, 22);
             _lblTheaterTime.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
-            Button btnPrev = CreateCyberButton("|< Prev", _surfaceAlt, _textPrimary, 78, 34);
-            btnPrev.Location = new Point(18, 48);
+            Button btnPrev = CreatePillButton("|< Prev", _surface, _textPrimary, 78, 34, 17, _border);
+            btnPrev.Location = new Point(18, 46);
             btnPrev.Click += delegate { PlayAdjacentItem(-1); };
 
-            Button btnRew = CreateCyberButton("-10s", _surfaceAlt, _textPrimary, 60, 34);
-            btnRew.Location = new Point(104, 48);
+            Button btnRew = CreatePillButton("-10s", _surface, _textPrimary, 60, 34, 17, _border);
+            btnRew.Location = new Point(104, 46);
             btnRew.Click += delegate { SeekRelative(-10.0); };
 
-            _btnTheaterPlayPause = CreateCyberButton("Play", _green, _bg, 108, 34);
-            _btnTheaterPlayPause.Location = new Point(172, 48);
-            _btnTheaterPlayPause.Click += delegate { TogglePlayPauseCurrent(); };
+            CyberPillButton playBtn = CreatePillButton("Play", _green, _bg, 112, 34, 17, _cyan);
+            playBtn.GradientStartColor = _green;
+            playBtn.GradientEndColor = _cyan;
+            playBtn.LeftGlyph = "play";
+            playBtn.Location = new Point(172, 46);
+            playBtn.Click += delegate { TogglePlayPauseCurrent(); };
+            _btnTheaterPlayPause = playBtn;
 
-            Button btnFwd = CreateCyberButton("+10s", _surfaceAlt, _textPrimary, 60, 34);
-            btnFwd.Location = new Point(288, 48);
+            Button btnFwd = CreatePillButton("+10s", _surface, _textPrimary, 60, 34, 17, _border);
+            btnFwd.Location = new Point(292, 46);
             btnFwd.Click += delegate { SeekRelative(10.0); };
 
-            Button btnNext = CreateCyberButton("Next >|", _surfaceAlt, _textPrimary, 78, 34);
-            btnNext.Location = new Point(356, 48);
+            Button btnNext = CreatePillButton("Next >|", _surface, _textPrimary, 78, 34, 17, _border);
+            btnNext.Location = new Point(360, 46);
             btnNext.Click += delegate { PlayAdjacentItem(1); };
 
-            Button btnStop = CreateCyberButton("Stop", _surfaceAlt, Color.FromArgb(248, 113, 113), 78, 34);
-            btnStop.Location = new Point(442, 48);
+            Button btnStop = CreatePillButton("Stop", _surface, _coral, 78, 34, 17, _border);
+            btnStop.Location = new Point(446, 46);
             btnStop.Click += delegate { StopCurrentPlayback(); };
 
-            _btnTheaterMute = CreateCyberButton("Vol", _surfaceAlt, _cyan, 56, 34);
-            _btnTheaterMute.Location = new Point(774, 48);
+            _btnTheaterMute = CreatePillButton("Vol", _surface, _cyan, 58, 34, 17, _border);
+            _btnTheaterMute.Location = new Point(772, 46);
             _btnTheaterMute.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnTheaterMute.Click += delegate
             {
@@ -3035,18 +3947,18 @@ namespace LootStreamHost
                 if (_wpfHost != null) _wpfHost.SetMute(_isMuted);
                 if (_wmpHost != null) _wmpHost.SetMute(_isMuted);
                 _btnTheaterMute.Text = _isMuted ? "Muted" : "Vol";
-                _btnTheaterMute.ForeColor = _isMuted ? Color.FromArgb(248, 113, 113) : _cyan;
+                _btnTheaterMute.ForeColor = _isMuted ? _coral : _cyan;
             };
 
-            _volumeBar = new TrackBar();
-            _volumeBar.Location = new Point(836, 48);
-            _volumeBar.Size = new Size(140, 34);
+            _volumeBar = new CinemaSlider();
+            _volumeBar.Location = new Point(838, 50);
+            _volumeBar.Size = new Size(138, 26);
             _volumeBar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _volumeBar.Minimum = 0;
             _volumeBar.Maximum = 100;
             _volumeBar.Value = 85;
-            _volumeBar.TickStyle = TickStyle.None;
-            _volumeBar.BackColor = _surface;
+            _volumeBar.FillStartColor = _purple;
+            _volumeBar.FillEndColor = _cyan;
             _volumeBar.Scroll += delegate
             {
                 if (_wpfHost != null) _wpfHost.SetVolume(_volumeBar.Value);
@@ -3095,22 +4007,30 @@ namespace LootStreamHost
             // Music Cover Stage overlay (shown during AUDIO playback cleanly above hidden video frame)
             _audioStagePanel = new AuroraPanel();
             _audioStagePanel.Dock = DockStyle.Fill;
-            _audioStagePanel.BackColor = Color.FromArgb(13, 21, 42);
+            _audioStagePanel.BackColor = _bg;
             _audioStagePanel.Visible = false;
 
+            RoundedPanel audioArtFrame = new RoundedPanel();
+            audioArtFrame.Size = new Size(276, 276);
+            audioArtFrame.Location = new Point(352, 82);
+            audioArtFrame.Anchor = AnchorStyles.None;
+            audioArtFrame.BackColor = _surface;
+            audioArtFrame.CornerRadius = 18;
+            audioArtFrame.BorderColor = _border;
+            audioArtFrame.ClipToRoundedRegion = true;
+
             _picAudioArt = new PictureBox();
-            _picAudioArt.Size = new Size(260, 260);
-            _picAudioArt.Location = new Point(360, 90);
-            _picAudioArt.Anchor = AnchorStyles.None;
+            _picAudioArt.Dock = DockStyle.Fill;
             _picAudioArt.SizeMode = PictureBoxSizeMode.Zoom;
             _picAudioArt.BackColor = _surface;
+            audioArtFrame.Controls.Add(_picAudioArt);
 
             _lblAudioStageTitle = new Label();
             _lblAudioStageTitle.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
             _lblAudioStageTitle.ForeColor = _textPrimary;
             _lblAudioStageTitle.BackColor = Color.Transparent;
             _lblAudioStageTitle.TextAlign = ContentAlignment.MiddleCenter;
-            _lblAudioStageTitle.Location = new Point(140, 368);
+            _lblAudioStageTitle.Location = new Point(140, 372);
             _lblAudioStageTitle.Size = new Size(700, 34);
             _lblAudioStageTitle.Anchor = AnchorStyles.None;
 
@@ -3119,11 +4039,11 @@ namespace LootStreamHost
             _lblAudioStageSub.ForeColor = _green;
             _lblAudioStageSub.BackColor = Color.Transparent;
             _lblAudioStageSub.TextAlign = ContentAlignment.MiddleCenter;
-            _lblAudioStageSub.Location = new Point(140, 404);
+            _lblAudioStageSub.Location = new Point(140, 408);
             _lblAudioStageSub.Size = new Size(700, 24);
             _lblAudioStageSub.Anchor = AnchorStyles.None;
 
-            _audioStagePanel.Controls.Add(_picAudioArt);
+            _audioStagePanel.Controls.Add(audioArtFrame);
             _audioStagePanel.Controls.Add(_lblAudioStageTitle);
             _audioStagePanel.Controls.Add(_lblAudioStageSub);
             _theaterVideoFrame.Controls.Add(_audioStagePanel);
@@ -3134,32 +4054,41 @@ namespace LootStreamHost
             _wmpFallbackPanel.BackColor = _bg;
             _wmpFallbackPanel.Visible = false;
 
+            RoundedPanel fallbackCard = new RoundedPanel();
+            fallbackCard.Size = new Size(680, 240);
+            fallbackCard.Location = new Point(150, 150);
+            fallbackCard.Anchor = AnchorStyles.None;
+            fallbackCard.BackColor = _surface;
+            fallbackCard.CornerRadius = 18;
+            fallbackCard.BorderColor = _border;
+
             Label lblNoWmp = new Label();
-            lblNoWmp.Text = "Built-in Windows decoder could not play this file format directly.\nOpen it in LootStream Web Theater or your installed PC player (VLC / Media Player):";
-            lblNoWmp.ForeColor = _textSecondary;
-            lblNoWmp.Font = new Font("Segoe UI", 11f);
+            lblNoWmp.Text = "Built-in Windows decoder could not play this file format directly.\nOpen it in LootStream Website Player or your installed PC player (VLC / Media Player):";
+            lblNoWmp.ForeColor = _textPrimary;
+            lblNoWmp.BackColor = Color.Transparent;
+            lblNoWmp.Font = new Font("Segoe UI", 10.8f);
             lblNoWmp.TextAlign = ContentAlignment.MiddleCenter;
-            lblNoWmp.Location = new Point(160, 188);
-            lblNoWmp.Size = new Size(660, 56);
-            lblNoWmp.Anchor = AnchorStyles.None;
+            lblNoWmp.Location = new Point(24, 24);
+            lblNoWmp.Size = new Size(632, 56);
 
             _lblFallbackReason = new Label();
             _lblFallbackReason.Text = "";
             _lblFallbackReason.ForeColor = _gold;
+            _lblFallbackReason.BackColor = Color.Transparent;
             _lblFallbackReason.Font = new Font("Segoe UI", 8.5f);
             _lblFallbackReason.TextAlign = ContentAlignment.MiddleCenter;
-            _lblFallbackReason.Location = new Point(160, 248);
-            _lblFallbackReason.Size = new Size(660, 24);
-            _lblFallbackReason.Anchor = AnchorStyles.None;
+            _lblFallbackReason.Location = new Point(24, 84);
+            _lblFallbackReason.Size = new Size(632, 24);
 
-            Button btnOpenWebPlayer = CreateCyberButton("Open in Web Theater", _cyan, _bg, 210, 42);
-            btnOpenWebPlayer.Location = new Point(256, 286);
-            btnOpenWebPlayer.Anchor = AnchorStyles.None;
+            CyberPillButton btnOpenWebPlayer = CreatePillButton("Open in Website Player", _cyan, _bg, 214, 40, 20, _cyan);
+            btnOpenWebPlayer.GradientStartColor = _green;
+            btnOpenWebPlayer.GradientEndColor = _cyan;
+            btnOpenWebPlayer.LeftGlyph = "theater";
+            btnOpenWebPlayer.Location = new Point(108, 124);
             btnOpenWebPlayer.Click += delegate { OpenCurrentInWebTheater(); };
 
-            Button btnOpenExternal = CreateCyberButton("Open in External PC Player", _green, _bg, 224, 42);
-            btnOpenExternal.Location = new Point(482, 286);
-            btnOpenExternal.Anchor = AnchorStyles.None;
+            Button btnOpenExternal = CreatePillButton("Open in PC Player", _surfaceAlt, _textPrimary, 214, 40, 20, _border);
+            btnOpenExternal.Location = new Point(342, 124);
             btnOpenExternal.Click += delegate
             {
                 if (_currentItem != null && File.Exists(_currentItem.FilePath))
@@ -3169,9 +4098,8 @@ namespace LootStreamHost
                 }
             };
 
-            Button btnRetryBuiltIn = CreateCyberButton("Retry Built-in Player", _surfaceAlt, _textPrimary, 190, 36);
-            btnRetryBuiltIn.Location = new Point(390, 344);
-            btnRetryBuiltIn.Anchor = AnchorStyles.None;
+            Button btnRetryBuiltIn = CreatePillButton("Retry Built-in Player", _surfaceAlt, _textSecondary, 184, 34, 17, _border);
+            btnRetryBuiltIn.Location = new Point(248, 180);
             btnRetryBuiltIn.Click += delegate
             {
                 if (_currentItem != null)
@@ -3180,11 +4108,12 @@ namespace LootStreamHost
                 }
             };
 
-            _wmpFallbackPanel.Controls.Add(lblNoWmp);
-            _wmpFallbackPanel.Controls.Add(_lblFallbackReason);
-            _wmpFallbackPanel.Controls.Add(btnOpenWebPlayer);
-            _wmpFallbackPanel.Controls.Add(btnOpenExternal);
-            _wmpFallbackPanel.Controls.Add(btnRetryBuiltIn);
+            fallbackCard.Controls.Add(lblNoWmp);
+            fallbackCard.Controls.Add(_lblFallbackReason);
+            fallbackCard.Controls.Add(btnOpenWebPlayer);
+            fallbackCard.Controls.Add(btnOpenExternal);
+            fallbackCard.Controls.Add(btnRetryBuiltIn);
+            _wmpFallbackPanel.Controls.Add(fallbackCard);
             _theaterVideoFrame.Controls.Add(_wmpFallbackPanel);
 
             _theaterPage.Controls.Add(_theaterVideoFrame);
@@ -3198,101 +4127,56 @@ namespace LootStreamHost
             _foldersPage.Dock = DockStyle.Fill;
             _foldersPage.BackColor = _bg;
             _foldersPage.AutoScroll = true;
-            _foldersPage.Padding = new Padding(16, 14, 18, 22);
+            _foldersPage.Padding = new Padding(18, 14, 20, 22);
             _foldersPage.Visible = false;
 
             Label lblHdr = new Label();
-            lblHdr.Text = "Shared Folders, Pairing & Private Metadata Settings";
-            lblHdr.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            lblHdr.ForeColor = _coral;
+            lblHdr.Text = "Shared Media Folders & Android Pairing";
+            lblHdr.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+            lblHdr.ForeColor = _textPrimary;
             lblHdr.BackColor = Color.Transparent;
-            lblHdr.Location = new Point(16, 12);
+            lblHdr.Location = new Point(18, 12);
             lblHdr.AutoSize = true;
 
-            RoundedPanel cfgCard = new RoundedPanel();
-            cfgCard.Location = new Point(16, 52);
-            cfgCard.Size = new Size(920, 142);
-            cfgCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            cfgCard.BackColor = _surface;
-            cfgCard.GradientTopColor = _tintCyan;
-            cfgCard.GradientBottomColor = _surface;
-            cfgCard.TopAccentColor = _cyan;
-            cfgCard.CornerRadius = 20;
-            cfgCard.BorderColor = Color.FromArgb(30, 90, 130);
+            CyberPillButton btnOpenSettingsFromFolders = CreatePillButton("Open Settings", _surface, _cyan, 144, 34, 17, _border);
+            btnOpenSettingsFromFolders.LeftGlyph = "settings";
+            btnOpenSettingsFromFolders.Location = new Point(792, 12);
+            btnOpenSettingsFromFolders.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnOpenSettingsFromFolders.Click += delegate { SwitchTab(AppTab.Settings); };
 
-            Label lblName = MakeLabel("Host Name:", 18, 14, _textSecondary);
-            lblName.BackColor = Color.Transparent;
-            _txtServerName = MakeTextBox(_state.ServerName, 18, 36, 240, _surfaceAlt, _textPrimary);
-
-            Label lblPort = MakeLabel("Port:", 274, 14, _textSecondary);
-            lblPort.BackColor = Color.Transparent;
-            _txtPort = MakeTextBox(_state.Port.ToString(), 274, 36, 82, _surfaceAlt, _textPrimary);
-
-            string pinLabel = string.IsNullOrEmpty(_state.Pin) ? "Pairing PIN (optional):" : "New PIN (blank keeps):";
-            Label lblPin = MakeLabel(pinLabel, 372, 14, _textSecondary);
-            lblPin.BackColor = Color.Transparent;
-            _txtPin = MakeTextBox("", 372, 36, 140, _surfaceAlt, _textPrimary);
-            _txtPin.UseSystemPasswordChar = true;
-
-            CyberPillButton btnSaveCfg = CreatePillButton("Save Config", _purple, Color.White, 118, 34, 17, _coral);
-            btnSaveCfg.GradientStartColor = _purple;
-            btnSaveCfg.GradientEndColor = _indigo;
-            btnSaveCfg.Location = new Point(528, 32);
-            btnSaveCfg.Click += delegate
-            {
-                lock (_syncLock)
-                {
-                    if (!string.IsNullOrEmpty(_txtServerName.Text.Trim())) _state.ServerName = _txtServerName.Text.Trim();
-                    string typedPin = _txtPin.Text.Trim();
-                    if (!string.IsNullOrEmpty(typedPin))
-                    {
-                        _state.Pin = typedPin;
-                        _txtPin.Text = "";
-                    }
-                    SaveState();
-                }
-                AppendLog("Saved host configuration.");
-            };
-
-            _lblServerStatusPill = new Label();
-            _lblServerStatusPill.Text = "STOPPED";
-            _lblServerStatusPill.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            _lblServerStatusPill.ForeColor = _textSecondary;
-            _lblServerStatusPill.BackColor = _surfaceAlt;
-            _lblServerStatusPill.TextAlign = ContentAlignment.MiddleCenter;
-            _lblServerStatusPill.Location = new Point(664, 33);
-            _lblServerStatusPill.Size = new Size(92, 32);
-            _lblServerStatusPill.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-
-            _btnToggleServer = CreateCyberButton("Start Server", _cyan, _bg, 134, 34);
-            _btnToggleServer.Location = new Point(768, 32);
-            _btnToggleServer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnToggleServer.Click += delegate { ToggleServer(); };
+            RoundedPanel pairStrip = new RoundedPanel();
+            pairStrip.Location = new Point(18, 54);
+            pairStrip.Size = new Size(918, 68);
+            pairStrip.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            pairStrip.BackColor = _surface;
+            pairStrip.CornerRadius = 14;
+            pairStrip.BorderColor = _border;
 
             _lblQuickCode = new Label();
             _lblQuickCode.Text = "Code: " + FormatSixDigitCode(_quickCode);
-            _lblQuickCode.Font = new Font("Consolas", 13f, FontStyle.Bold);
+            _lblQuickCode.Font = new Font("Consolas", 13.5f, FontStyle.Bold);
             _lblQuickCode.ForeColor = _cyan;
             _lblQuickCode.BackColor = Color.Transparent;
-            _lblQuickCode.Location = new Point(18, 90);
-            _lblQuickCode.Size = new Size(170, 30);
+            _lblQuickCode.Location = new Point(18, 20);
+            _lblQuickCode.Size = new Size(170, 28);
 
             _lblLanUrl = new Label();
             _lblLanUrl.Text = GetLanUrl();
             _lblLanUrl.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
             _lblLanUrl.ForeColor = _green;
             _lblLanUrl.BackColor = Color.Transparent;
-            _lblLanUrl.Location = new Point(196, 94);
-            _lblLanUrl.Size = new Size(240, 26);
+            _lblLanUrl.Location = new Point(196, 22);
+            _lblLanUrl.Size = new Size(270, 24);
 
-            Button btnNewCode = CreateCyberButton("New Code", _surfaceAlt, _cyan, 98, 32);
-            btnNewCode.Location = new Point(448, 88);
+            Button btnNewCode = CreatePillButton("New Code", _surfaceAlt, _cyan, 102, 34, 17, _border);
+            btnNewCode.Location = new Point(476, 17);
             btnNewCode.Click += delegate { RefreshQuickCode(); };
 
-            CyberPillButton btnShowQr = CreatePillButton("Show QR Code", _green, _bg, 124, 32, 16, _cyan);
+            CyberPillButton btnShowQr = CreatePillButton("Show QR Code", _green, _bg, 134, 34, 17, _cyan);
             btnShowQr.GradientStartColor = _green;
             btnShowQr.GradientEndColor = _cyan;
-            btnShowQr.Location = new Point(556, 88);
+            btnShowQr.LeftGlyph = "qr";
+            btnShowQr.Location = new Point(588, 17);
             btnShowQr.Click += delegate { ShowQrLoginDialog(); };
 
             _lblMediaCount = new Label();
@@ -3301,9 +4185,287 @@ namespace LootStreamHost
             _lblMediaCount.ForeColor = _purple;
             _lblMediaCount.BackColor = Color.Transparent;
             _lblMediaCount.TextAlign = ContentAlignment.MiddleRight;
-            _lblMediaCount.Location = new Point(760, 92);
-            _lblMediaCount.Size = new Size(142, 26);
+            _lblMediaCount.Location = new Point(756, 21);
+            _lblMediaCount.Size = new Size(144, 24);
             _lblMediaCount.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            pairStrip.Controls.Add(_lblQuickCode);
+            pairStrip.Controls.Add(_lblLanUrl);
+            pairStrip.Controls.Add(btnNewCode);
+            pairStrip.Controls.Add(btnShowQr);
+            pairStrip.Controls.Add(_lblMediaCount);
+
+            // Shared Folders + Paired Devices split
+            RoundedPanel foldersCard = new RoundedPanel();
+            foldersCard.Location = new Point(18, 134);
+            foldersCard.Size = new Size(582, 240);
+            foldersCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            foldersCard.BackColor = _surface;
+            foldersCard.CornerRadius = 14;
+            foldersCard.BorderColor = _border;
+
+            Label lblFolders = MakeLabel("Shared Media Folders (Movies, TV Shows, Games, Music)", 18, 14, _textPrimary);
+            lblFolders.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            lblFolders.BackColor = Color.Transparent;
+
+            _lstFolders = new ListBox();
+            _lstFolders.Location = new Point(18, 40);
+            _lstFolders.Size = new Size(414, 182);
+            _lstFolders.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            _lstFolders.BackColor = _surfaceAlt;
+            _lstFolders.ForeColor = _textPrimary;
+            _lstFolders.BorderStyle = BorderStyle.FixedSingle;
+            _lstFolders.Font = new Font("Consolas", 9f);
+            RefreshFolderList();
+
+            Button btnAddFolder = CreatePillButton("+ Add Folder", _green, _bg, 126, 34, 17, _cyan);
+            btnAddFolder.Location = new Point(442, 40);
+            btnAddFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnAddFolder.Click += delegate { AddFolder(); };
+
+            Button btnRemoveFolder = CreatePillButton("Remove Folder", _surfaceAlt, _coral, 126, 34, 17, _border);
+            btnRemoveFolder.Location = new Point(442, 82);
+            btnRemoveFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnRemoveFolder.Click += delegate { RemoveSelectedFolder(); };
+
+            CyberPillButton btnRescan = CreatePillButton("Rescan Library", _surfaceAlt, _cyan, 126, 34, 17, _border);
+            btnRescan.Location = new Point(442, 124);
+            btnRescan.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnRescan.Click += delegate { RescanLibrary(); };
+
+            foldersCard.Controls.Add(lblFolders);
+            foldersCard.Controls.Add(_lstFolders);
+            foldersCard.Controls.Add(btnAddFolder);
+            foldersCard.Controls.Add(btnRemoveFolder);
+            foldersCard.Controls.Add(btnRescan);
+
+            RoundedPanel pairedCard = new RoundedPanel();
+            pairedCard.Location = new Point(612, 134);
+            pairedCard.Size = new Size(324, 240);
+            pairedCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            pairedCard.BackColor = _surface;
+            pairedCard.CornerRadius = 14;
+            pairedCard.BorderColor = _border;
+
+            Label lblPaired = MakeLabel("Paired Android Devices", 16, 14, _textPrimary);
+            lblPaired.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            lblPaired.BackColor = Color.Transparent;
+
+            _lstPairedDevices = new ListBox();
+            _lstPairedDevices.Location = new Point(16, 40);
+            _lstPairedDevices.Size = new Size(292, 182);
+            _lstPairedDevices.BackColor = _surfaceAlt;
+            _lstPairedDevices.ForeColor = _textPrimary;
+            _lstPairedDevices.BorderStyle = BorderStyle.FixedSingle;
+            _lstPairedDevices.Font = new Font("Segoe UI", 9f);
+            RefreshPairedDevicesList();
+
+            pairedCard.Controls.Add(lblPaired);
+            pairedCard.Controls.Add(_lstPairedDevices);
+
+            Label lblLog = MakeLabel("Server, Playback & Metadata Activity Log", 18, 388, _textSecondary);
+            lblLog.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            lblLog.BackColor = Color.Transparent;
+            _txtLog = new TextBox();
+            _txtLog.Location = new Point(18, 412);
+            _txtLog.Size = new Size(918, 218);
+            _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            _txtLog.Multiline = true;
+            _txtLog.ReadOnly = true;
+            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.BackColor = _surface;
+            _txtLog.ForeColor = _textSecondary;
+            _txtLog.BorderStyle = BorderStyle.FixedSingle;
+            _txtLog.Font = new Font("Consolas", 8.5f);
+
+            _foldersPage.Controls.Add(lblHdr);
+            _foldersPage.Controls.Add(btnOpenSettingsFromFolders);
+            _foldersPage.Controls.Add(pairStrip);
+            _foldersPage.Controls.Add(foldersCard);
+            _foldersPage.Controls.Add(pairedCard);
+            _foldersPage.Controls.Add(lblLog);
+            _foldersPage.Controls.Add(_txtLog);
+        }
+
+        private void BuildSettingsPage()
+        {
+            _settingsPage = new AuroraPanel();
+            _settingsPage.Dock = DockStyle.Fill;
+            _settingsPage.BackColor = _bg;
+            _settingsPage.AutoScroll = true;
+            _settingsPage.Padding = new Padding(18, 14, 20, 28);
+            _settingsPage.Visible = false;
+
+            Label lblHdr = new Label();
+            lblHdr.Text = "Studio & Server Settings";
+            lblHdr.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+            lblHdr.ForeColor = _textPrimary;
+            lblHdr.BackColor = Color.Transparent;
+            lblHdr.Location = new Point(18, 12);
+            lblHdr.AutoSize = true;
+
+            // Card 1: HTTPS / TLS Security
+            RoundedPanel httpsCard = new RoundedPanel();
+            httpsCard.Location = new Point(18, 52);
+            httpsCard.Size = new Size(918, 114);
+            httpsCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            httpsCard.BackColor = _surface;
+            httpsCard.CornerRadius = 14;
+            httpsCard.BorderColor = _border;
+
+            _lblHttpsStatus = new Label();
+            _lblHttpsStatus.Text = "HTTPS / TLS Security: HTTP Mode (unencrypted local LAN)";
+            _lblHttpsStatus.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            _lblHttpsStatus.ForeColor = _cyan;
+            _lblHttpsStatus.BackColor = Color.Transparent;
+            _lblHttpsStatus.Location = new Point(18, 12);
+            _lblHttpsStatus.Size = new Size(880, 22);
+            _lblHttpsStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _chkUseHttps = new CheckBox();
+            _chkUseHttps.Text = "Enable HTTPS (TLS) for LootStream server, LAN QR pairing && Website Theater";
+            _chkUseHttps.Checked = _state.UseHttps;
+            _chkUseHttps.ForeColor = _textPrimary;
+            _chkUseHttps.BackColor = Color.Transparent;
+            _chkUseHttps.Location = new Point(18, 40);
+            _chkUseHttps.Size = new Size(560, 24);
+
+            CyberPillButton btnGenHttpsCert = CreatePillButton("Generate Self-Signed Cert (UAC)", _surfaceAlt, _green, 232, 34, 17, _border);
+            btnGenHttpsCert.Location = new Point(18, 68);
+            btnGenHttpsCert.Click += delegate
+            {
+                int targetPort = _state.Port;
+                int parsedP;
+                if (_txtPort != null && int.TryParse(_txtPort.Text.Trim(), out parsedP) && parsedP >= 1024 && parsedP <= 65535)
+                {
+                    targetPort = parsedP;
+                }
+                string newTp;
+                string certMsg;
+                bool okCert = SelfInstaller.GenerateAndBindSelfSignedHttpsCert(targetPort, _state.HttpsCertThumbprint, out newTp, out certMsg);
+                if (okCert)
+                {
+                    lock (_syncLock)
+                    {
+                        _state.HttpsCertThumbprint = newTp;
+                        _state.UseHttps = true;
+                        _state.Port = targetPort;
+                        SaveState();
+                    }
+                    if (_chkUseHttps != null) _chkUseHttps.Checked = true;
+                    RestartServerCleanly();
+                    AppendLog(certMsg);
+                    MessageBox.Show(this, certMsg + "\nThumbprint: " + newTp, "LootStream HTTPS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    AppendLog(certMsg);
+                    MessageBox.Show(this, certMsg, "LootStream HTTPS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                RefreshSettingsUi();
+            };
+
+            CyberPillButton btnApplyHttpsRestart = CreatePillButton("Save HTTPS & Restart Server", _green, _bg, 214, 34, 17, _cyan);
+            btnApplyHttpsRestart.GradientStartColor = _green;
+            btnApplyHttpsRestart.GradientEndColor = _cyan;
+            btnApplyHttpsRestart.Location = new Point(260, 68);
+            btnApplyHttpsRestart.Click += delegate
+            {
+                SaveSettingsAndRestartServer(true);
+            };
+
+            httpsCard.Controls.Add(_lblHttpsStatus);
+            httpsCard.Controls.Add(_chkUseHttps);
+            httpsCard.Controls.Add(btnGenHttpsCert);
+            httpsCard.Controls.Add(btnApplyHttpsRestart);
+
+            // Card 2: Server, Port, PIN & Discovery
+            RoundedPanel cfgCard = new RoundedPanel();
+            cfgCard.Location = new Point(18, 178);
+            cfgCard.Size = new Size(918, 140);
+            cfgCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            cfgCard.BackColor = _surface;
+            cfgCard.CornerRadius = 14;
+            cfgCard.BorderColor = _border;
+
+            Label lblName = MakeLabel("Host Display Name", 18, 14, _textSecondary);
+            lblName.BackColor = Color.Transparent;
+            _txtServerName = MakeTextBox(_state.ServerName, 18, 36, 230, _surfaceAlt, _textPrimary);
+
+            Label lblPort = MakeLabel("Port", 264, 14, _textSecondary);
+            lblPort.BackColor = Color.Transparent;
+            _txtPort = MakeTextBox(_state.Port.ToString(), 264, 36, 78, _surfaceAlt, _textPrimary);
+
+            string pinLabel = string.IsNullOrEmpty(_state.Pin) ? "Pairing PIN (optional)" : "New PIN (blank keeps)";
+            Label lblPin = MakeLabel(pinLabel, 358, 14, _textSecondary);
+            lblPin.BackColor = Color.Transparent;
+            _txtPin = MakeTextBox("", 358, 36, 140, _surfaceAlt, _textPrimary);
+            _txtPin.UseSystemPasswordChar = true;
+
+            CyberPillButton btnSaveCfg = CreatePillButton("Save Server", _purple, Color.White, 114, 34, 17, Color.Transparent);
+            btnSaveCfg.GradientStartColor = _purple;
+            btnSaveCfg.GradientEndColor = _indigo;
+            btnSaveCfg.Location = new Point(512, 32);
+            btnSaveCfg.Click += delegate { SaveSettingsAndRestartServer(false); };
+
+            CyberPillButton btnClearPin = CreatePillButton("Clear PIN", _surfaceAlt, _textSecondary, 92, 34, 17, _border);
+            btnClearPin.Location = new Point(634, 32);
+            btnClearPin.Click += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.Pin = "";
+                    SaveState();
+                }
+                if (_txtPin != null) _txtPin.Text = "";
+                AppendLog("Cleared pairing PIN.");
+                RefreshSettingsUi();
+            };
+
+            _lblServerStatusPill = new Label();
+            _lblServerStatusPill.Text = _isRunning ? "ONLINE" : "STOPPED";
+            _lblServerStatusPill.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            _lblServerStatusPill.ForeColor = _isRunning ? _green : _textSecondary;
+            _lblServerStatusPill.BackColor = _surfaceAlt;
+            _lblServerStatusPill.TextAlign = ContentAlignment.MiddleCenter;
+            _lblServerStatusPill.Location = new Point(734, 33);
+            _lblServerStatusPill.Size = new Size(74, 32);
+            _lblServerStatusPill.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            _btnToggleServer = CreatePillButton(_isRunning ? "Stop" : "Start", _isRunning ? Color.FromArgb(220, 38, 38) : _cyan, _isRunning ? Color.White : _bg, 86, 34, 17, Color.Transparent);
+            _btnToggleServer.Location = new Point(816, 32);
+            _btnToggleServer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnToggleServer.Click += delegate { ToggleServer(); };
+
+            _chkUdpDiscovery = new CheckBox();
+            _chkUdpDiscovery.Text = "Enable UDP LAN auto-discovery beacon (port 8766)";
+            _chkUdpDiscovery.Checked = (!_state.UdpDiscoveryEnabled.HasValue || _state.UdpDiscoveryEnabled.Value);
+            _chkUdpDiscovery.ForeColor = _textPrimary;
+            _chkUdpDiscovery.BackColor = Color.Transparent;
+            _chkUdpDiscovery.Location = new Point(18, 90);
+            _chkUdpDiscovery.Size = new Size(370, 24);
+            _chkUdpDiscovery.CheckedChanged += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.UdpDiscoveryEnabled = _chkUdpDiscovery.Checked;
+                    SaveState();
+                }
+            };
+
+            CyberPillButton btnFirewall = CreatePillButton("Configure Windows Firewall && URLACL", _surfaceAlt, _sky, 254, 32, 16, _border);
+            btnFirewall.Location = new Point(402, 86);
+            btnFirewall.Click += delegate
+            {
+                int targetPort = _state.Port;
+                int pParsed;
+                if (_txtPort != null && int.TryParse(_txtPort.Text.Trim(), out pParsed) && pParsed >= 1024 && pParsed <= 65535)
+                {
+                    targetPort = pParsed;
+                }
+                SelfInstaller.TryAddFirewallRule(targetPort);
+                AppendLog("Requested Windows Firewall & URLACL configuration for TCP " + targetPort + " / UDP 8766.");
+            };
 
             cfgCard.Controls.Add(lblName);
             cfgCard.Controls.Add(_txtServerName);
@@ -3312,44 +4474,102 @@ namespace LootStreamHost
             cfgCard.Controls.Add(lblPin);
             cfgCard.Controls.Add(_txtPin);
             cfgCard.Controls.Add(btnSaveCfg);
+            cfgCard.Controls.Add(btnClearPin);
             cfgCard.Controls.Add(_lblServerStatusPill);
             cfgCard.Controls.Add(_btnToggleServer);
-            cfgCard.Controls.Add(_lblQuickCode);
-            cfgCard.Controls.Add(_lblLanUrl);
-            cfgCard.Controls.Add(btnNewCode);
-            cfgCard.Controls.Add(btnShowQr);
-            cfgCard.Controls.Add(_lblMediaCount);
+            cfgCard.Controls.Add(_chkUdpDiscovery);
+            cfgCard.Controls.Add(btnFirewall);
 
-            // Private Movie & TV Metadata Keys Card (Owner-only secrets.env)
+            // Card 3: Playback & Windows Startup Behavior
+            RoundedPanel playbackCard = new RoundedPanel();
+            playbackCard.Location = new Point(18, 330);
+            playbackCard.Size = new Size(918, 126);
+            playbackCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            playbackCard.BackColor = _surface;
+            playbackCard.CornerRadius = 14;
+            playbackCard.BorderColor = _border;
+
+            Label lblPbHdr = MakeLabel("Video Decoder Fallback, Website Player && Startup", 18, 12, _gold);
+            lblPbHdr.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            lblPbHdr.BackColor = Color.Transparent;
+
+            _chkAutoWebFallback = new CheckBox();
+            _chkAutoWebFallback.Text = "Automatically launch Website Player if Windows built-in decoder fails to display video";
+            _chkAutoWebFallback.Checked = (!_state.AutoWebFallbackOnDecodeFail.HasValue || _state.AutoWebFallbackOnDecodeFail.Value);
+            _chkAutoWebFallback.ForeColor = _textPrimary;
+            _chkAutoWebFallback.BackColor = Color.Transparent;
+            _chkAutoWebFallback.Location = new Point(18, 40);
+            _chkAutoWebFallback.Size = new Size(860, 24);
+            _chkAutoWebFallback.CheckedChanged += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.AutoWebFallbackOnDecodeFail = _chkAutoWebFallback.Checked;
+                    SaveState();
+                }
+            };
+
+            _chkPreferWebPlayer = new CheckBox();
+            _chkPreferWebPlayer.Text = "Always open videos directly in LootStream Website Player instead of native Theater";
+            _chkPreferWebPlayer.Checked = (_state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value);
+            _chkPreferWebPlayer.ForeColor = _textPrimary;
+            _chkPreferWebPlayer.BackColor = Color.Transparent;
+            _chkPreferWebPlayer.Location = new Point(18, 66);
+            _chkPreferWebPlayer.Size = new Size(860, 24);
+            _chkPreferWebPlayer.CheckedChanged += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.PreferWebTheaterPlayer = _chkPreferWebPlayer.Checked;
+                    SaveState();
+                }
+            };
+
+            _chkLaunchOnStartup = new CheckBox();
+            _chkLaunchOnStartup.Text = "Launch LootStream Host automatically when Windows starts";
+            _chkLaunchOnStartup.Checked = SelfInstaller.IsLaunchOnStartupEnabled();
+            _chkLaunchOnStartup.ForeColor = _textPrimary;
+            _chkLaunchOnStartup.BackColor = Color.Transparent;
+            _chkLaunchOnStartup.Location = new Point(18, 92);
+            _chkLaunchOnStartup.Size = new Size(640, 24);
+            _chkLaunchOnStartup.CheckedChanged += delegate
+            {
+                SelfInstaller.SetLaunchOnStartup(_chkLaunchOnStartup.Checked, Application.ExecutablePath);
+                AppendLog((_chkLaunchOnStartup.Checked ? "Enabled" : "Disabled") + " Windows auto-start.");
+            };
+
+            playbackCard.Controls.Add(lblPbHdr);
+            playbackCard.Controls.Add(_chkAutoWebFallback);
+            playbackCard.Controls.Add(_chkPreferWebPlayer);
+            playbackCard.Controls.Add(_chkLaunchOnStartup);
+
+            // Card 4: Private Movie & TV Metadata Keys
             RoundedPanel metaKeysCard = new RoundedPanel();
-            metaKeysCard.Location = new Point(16, 206);
-            metaKeysCard.Size = new Size(920, 102);
+            metaKeysCard.Location = new Point(18, 468);
+            metaKeysCard.Size = new Size(918, 102);
             metaKeysCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             metaKeysCard.BackColor = _surface;
-            metaKeysCard.GradientTopColor = _tintPurple;
-            metaKeysCard.GradientBottomColor = _surface;
-            metaKeysCard.TopAccentColor = _purple;
-            metaKeysCard.CornerRadius = 20;
-            metaKeysCard.BorderColor = Color.FromArgb(88, 58, 138);
+            metaKeysCard.CornerRadius = 14;
+            metaKeysCard.BorderColor = _border;
 
             _lblMetaKeyStatus = new Label();
             _lblMetaKeyStatus.Location = new Point(18, 12);
             _lblMetaKeyStatus.Size = new Size(640, 22);
-            _lblMetaKeyStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            _lblMetaKeyStatus.ForeColor = Color.FromArgb(221, 214, 254);
+            _lblMetaKeyStatus.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            _lblMetaKeyStatus.ForeColor = _purple;
             _lblMetaKeyStatus.BackColor = Color.Transparent;
 
-            Label lblTmdb = MakeLabel("TMDb Key (private):", 18, 42, _textSecondary);
+            Label lblTmdb = MakeLabel("TMDb Key (private)", 18, 42, _textSecondary);
             lblTmdb.BackColor = Color.Transparent;
             _txtTmdbKey = MakeTextBox("", 18, 62, 236, _surfaceAlt, _textPrimary);
             _txtTmdbKey.UseSystemPasswordChar = true;
 
-            Label lblOmdb = MakeLabel("OMDb Key (private):", 270, 42, _textSecondary);
+            Label lblOmdb = MakeLabel("OMDb Key (private)", 270, 42, _textSecondary);
             lblOmdb.BackColor = Color.Transparent;
             _txtOmdbKey = MakeTextBox("", 270, 62, 210, _surfaceAlt, _textPrimary);
             _txtOmdbKey.UseSystemPasswordChar = true;
 
-            Button btnSaveKeys = CreateCyberButton("Save Keys Privately", _green, _bg, 148, 32);
+            Button btnSaveKeys = CreatePillButton("Save Keys Privately", _green, _bg, 148, 32, 16, _cyan);
             btnSaveKeys.Location = new Point(498, 56);
             btnSaveKeys.Click += delegate
             {
@@ -3364,7 +4584,7 @@ namespace LootStreamHost
                 AppendLog("Saved private metadata API keys into owner-only secrets.env.");
             };
 
-            Button btnClearKeys = CreateCyberButton("Clear Keys", _surfaceAlt, Color.FromArgb(248, 113, 113), 104, 32);
+            Button btnClearKeys = CreatePillButton("Clear Keys", _surfaceAlt, _coral, 104, 32, 16, _border);
             btnClearKeys.Location = new Point(656, 56);
             btnClearKeys.Click += delegate
             {
@@ -3376,13 +4596,10 @@ namespace LootStreamHost
                 AppendLog("Cleared stored metadata API keys.");
             };
 
-            CyberPillButton btnMatchAll = CreatePillButton("Auto-Match Library", _tintCyan, _cyan, 140, 32, 16, _cyan);
+            CyberPillButton btnMatchAll = CreatePillButton("Auto-Match Library", _surfaceAlt, _cyan, 140, 32, 16, _border);
             btnMatchAll.Location = new Point(768, 56);
             btnMatchAll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnMatchAll.Click += delegate
-            {
-                TriggerBackgroundEnrichment(false);
-            };
+            btnMatchAll.Click += delegate { TriggerBackgroundEnrichment(false); };
 
             metaKeysCard.Controls.Add(_lblMetaKeyStatus);
             metaKeysCard.Controls.Add(lblTmdb);
@@ -3394,23 +4611,20 @@ namespace LootStreamHost
             metaKeysCard.Controls.Add(btnMatchAll);
             UpdateMetaKeyStatusLabel();
 
-            // GitHub Releases Auto-Updater Card
+            // Card 5: GitHub Releases Auto-Updater
             RoundedPanel updatesCard = new RoundedPanel();
-            updatesCard.Location = new Point(16, 320);
-            updatesCard.Size = new Size(920, 102);
+            updatesCard.Location = new Point(18, 582);
+            updatesCard.Size = new Size(918, 102);
             updatesCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             updatesCard.BackColor = _surface;
-            updatesCard.GradientTopColor = _tintGreen;
-            updatesCard.GradientBottomColor = _surface;
-            updatesCard.TopAccentColor = _green;
-            updatesCard.CornerRadius = 20;
-            updatesCard.BorderColor = Color.FromArgb(24, 118, 86);
+            updatesCard.CornerRadius = 14;
+            updatesCard.BorderColor = _border;
 
             _lblUpdateCardStatus = new Label();
             _lblUpdateCardStatus.Location = new Point(18, 14);
             _lblUpdateCardStatus.Size = new Size(530, 22);
             _lblUpdateCardStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _lblUpdateCardStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _lblUpdateCardStatus.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             _lblUpdateCardStatus.ForeColor = _green;
             _lblUpdateCardStatus.BackColor = Color.Transparent;
 
@@ -3420,7 +4634,7 @@ namespace LootStreamHost
             _chkAutoCheckUpdates.ForeColor = _textPrimary;
             _chkAutoCheckUpdates.BackColor = Color.Transparent;
             _chkAutoCheckUpdates.Location = new Point(560, 13);
-            _chkAutoCheckUpdates.Size = new Size(342, 24);
+            _chkAutoCheckUpdates.Size = new Size(340, 24);
             _chkAutoCheckUpdates.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _chkAutoCheckUpdates.CheckedChanged += delegate
             {
@@ -3442,7 +4656,7 @@ namespace LootStreamHost
             _btnInstallUpdateCard.Visible = true;
             _btnInstallUpdateCard.Click += delegate { InstallGitHubUpdateAsync(); };
 
-            CyberPillButton btnViewReleasesCard = CreatePillButton("View Releases", _surfaceAlt, _textPrimary, 128, 34, 17, Color.FromArgb(72, 96, 146));
+            CyberPillButton btnViewReleasesCard = CreatePillButton("View Releases", _surfaceAlt, _textPrimary, 128, 34, 17, _border);
             btnViewReleasesCard.Location = new Point(430, 52);
             btnViewReleasesCard.Click += delegate { OpenGitHubReleasePage(); };
 
@@ -3452,101 +4666,120 @@ namespace LootStreamHost
             updatesCard.Controls.Add(_btnInstallUpdateCard);
             updatesCard.Controls.Add(btnViewReleasesCard);
 
-            // Shared Folders + Paired Devices split
-            RoundedPanel foldersCard = new RoundedPanel();
-            foldersCard.Location = new Point(16, 428);
-            foldersCard.Size = new Size(584, 184);
-            foldersCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            foldersCard.BackColor = _surface;
-            foldersCard.GradientTopColor = _tintGold;
-            foldersCard.GradientBottomColor = _surface;
-            foldersCard.TopAccentColor = _gold;
-            foldersCard.CornerRadius = 20;
-            foldersCard.BorderColor = Color.FromArgb(124, 96, 34);
+            _settingsPage.Controls.Add(lblHdr);
+            _settingsPage.Controls.Add(httpsCard);
+            _settingsPage.Controls.Add(cfgCard);
+            _settingsPage.Controls.Add(playbackCard);
+            _settingsPage.Controls.Add(metaKeysCard);
+            _settingsPage.Controls.Add(updatesCard);
 
-            Label lblFolders = MakeLabel("Shared Media Folders (Movies, TV Shows, Games, Music):", 18, 12, _gold);
-            lblFolders.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            lblFolders.BackColor = Color.Transparent;
-
-            _lstFolders = new ListBox();
-            _lstFolders.Location = new Point(18, 38);
-            _lstFolders.Size = new Size(416, 132);
-            _lstFolders.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
-            _lstFolders.BackColor = _surfaceAlt;
-            _lstFolders.ForeColor = _textPrimary;
-            _lstFolders.BorderStyle = BorderStyle.FixedSingle;
-            RefreshFolderList();
-
-            Button btnAddFolder = CreateCyberButton("+ Add Folder", _green, _bg, 126, 34);
-            btnAddFolder.Location = new Point(444, 38);
-            btnAddFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnAddFolder.Click += delegate { AddFolder(); };
-
-            Button btnRemoveFolder = CreateCyberButton("Remove Folder", _surfaceAlt, Color.FromArgb(248, 113, 113), 126, 34);
-            btnRemoveFolder.Location = new Point(444, 80);
-            btnRemoveFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRemoveFolder.Click += delegate { RemoveSelectedFolder(); };
-
-            CyberPillButton btnRescan = CreatePillButton("Rescan Library", _tintPurple, Color.FromArgb(221, 214, 254), 126, 34, 17, _purple);
-            btnRescan.Location = new Point(444, 122);
-            btnRescan.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRescan.Click += delegate { RescanLibrary(); };
-
-            foldersCard.Controls.Add(lblFolders);
-            foldersCard.Controls.Add(_lstFolders);
-            foldersCard.Controls.Add(btnAddFolder);
-            foldersCard.Controls.Add(btnRemoveFolder);
-            foldersCard.Controls.Add(btnRescan);
-
-            RoundedPanel pairedCard = new RoundedPanel();
-            pairedCard.Location = new Point(612, 428);
-            pairedCard.Size = new Size(324, 184);
-            pairedCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            pairedCard.BackColor = _surface;
-            pairedCard.GradientTopColor = _tintCoral;
-            pairedCard.GradientBottomColor = _surface;
-            pairedCard.TopAccentColor = _coral;
-            pairedCard.CornerRadius = 20;
-            pairedCard.BorderColor = Color.FromArgb(132, 58, 78);
-
-            Label lblPaired = MakeLabel("Paired Android Devices:", 16, 12, _coral);
-            lblPaired.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            lblPaired.BackColor = Color.Transparent;
-
-            _lstPairedDevices = new ListBox();
-            _lstPairedDevices.Location = new Point(16, 38);
-            _lstPairedDevices.Size = new Size(292, 132);
-            _lstPairedDevices.BackColor = _surfaceAlt;
-            _lstPairedDevices.ForeColor = _textPrimary;
-            _lstPairedDevices.BorderStyle = BorderStyle.FixedSingle;
-            RefreshPairedDevicesList();
-
-            pairedCard.Controls.Add(lblPaired);
-            pairedCard.Controls.Add(_lstPairedDevices);
-
-            Label lblLog = MakeLabel("Server & Metadata Activity Log:", 16, 624, _textSecondary);
-            lblLog.BackColor = Color.Transparent;
-            _txtLog = new TextBox();
-            _txtLog.Location = new Point(16, 646);
-            _txtLog.Size = new Size(920, 128);
-            _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _txtLog.Multiline = true;
-            _txtLog.ReadOnly = true;
-            _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.BackColor = _surface;
-            _txtLog.ForeColor = _textSecondary;
-            _txtLog.BorderStyle = BorderStyle.FixedSingle;
-            _txtLog.Font = new Font("Consolas", 8.5f);
-
-            _foldersPage.Controls.Add(lblHdr);
-            _foldersPage.Controls.Add(cfgCard);
-            _foldersPage.Controls.Add(metaKeysCard);
-            _foldersPage.Controls.Add(updatesCard);
-            _foldersPage.Controls.Add(foldersCard);
-            _foldersPage.Controls.Add(pairedCard);
-            _foldersPage.Controls.Add(lblLog);
-            _foldersPage.Controls.Add(_txtLog);
             RefreshUpdateUi();
+            RefreshSettingsUi();
+        }
+
+        private void RefreshSettingsUi()
+        {
+            RunOnUi(delegate
+            {
+                if (_lblHttpsStatus != null)
+                {
+                    string tp = !string.IsNullOrEmpty(_state.HttpsCertThumbprint) ? (" | Cert: " + _state.HttpsCertThumbprint.Substring(0, Math.Min(12, _state.HttpsCertThumbprint.Length)) + "...") : "";
+                    if (_httpsActive)
+                    {
+                        _lblHttpsStatus.Text = "HTTPS / TLS Security: HTTPS ACTIVE (" + GetLanUrl() + ")" + tp;
+                        _lblHttpsStatus.ForeColor = _green;
+                    }
+                    else if (_state.UseHttps)
+                    {
+                        _lblHttpsStatus.Text = "HTTPS / TLS Security: Enabled (restart server or generate cert if HTTP fallback active)" + tp;
+                        _lblHttpsStatus.ForeColor = _gold;
+                    }
+                    else
+                    {
+                        _lblHttpsStatus.Text = "HTTPS / TLS Security: HTTP Mode (click Generate Self-Signed Cert for encrypted HTTPS)";
+                        _lblHttpsStatus.ForeColor = _cyan;
+                    }
+                }
+                if (_chkUseHttps != null) _chkUseHttps.Checked = _state.UseHttps;
+                if (_chkUdpDiscovery != null) _chkUdpDiscovery.Checked = (!_state.UdpDiscoveryEnabled.HasValue || _state.UdpDiscoveryEnabled.Value);
+                if (_chkAutoWebFallback != null) _chkAutoWebFallback.Checked = (!_state.AutoWebFallbackOnDecodeFail.HasValue || _state.AutoWebFallbackOnDecodeFail.Value);
+                if (_chkPreferWebPlayer != null) _chkPreferWebPlayer.Checked = (_state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value);
+                if (_txtServerName != null && !string.IsNullOrEmpty(_state.ServerName)) _txtServerName.Text = _state.ServerName;
+                if (_txtPort != null) _txtPort.Text = _state.Port.ToString();
+            });
+        }
+
+        private void SaveSettingsAndRestartServer(bool restartEvenIfSamePort)
+        {
+            int parsedPort = _state.Port;
+            if (_txtPort != null && int.TryParse(_txtPort.Text.Trim(), out parsedPort) && parsedPort >= 1024 && parsedPort <= 65535)
+            {
+                // valid
+            }
+            else
+            {
+                parsedPort = _state.Port;
+                if (_txtPort != null) _txtPort.Text = parsedPort.ToString();
+            }
+
+            bool wantHttps = _chkUseHttps != null ? _chkUseHttps.Checked : _state.UseHttps;
+            bool needRestart = restartEvenIfSamePort || (parsedPort != _state.Port) || (wantHttps != _httpsActive);
+
+            lock (_syncLock)
+            {
+                if (_txtServerName != null && !string.IsNullOrEmpty(_txtServerName.Text.Trim()))
+                {
+                    _state.ServerName = _txtServerName.Text.Trim();
+                }
+                if (_txtPin != null)
+                {
+                    string typedPin = _txtPin.Text.Trim();
+                    if (!string.IsNullOrEmpty(typedPin))
+                    {
+                        _state.Pin = typedPin;
+                        _txtPin.Text = "";
+                    }
+                }
+                _state.Port = parsedPort;
+                _state.UseHttps = wantHttps;
+                if (_chkUdpDiscovery != null) _state.UdpDiscoveryEnabled = _chkUdpDiscovery.Checked;
+                if (_chkAutoWebFallback != null) _state.AutoWebFallbackOnDecodeFail = _chkAutoWebFallback.Checked;
+                if (_chkPreferWebPlayer != null) _state.PreferWebTheaterPlayer = _chkPreferWebPlayer.Checked;
+                SaveState();
+            }
+
+            if (wantHttps && string.IsNullOrEmpty(_state.HttpsCertThumbprint))
+            {
+                string newTp;
+                string certMsg;
+                bool okCert = SelfInstaller.GenerateAndBindSelfSignedHttpsCert(parsedPort, "", out newTp, out certMsg);
+                if (okCert)
+                {
+                    lock (_syncLock)
+                    {
+                        _state.HttpsCertThumbprint = newTp;
+                        SaveState();
+                    }
+                }
+                AppendLog(certMsg);
+            }
+
+            if (needRestart)
+            {
+                RestartServerCleanly();
+            }
+            else
+            {
+                AppendLog("Saved host configuration.");
+            }
+            RefreshSettingsUi();
+        }
+
+        private void RestartServerCleanly()
+        {
+            StopServer();
+            StartServer();
+            RefreshSettingsUi();
         }
 
         private void UpdateMetaKeyStatusLabel()
@@ -3573,54 +4806,42 @@ namespace LootStreamHost
             _libraryPage.Visible = (tab == AppTab.Home || tab == AppTab.Movies || tab == AppTab.TvShows || tab == AppTab.Games || tab == AppTab.Music);
             _theaterPage.Visible = (tab == AppTab.Theater);
             _foldersPage.Visible = (tab == AppTab.Folders);
+            if (_settingsPage != null) _settingsPage.Visible = (tab == AppTab.Settings);
             UpdateMiniPlayerVisibility();
             if (_libraryPage.Visible) RenderActiveTab();
             if (tab == AppTab.Folders)
             {
-                UpdateMetaKeyStatusLabel();
                 RefreshPairedDevicesList();
+            }
+            if (tab == AppTab.Settings)
+            {
+                UpdateMetaKeyStatusLabel();
+                RefreshSettingsUi();
+                RefreshUpdateUi();
             }
         }
 
         private void UpdateSidebarSelection()
         {
-            Button[] all = new Button[] { _navHome, _navMovies, _navTv, _navGames, _navMusic, _navTheater, _navFolders };
-            AppTab[] tabs = new AppTab[] { AppTab.Home, AppTab.Movies, AppTab.TvShows, AppTab.Games, AppTab.Music, AppTab.Theater, AppTab.Folders };
-            Color[] accents = new Color[] { _cyan, _sky, _purple, _gold, _green, _coral, _indigo };
-            Color[] gradStarts = new Color[]
-            {
-                Color.FromArgb(14, 54, 82),
-                Color.FromArgb(16, 48, 86),
-                Color.FromArgb(44, 24, 78),
-                Color.FromArgb(62, 44, 16),
-                Color.FromArgb(14, 58, 44),
-                Color.FromArgb(66, 26, 48),
-                Color.FromArgb(30, 34, 78)
-            };
-            Color[] gradEnds = new Color[]
-            {
-                Color.FromArgb(18, 30, 56),
-                Color.FromArgb(18, 28, 54),
-                Color.FromArgb(24, 20, 50),
-                Color.FromArgb(30, 26, 36),
-                Color.FromArgb(14, 34, 42),
-                Color.FromArgb(32, 20, 40),
-                Color.FromArgb(20, 22, 48)
-            };
+            Button[] all = new Button[] { _navHome, _navMovies, _navTv, _navGames, _navMusic, _navTheater, _navFolders, _navSettings };
+            AppTab[] tabs = new AppTab[] { AppTab.Home, AppTab.Movies, AppTab.TvShows, AppTab.Games, AppTab.Music, AppTab.Theater, AppTab.Folders, AppTab.Settings };
+            Color[] accents = new Color[] { _cyan, _sky, _purple, _gold, _green, _coral, _indigo, _cyan };
+
             for (int i = 0; i < all.Length; i++)
             {
                 if (all[i] == null) continue;
                 bool active = (_activeTab == tabs[i]);
                 Color ac = accents[i];
-                all[i].BackColor = active ? gradStarts[i] : Color.FromArgb(20, 29, 49);
-                all[i].ForeColor = active ? ac : _textPrimary;
+                all[i].BackColor = active ? _surface : _sidebarBg;
+                all[i].ForeColor = active ? ac : _textSecondary;
                 CyberPillButton pb = all[i] as CyberPillButton;
                 if (pb != null)
                 {
-                    pb.GradientStartColor = active ? gradStarts[i] : Color.Empty;
-                    pb.GradientEndColor = active ? gradEnds[i] : Color.Empty;
-                    pb.PillBorderColor = active ? ac : Color.Transparent;
-                    pb.BorderThickness = active ? 2 : 1;
+                    pb.GradientStartColor = Color.Empty;
+                    pb.GradientEndColor = Color.Empty;
+                    pb.LeftIndicatorColor = active ? ac : Color.Transparent;
+                    pb.PillBorderColor = active ? Color.FromArgb(34, 48, 77) : Color.Transparent;
+                    pb.BorderThickness = 1.0f;
                     pb.Invalidate();
                 }
             }
@@ -3646,10 +4867,10 @@ namespace LootStreamHost
                     else movies++;
                 }
             }
-            if (_navMovies != null) _navMovies.Text = "  Movies (" + movies + ")";
-            if (_navTv != null) _navTv.Text = "  TV Shows (" + tv + ")";
-            if (_navGames != null) _navGames.Text = "  Games (" + games + ")";
-            if (_navMusic != null) _navMusic.Text = "  Music (" + music + ")";
+            if (_navMovies != null) _navMovies.Text = "Movies (" + movies + ")";
+            if (_navTv != null) _navTv.Text = "TV Shows (" + tv + ")";
+            if (_navGames != null) _navGames.Text = "Games (" + games + ")";
+            if (_navMusic != null) _navMusic.Text = "Music (" + music + ")";
         }
 
         private void UpdateMiniPlayerVisibility()
@@ -3687,8 +4908,8 @@ namespace LootStreamHost
             if (_activeTab == AppTab.Home)
             {
                 _filterBar.Visible = false;
-                _lblPageHeading.Text = "Home & Easy Wi-Fi Login";
-                _lblPageHeading.ForeColor = _cyan;
+                _lblPageHeading.Text = "Home & Studio";
+                _lblPageHeading.ForeColor = _textPrimary;
                 _lblPageSubheading.Text = _catalog.Count + " indexed media items ready to play locally or stream to Android";
                 RenderHomeDashboard(snapshot, progSnapshot, metaSnapshot);
                 _mediaGrid.ResumeLayout();
@@ -3700,11 +4921,11 @@ namespace LootStreamHost
                 : (_activeTab == AppTab.TvShows ? _purple
                 : (_activeTab == AppTab.Games ? _gold
                 : _green));
-            _lblPageHeading.ForeColor = tabAccent;
+            _lblPageHeading.ForeColor = _textPrimary;
 
-            StyleFilterButton(_btnFilterAll as CyberPillButton, _libraryFilter == "ALL", _cyan, Color.FromArgb(0, 229, 255), _indigo, _bg, _textPrimary);
+            StyleFilterButton(_btnFilterAll as CyberPillButton, _libraryFilter == "ALL", _cyan, Color.FromArgb(0, 216, 255), _green, _bg, _textPrimary);
             StyleFilterButton(_btnFilterFav as CyberPillButton, _libraryFilter == "FAV", _gold, Color.FromArgb(251, 191, 36), Color.FromArgb(245, 158, 11), _bg, _gold);
-            StyleFilterButton(_btnFilterUnwatched as CyberPillButton, _libraryFilter == "UNWATCHED", _purple, Color.FromArgb(176, 102, 255), Color.FromArgb(236, 72, 153), Color.White, _purple);
+            StyleFilterButton(_btnFilterUnwatched as CyberPillButton, _libraryFilter == "UNWATCHED", _purple, Color.FromArgb(167, 139, 250), Color.FromArgb(129, 140, 248), Color.White, _purple);
             StyleFilterButton(_btnFilterNeedsMeta as CyberPillButton, _libraryFilter == "NEEDSMETA", _coral, Color.FromArgb(251, 113, 133), Color.FromArgb(244, 63, 94), Color.White, _coral);
 
             List<MediaEntry> filtered = new List<MediaEntry>();
@@ -3759,19 +4980,49 @@ namespace LootStreamHost
             if (filtered.Count == 0)
             {
                 RoundedPanel emptyBox = new RoundedPanel();
-                emptyBox.Size = new Size(720, 120);
-                emptyBox.Margin = new Padding(8, 18, 8, 8);
+                emptyBox.Size = new Size(Math.Max(620, _mediaGrid.ClientSize.Width - 48), 140);
+                emptyBox.Margin = new Padding(6, 14, 6, 8);
                 emptyBox.BackColor = _surface;
-                emptyBox.CornerRadius = 20;
+                emptyBox.CornerRadius = 18;
                 emptyBox.BorderColor = _border;
+
+                Panel emptyIcon = new DoubleBufferedPanel();
+                emptyIcon.Size = new Size(46, 46);
+                emptyIcon.Location = new Point(26, 46);
+                emptyIcon.BackColor = _surface;
+                string glyphKind = _activeTab == AppTab.Movies ? "movie" : (_activeTab == AppTab.TvShows ? "tv" : (_activeTab == AppTab.Games ? "game" : "music"));
+                emptyIcon.Paint += delegate(object s, PaintEventArgs pe)
+                {
+                    CyberUiAssets.DrawVectorGlyph(pe.Graphics, glyphKind, new RectangleF(4f, 4f, 38f, 38f), tabAccent);
+                };
+
+                Label lblEmptyTitle = new Label();
+                lblEmptyTitle.Text = "No matching items in this view";
+                lblEmptyTitle.ForeColor = _textPrimary;
+                lblEmptyTitle.BackColor = _surface;
+                lblEmptyTitle.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+                lblEmptyTitle.Location = new Point(88, 36);
+                lblEmptyTitle.Size = new Size(420, 26);
+
                 Label lblEmpty = new Label();
-                lblEmpty.Text = "No matching media files here yet.\nClick '+ Add Media Folder' on Home or Folders & Server to add Movies, TV Shows, Games, or Music folders.";
+                lblEmpty.Text = "Add a media folder or clear the active filter/search to browse your collection.";
                 lblEmpty.ForeColor = _textSecondary;
                 lblEmpty.BackColor = _surface;
-                lblEmpty.Font = new Font("Segoe UI", 10.5f);
-                lblEmpty.Location = new Point(22, 32);
-                lblEmpty.Size = new Size(660, 56);
+                lblEmpty.Font = new Font("Segoe UI", 9.5f);
+                lblEmpty.Location = new Point(88, 66);
+                lblEmpty.Size = new Size(460, 42);
+
+                CyberPillButton btnEmptyAdd = CreatePillButton("+ Add Media Folder", _green, _bg, 156, 36, 18, _cyan);
+                btnEmptyAdd.GradientStartColor = _green;
+                btnEmptyAdd.GradientEndColor = _cyan;
+                btnEmptyAdd.Location = new Point(emptyBox.Width - 182, 52);
+                btnEmptyAdd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                btnEmptyAdd.Click += delegate { AddFolder(); RenderActiveTab(); };
+
+                emptyBox.Controls.Add(emptyIcon);
+                emptyBox.Controls.Add(lblEmptyTitle);
                 emptyBox.Controls.Add(lblEmpty);
+                emptyBox.Controls.Add(btnEmptyAdd);
                 _mediaGrid.Controls.Add(emptyBox);
             }
             else
@@ -3790,12 +5041,12 @@ namespace LootStreamHost
         private void StyleFilterButton(CyberPillButton btn, bool active, Color borderColor, Color gStart, Color gEnd, Color activeFg, Color idleFg)
         {
             if (btn == null) return;
-            btn.BackColor = active ? gStart : _surfaceAlt;
+            btn.BackColor = active ? gStart : _surface;
             btn.ForeColor = active ? activeFg : idleFg;
             btn.GradientStartColor = active ? gStart : Color.Empty;
             btn.GradientEndColor = active ? gEnd : Color.Empty;
-            btn.PillBorderColor = active ? borderColor : Color.FromArgb(borderColor.R / 2, borderColor.G / 2, borderColor.B / 2);
-            btn.BorderThickness = active ? 2 : 1;
+            btn.PillBorderColor = active ? borderColor : _border;
+            btn.BorderThickness = 1;
             btn.Invalidate();
         }
 
@@ -3834,6 +5085,7 @@ namespace LootStreamHost
                 string showTitle = displayNameByKey[_selectedSeriesKey];
                 Dictionary<int, List<MediaEntry>> bySeason = new Dictionary<int, List<MediaEntry>>();
                 string showPoster = "";
+                string showBackdrop = "";
                 string showLocalPoster = "";
                 string showOverview = "";
                 double? bestRating = null;
@@ -3848,6 +5100,10 @@ namespace LootStreamHost
                         {
                             if (!string.IsNullOrEmpty(m.SeriesPosterUrl)) showPoster = m.SeriesPosterUrl;
                             else if (!string.IsNullOrEmpty(m.PosterUrl)) showPoster = m.PosterUrl;
+                        }
+                        if (string.IsNullOrEmpty(showBackdrop) && !string.IsNullOrEmpty(m.BackdropUrl))
+                        {
+                            showBackdrop = m.BackdropUrl;
                         }
                         if (string.IsNullOrEmpty(showOverview))
                         {
@@ -3882,17 +5138,14 @@ namespace LootStreamHost
 
                 int stageWidth = Math.Max(680, _mediaGrid.ClientSize.Width - 40);
                 RoundedPanel hero = new RoundedPanel();
-                hero.Size = new Size(stageWidth, 184);
-                hero.Margin = new Padding(6, 4, 6, 12);
+                hero.Size = new Size(stageWidth, 212);
+                hero.Margin = new Padding(6, 4, 6, 14);
                 hero.BackColor = _surface;
-                hero.GradientTopColor = _tintPurple;
-                hero.GradientBottomColor = _surface;
-                hero.TopAccentColor = _purple;
-                hero.TopAccentHeight = 4;
-                hero.CornerRadius = 20;
-                hero.BorderColor = Color.FromArgb(118, 72, 182);
+                hero.CornerRadius = 18;
+                hero.BorderColor = _border;
+                hero.TopAccentHeight = 0;
 
-                CyberPillButton btnBackShows = CreatePillButton("< All TV Shows", _surfaceAlt, _cyan, 134, 32, 16, _cyan);
+                CyberPillButton btnBackShows = CreatePillButton("< All TV Shows", _surfaceAlt, _cyan, 134, 30, 15, _border);
                 btnBackShows.Location = new Point(16, 14);
                 btnBackShows.Click += delegate
                 {
@@ -3902,71 +5155,70 @@ namespace LootStreamHost
                 };
                 hero.Controls.Add(btnBackShows);
 
-                RoundedPanel heroPosterBox = new RoundedPanel();
-                heroPosterBox.Size = new Size(92, 122);
-                heroPosterBox.Location = new Point(16, 52);
-                heroPosterBox.BackColor = Color.FromArgb(22, 24, 50);
-                heroPosterBox.CornerRadius = 12;
-                heroPosterBox.BorderColor = _purple;
-                heroPosterBox.ClipToRoundedRegion = true;
+                CinemaPosterCanvas heroPoster = new CinemaPosterCanvas();
+                heroPoster.Size = new Size(106, 152);
+                heroPoster.Location = new Point(16, 50);
+                heroPoster.AccentColor = _purple;
+                heroPoster.CategoryKind = "tv";
+                heroPoster.FallbackSubLabel = "SERIES";
+                if (bestRating.HasValue && bestRating.Value > 0)
+                {
+                    heroPoster.BadgeTopLeft = string.Format("{0:0.0}", bestRating.Value);
+                }
+                heroPoster.Click += delegate
+                {
+                    if (seasonEps.Count > 0) PlayMediaItem(seasonEps[0], seasonEps);
+                };
 
-                PictureBox heroPic = new PictureBox();
-                heroPic.Dock = DockStyle.Fill;
-                heroPic.SizeMode = PictureBoxSizeMode.Zoom;
-                Label heroGlyph = new Label();
-                heroGlyph.Text = "TV SHOW";
-                heroGlyph.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-                heroGlyph.ForeColor = _purple;
-                heroGlyph.BackColor = Color.FromArgb(22, 24, 50);
-                heroGlyph.TextAlign = ContentAlignment.MiddleCenter;
-                heroGlyph.Dock = DockStyle.Fill;
                 Image localHeroImg = CyberUiAssets.LoadImageUnlocked(showLocalPoster);
                 if (localHeroImg != null)
                 {
-                    _cardBitmaps.Add(localHeroImg);
-                    heroPic.Image = localHeroImg;
-                    heroPosterBox.Controls.Add(heroPic);
+                    heroPoster.SetSourceImage(localHeroImg);
+                    localHeroImg.Dispose();
                 }
                 else if (!string.IsNullOrEmpty(showPoster) && showPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                 {
-                    Image cachedHero = TryGetOrFetchRemotePoster(showPoster, heroPic, heroGlyph);
-                    if (cachedHero != null)
-                    {
-                        heroPic.Image = cachedHero;
-                        heroGlyph.Visible = false;
-                    }
-                    heroPosterBox.Controls.Add(heroPic);
-                    heroPosterBox.Controls.Add(heroGlyph);
-                    if (cachedHero == null) heroGlyph.BringToFront();
+                    Image cachedHero = TryGetOrFetchRemotePosterForCanvas(showPoster, heroPoster);
+                    if (cachedHero != null) heroPoster.SetSourceImage(cachedHero);
                 }
-                else
-                {
-                    heroPosterBox.Controls.Add(heroGlyph);
-                }
-                hero.Controls.Add(heroPosterBox);
+                hero.Controls.Add(heroPoster);
 
                 Label lblHeroShow = new Label();
-                lblHeroShow.Text = showTitle + (bestRating.HasValue ? ("   * " + string.Format("{0:0.0}", bestRating.Value)) : "");
-                lblHeroShow.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
+                lblHeroShow.Text = showTitle;
+                lblHeroShow.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
                 lblHeroShow.ForeColor = _textPrimary;
                 lblHeroShow.BackColor = Color.Transparent;
-                lblHeroShow.Location = new Point(124, 52);
-                lblHeroShow.Size = new Size(stageWidth - 290, 30);
+                lblHeroShow.Location = new Point(138, 48);
+                lblHeroShow.Size = new Size(Math.Max(220, stageWidth - 330), 32);
                 hero.Controls.Add(lblHeroShow);
 
+                Label lblHeroMeta = new Label();
+                lblHeroMeta.Text = seasons.Count + (seasons.Count == 1 ? " Season" : " Seasons") +
+                    "  |  " + showItems.Count + " Episodes" +
+                    (bestRating.HasValue ? ("  |  IMDb " + string.Format("{0:0.0}", bestRating.Value)) : "");
+                lblHeroMeta.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+                lblHeroMeta.ForeColor = _purple;
+                lblHeroMeta.BackColor = Color.Transparent;
+                lblHeroMeta.Location = new Point(138, 82);
+                lblHeroMeta.Size = new Size(Math.Max(220, stageWidth - 330), 20);
+                hero.Controls.Add(lblHeroMeta);
+
                 Label lblHeroDesc = new Label();
-                lblHeroDesc.Text = !string.IsNullOrEmpty(showOverview) ? showOverview : "Select Season 1, Season 2, Season 3... below to browse episodes with IMDb titles and posters.";
+                lblHeroDesc.Text = !string.IsNullOrEmpty(showOverview)
+                    ? showOverview
+                    : "Select Season 1, Season 2, Season 3 below to browse episodes with IMDb artwork and resume tracking.";
                 lblHeroDesc.Font = new Font("Segoe UI", 9f);
                 lblHeroDesc.ForeColor = _textSecondary;
                 lblHeroDesc.BackColor = Color.Transparent;
-                lblHeroDesc.Location = new Point(124, 86);
-                lblHeroDesc.Size = new Size(stageWidth - 290, 48);
+                lblHeroDesc.Location = new Point(138, 106);
+                lblHeroDesc.Size = new Size(Math.Max(220, stageWidth - 330), 46);
                 hero.Controls.Add(lblHeroDesc);
 
-                CyberPillButton btnPlaySeason = CreatePillButton("Play Season " + activeSeason, _green, _bg, 146, 36, 18, _cyan);
+                CyberPillButton btnPlaySeason = CreatePillButton("Play Season " + activeSeason, _green, _bg, 152, 36, 18, _cyan);
+                btnPlaySeason.LeftGlyph = "play";
                 btnPlaySeason.GradientStartColor = _green;
                 btnPlaySeason.GradientEndColor = _cyan;
-                btnPlaySeason.Location = new Point(stageWidth - 164, 54);
+                btnPlaySeason.Location = new Point(stageWidth - 170, 50);
                 btnPlaySeason.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 btnPlaySeason.Click += delegate
                 {
@@ -3974,10 +5226,9 @@ namespace LootStreamHost
                 };
                 hero.Controls.Add(btnPlaySeason);
 
-                // Season selector pill bar inside hero
                 FlowLayoutPanel seasonBar = new FlowLayoutPanel();
-                seasonBar.Location = new Point(120, 140);
-                seasonBar.Size = new Size(stageWidth - 140, 38);
+                seasonBar.Location = new Point(136, 158);
+                seasonBar.Size = new Size(Math.Max(220, stageWidth - 156), 44);
                 seasonBar.BackColor = Color.Transparent;
                 seasonBar.WrapContents = true;
                 foreach (int sNum in seasons)
@@ -3987,17 +5238,16 @@ namespace LootStreamHost
                     CyberPillButton sBtn = CreatePillButton(
                         "Season " + sNum + " (" + bySeason[sNum].Count + ")",
                         isSel ? _purple : _surfaceAlt,
-                        isSel ? Color.White : Color.FromArgb(216, 195, 255),
+                        isSel ? Color.White : _textSecondary,
                         126,
                         32,
                         16,
-                        isSel ? Color.FromArgb(236, 72, 153) : Color.FromArgb(88, 64, 138)
+                        isSel ? _purple : _border
                     );
                     if (isSel)
                     {
                         sBtn.GradientStartColor = _purple;
-                        sBtn.GradientEndColor = Color.FromArgb(219, 39, 119);
-                        sBtn.BorderThickness = 2;
+                        sBtn.GradientEndColor = _indigo;
                     }
                     sBtn.Margin = new Padding(0, 0, 8, 4);
                     sBtn.Click += delegate
@@ -4019,7 +5269,7 @@ namespace LootStreamHost
                 return;
             }
 
-            _lblPageSubheading.Text = orderedKeys.Count + " TV Shows (" + filtered.Count + " episodes)  |  Click any show poster to open Seasons & Episodes";
+            _lblPageSubheading.Text = orderedKeys.Count + " TV Shows (" + filtered.Count + " episodes)  |  Click any poster to open Seasons & Episodes";
             foreach (string key in orderedKeys)
             {
                 _mediaGrid.Controls.Add(CreateShowPosterCard(key, displayNameByKey[key], groupsByKey[key], progSnapshot, metaSnapshot));
@@ -4036,7 +5286,6 @@ namespace LootStreamHost
             HashSet<int> seasons = new HashSet<int>();
             string remotePoster = "";
             string localPoster = "";
-            string overview = "";
             double? rating = null;
             int watchedCount = 0;
 
@@ -4052,11 +5301,6 @@ namespace LootStreamHost
                         if (!string.IsNullOrEmpty(m.SeriesPosterUrl)) remotePoster = m.SeriesPosterUrl;
                         else if (!string.IsNullOrEmpty(m.PosterUrl)) remotePoster = m.PosterUrl;
                     }
-                    if (string.IsNullOrEmpty(overview))
-                    {
-                        if (!string.IsNullOrEmpty(m.SeriesOverview)) overview = m.SeriesOverview;
-                        else if (!string.IsNullOrEmpty(m.Overview)) overview = m.Overview;
-                    }
                     if (!rating.HasValue && m.CommunityRating.HasValue) rating = m.CommunityRating;
                 }
                 ItemProgress p = progSnapshot.ContainsKey(item.Id) ? progSnapshot[item.Id] : null;
@@ -4067,15 +5311,12 @@ namespace LootStreamHost
             seasonList.Sort();
 
             RoundedPanel card = new RoundedPanel();
-            card.Size = new Size(242, 370);
+            card.Size = new Size(196, 312);
             card.Margin = new Padding(8);
             card.BackColor = _surface;
-            card.GradientTopColor = _tintPurple;
-            card.GradientBottomColor = _surface;
-            card.TopAccentColor = _purple;
-            card.TopAccentHeight = 4;
-            card.CornerRadius = 20;
-            card.BorderColor = Color.FromArgb(108, 68, 174);
+            card.CornerRadius = 16;
+            card.BorderColor = _border;
+            card.TopAccentHeight = 0;
             card.Cursor = Cursors.Hand;
 
             Action openShow = delegate
@@ -4085,119 +5326,62 @@ namespace LootStreamHost
                 RenderActiveTab();
             };
 
-            RoundedPanel posterBox = new RoundedPanel();
-            posterBox.Size = new Size(226, 220);
-            posterBox.Location = new Point(8, 10);
-            posterBox.BackColor = Color.FromArgb(22, 24, 52);
-            posterBox.CornerRadius = 14;
-            posterBox.BorderColor = Color.FromArgb(84, 58, 140);
-            posterBox.ClipToRoundedRegion = true;
-            posterBox.Cursor = Cursors.Hand;
+            CinemaPosterCanvas poster = new CinemaPosterCanvas();
+            poster.Size = new Size(180, 234);
+            poster.Location = new Point(8, 8);
+            poster.AccentColor = _purple;
+            poster.CategoryKind = "tv";
+            poster.FallbackSubLabel = "TV SERIES";
+            poster.BadgeTopRight = seasonList.Count + (seasonList.Count == 1 ? " SEASON" : " SEASONS");
+            poster.BadgeTopRightBack = Color.FromArgb(215, 24, 22, 46);
+            poster.BadgeTopRightFore = _purple;
+            if (rating.HasValue && rating.Value > 0)
+            {
+                poster.BadgeTopLeft = string.Format("{0:0.0}", rating.Value);
+            }
+            if (showItems.Count > 0 && watchedCount > 0)
+            {
+                poster.ProgressRatio = (double)watchedCount / (double)showItems.Count;
+                if (watchedCount >= showItems.Count) poster.IsWatchedDot = true;
+            }
+            poster.Click += delegate { openShow(); };
 
             Image localImg = CyberUiAssets.LoadImageUnlocked(localPoster);
-            PictureBox pic = new PictureBox();
-            pic.Dock = DockStyle.Fill;
-            pic.SizeMode = PictureBoxSizeMode.Zoom;
-            pic.BackColor = Color.FromArgb(18, 22, 46);
-            pic.Cursor = Cursors.Hand;
-            pic.Click += delegate { openShow(); };
-
-            Label lblGlyph = new Label();
-            lblGlyph.Text = "TV SHOW";
-            lblGlyph.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
-            lblGlyph.ForeColor = _purple;
-            lblGlyph.BackColor = Color.FromArgb(22, 24, 52);
-            lblGlyph.TextAlign = ContentAlignment.MiddleCenter;
-            lblGlyph.Dock = DockStyle.Fill;
-            lblGlyph.Cursor = Cursors.Hand;
-            lblGlyph.Click += delegate { openShow(); };
-
             if (localImg != null)
             {
-                _cardBitmaps.Add(localImg);
-                pic.Image = localImg;
-                posterBox.Controls.Add(pic);
+                poster.SetSourceImage(localImg);
+                localImg.Dispose();
             }
             else if (!string.IsNullOrEmpty(remotePoster) && remotePoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                Image cached = TryGetOrFetchRemotePoster(remotePoster, pic, lblGlyph);
-                if (cached != null)
-                {
-                    pic.Image = cached;
-                    lblGlyph.Visible = false;
-                }
-                posterBox.Controls.Add(pic);
-                posterBox.Controls.Add(lblGlyph);
-                if (cached == null) lblGlyph.BringToFront();
-            }
-            else
-            {
-                posterBox.Controls.Add(lblGlyph);
-            }
-
-            Label lblSeasonsBadge = new Label();
-            lblSeasonsBadge.Text = seasonList.Count + (seasonList.Count == 1 ? " SEASON" : " SEASONS");
-            lblSeasonsBadge.Font = new Font("Consolas", 7.5f, FontStyle.Bold);
-            lblSeasonsBadge.ForeColor = Color.White;
-            lblSeasonsBadge.BackColor = _purple;
-            lblSeasonsBadge.TextAlign = ContentAlignment.MiddleCenter;
-            lblSeasonsBadge.Size = new Size(76, 18);
-            lblSeasonsBadge.Location = new Point(142, 8);
-            posterBox.Controls.Add(lblSeasonsBadge);
-            lblSeasonsBadge.BringToFront();
-
-            if (rating.HasValue && rating.Value > 0)
-            {
-                Label lblRate = new Label();
-                lblRate.Text = string.Format("* {0:0.0}", rating.Value);
-                lblRate.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-                lblRate.ForeColor = _gold;
-                lblRate.BackColor = Color.FromArgb(30, 26, 48);
-                lblRate.TextAlign = ContentAlignment.MiddleCenter;
-                lblRate.Size = new Size(44, 18);
-                lblRate.Location = new Point(8, 8);
-                posterBox.Controls.Add(lblRate);
-                lblRate.BringToFront();
+                Image cached = TryGetOrFetchRemotePosterForCanvas(remotePoster, poster);
+                if (cached != null) poster.SetSourceImage(cached);
             }
 
             Label lblTitle = new Label();
             lblTitle.Text = showName;
-            lblTitle.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            lblTitle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblTitle.ForeColor = _textPrimary;
             lblTitle.BackColor = Color.Transparent;
-            lblTitle.Location = new Point(12, 238);
-            lblTitle.Size = new Size(218, 24);
+            lblTitle.Location = new Point(10, 248);
+            lblTitle.Size = new Size(176, 36);
             lblTitle.Cursor = Cursors.Hand;
             lblTitle.Click += delegate { openShow(); };
 
             Label lblStats = new Label();
             lblStats.Text = showItems.Count + " Episodes  |  " + watchedCount + " Watched";
-            lblStats.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblStats.ForeColor = _cyan;
+            lblStats.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            lblStats.ForeColor = _purple;
             lblStats.BackColor = Color.Transparent;
-            lblStats.Location = new Point(12, 264);
-            lblStats.Size = new Size(218, 18);
-
-            Label lblDesc = new Label();
-            lblDesc.Text = !string.IsNullOrEmpty(overview) ? overview : "Click to choose Season 1, Season 2, Season 3... and watch episodes.";
-            lblDesc.Font = new Font("Segoe UI", 8f);
-            lblDesc.ForeColor = _textSecondary;
-            lblDesc.BackColor = Color.Transparent;
-            lblDesc.Location = new Point(12, 284);
-            lblDesc.Size = new Size(218, 36);
-
-            CyberPillButton btnOpen = CreatePillButton("Browse Seasons & Episodes", _purple, Color.White, 218, 32, 16, Color.FromArgb(216, 180, 254));
-            btnOpen.GradientStartColor = _purple;
-            btnOpen.GradientEndColor = _indigo;
-            btnOpen.Location = new Point(12, 326);
-            btnOpen.Click += delegate { openShow(); };
+            lblStats.Location = new Point(10, 286);
+            lblStats.Size = new Size(176, 18);
+            lblStats.Cursor = Cursors.Hand;
+            lblStats.Click += delegate { openShow(); };
 
             card.Click += delegate { openShow(); };
-            card.Controls.Add(posterBox);
+            card.Controls.Add(poster);
             card.Controls.Add(lblTitle);
             card.Controls.Add(lblStats);
-            card.Controls.Add(lblDesc);
-            card.Controls.Add(btnOpen);
             return card;
         }
 
@@ -4217,63 +5401,36 @@ namespace LootStreamHost
             bool isWatched = prog != null && prog.WatchStatus == "WATCHED";
 
             RoundedPanel row = new RoundedPanel();
-            row.Size = new Size(stageWidth, 108);
+            row.Size = new Size(stageWidth, 114);
             row.Margin = new Padding(6, 0, 6, 10);
             row.BackColor = _surface;
-            row.GradientTopColor = isWatched ? _tintGreen : _tintPurple;
-            row.GradientBottomColor = _surface;
-            row.TopAccentColor = isWatched ? _green : _purple;
-            row.TopAccentHeight = 3;
-            row.CornerRadius = 18;
-            row.BorderColor = isWatched ? Color.FromArgb(26, 122, 86) : Color.FromArgb(92, 64, 152);
+            row.CornerRadius = 16;
+            row.BorderColor = isWatched ? Color.FromArgb(24, 96, 68) : _border;
+            row.TopAccentHeight = 0;
 
-            RoundedPanel thumb = new RoundedPanel();
-            thumb.Size = new Size(156, 88);
+            CinemaPosterCanvas thumb = new CinemaPosterCanvas();
+            thumb.Size = new Size(168, 94);
             thumb.Location = new Point(10, 10);
-            thumb.BackColor = Color.FromArgb(22, 26, 52);
-            thumb.CornerRadius = 12;
-            thumb.BorderColor = Color.FromArgb(84, 58, 140);
-            thumb.ClipToRoundedRegion = true;
-            thumb.Cursor = Cursors.Hand;
-
-            PictureBox pic = new PictureBox();
-            pic.Dock = DockStyle.Fill;
-            pic.SizeMode = PictureBoxSizeMode.Zoom;
-            pic.Cursor = Cursors.Hand;
-            pic.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
-
-            Label glyph = new Label();
-            glyph.Text = ep.EpisodeNumber.HasValue ? ("EP " + ep.EpisodeNumber.Value) : "EPISODE";
-            glyph.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
-            glyph.ForeColor = _purple;
-            glyph.BackColor = Color.FromArgb(22, 26, 52);
-            glyph.TextAlign = ContentAlignment.MiddleCenter;
-            glyph.Dock = DockStyle.Fill;
-            glyph.Cursor = Cursors.Hand;
-            glyph.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
+            thumb.AccentColor = isWatched ? _green : _purple;
+            thumb.CategoryKind = "tv";
+            thumb.FallbackSubLabel = ep.EpisodeNumber.HasValue ? ("EP " + ep.EpisodeNumber.Value) : "EPISODE";
+            thumb.IsWatchedDot = isWatched;
+            if (prog != null && prog.DurationMs > 0 && prog.PlaybackPositionMs > 0)
+            {
+                thumb.ProgressRatio = (double)prog.PlaybackPositionMs / (double)prog.DurationMs;
+            }
+            thumb.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
 
             Image localThumb = CyberUiAssets.LoadImageUnlocked(ep.PosterPath);
             if (localThumb != null)
             {
-                _cardBitmaps.Add(localThumb);
-                pic.Image = localThumb;
-                thumb.Controls.Add(pic);
+                thumb.SetSourceImage(localThumb);
+                localThumb.Dispose();
             }
             else if (!string.IsNullOrEmpty(effArt) && effArt.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                Image cachedThumb = TryGetOrFetchRemotePoster(effArt, pic, glyph);
-                if (cachedThumb != null)
-                {
-                    pic.Image = cachedThumb;
-                    glyph.Visible = false;
-                }
-                thumb.Controls.Add(pic);
-                thumb.Controls.Add(glyph);
-                if (cachedThumb == null) glyph.BringToFront();
-            }
-            else
-            {
-                thumb.Controls.Add(glyph);
+                Image cachedThumb = TryGetOrFetchRemotePosterForCanvas(effArt, thumb);
+                if (cachedThumb != null) thumb.SetSourceImage(cachedThumb);
             }
 
             string epCode = (ep.SeasonNumber.HasValue && ep.EpisodeNumber.HasValue)
@@ -4285,48 +5442,49 @@ namespace LootStreamHost
             lblEpTitle.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
             lblEpTitle.ForeColor = _textPrimary;
             lblEpTitle.BackColor = Color.Transparent;
-            lblEpTitle.Location = new Point(180, 12);
-            lblEpTitle.Size = new Size(Math.Max(220, stageWidth - 460), 22);
+            lblEpTitle.Location = new Point(192, 12);
+            lblEpTitle.Size = new Size(Math.Max(220, stageWidth - 492), 22);
             lblEpTitle.Cursor = Cursors.Hand;
             lblEpTitle.Click += delegate { ShowMediaDetailsDialog(ep); };
 
             Label lblEpMeta = new Label();
             lblEpMeta.Text = ep.CodecBadge +
-                (effRating.HasValue ? ("  |  * " + string.Format("{0:0.0}", effRating.Value)) : "") +
+                (effRating.HasValue ? ("  |  IMDb " + string.Format("{0:0.0}", effRating.Value)) : "") +
                 (isWatched ? "  |  Watched" : "");
             lblEpMeta.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             lblEpMeta.ForeColor = isWatched ? _green : _cyan;
             lblEpMeta.BackColor = Color.Transparent;
-            lblEpMeta.Location = new Point(180, 36);
-            lblEpMeta.Size = new Size(Math.Max(220, stageWidth - 460), 18);
+            lblEpMeta.Location = new Point(192, 36);
+            lblEpMeta.Size = new Size(Math.Max(220, stageWidth - 492), 18);
 
             Label lblEpPlot = new Label();
             lblEpPlot.Text = !string.IsNullOrEmpty(effPlot) ? effPlot : ("File: " + Path.GetFileName(ep.FilePath));
             lblEpPlot.Font = new Font("Segoe UI", 8.5f);
             lblEpPlot.ForeColor = _textSecondary;
             lblEpPlot.BackColor = Color.Transparent;
-            lblEpPlot.Location = new Point(180, 56);
-            lblEpPlot.Size = new Size(Math.Max(220, stageWidth - 460), 40);
+            lblEpPlot.Location = new Point(192, 58);
+            lblEpPlot.Size = new Size(Math.Max(220, stageWidth - 492), 42);
 
-            CyberPillButton btnPlay = CreatePillButton("Watch", _green, _bg, 84, 34, 17, _cyan);
+            CyberPillButton btnPlay = CreatePillButton("Watch", _green, _bg, 92, 34, 17, _cyan);
+            btnPlay.LeftGlyph = "play";
             btnPlay.GradientStartColor = _green;
             btnPlay.GradientEndColor = _cyan;
-            btnPlay.Location = new Point(stageWidth - 266, 36);
+            btnPlay.Location = new Point(stageWidth - 284, 40);
             btnPlay.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnPlay.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
 
-            CyberPillButton btnInfo = CreatePillButton("Info", _surfaceAlt, _textPrimary, 54, 34, 17, Color.FromArgb(72, 96, 146));
-            btnInfo.Location = new Point(stageWidth - 174, 36);
+            CyberPillButton btnInfo = CreatePillButton("Info", _surfaceAlt, _textPrimary, 56, 34, 17, _border);
+            btnInfo.Location = new Point(stageWidth - 184, 40);
             btnInfo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnInfo.Click += delegate { ShowMediaDetailsDialog(ep); };
 
-            CyberPillButton btnFix = CreatePillButton("Fix", _tintCyan, _cyan, 50, 34, 17, Color.FromArgb(24, 130, 172));
-            btnFix.Location = new Point(stageWidth - 112, 36);
+            CyberPillButton btnFix = CreatePillButton("Fix", _surfaceAlt, _cyan, 52, 34, 17, _border);
+            btnFix.Location = new Point(stageWidth - 122, 40);
             btnFix.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnFix.Click += delegate { ShowFixMetadataDialog(ep); };
 
-            CyberPillButton btnSeen = CreatePillButton("Seen", isWatched ? Color.FromArgb(16, 68, 48) : _surfaceAlt, isWatched ? _green : _textSecondary, 48, 34, 17, isWatched ? _green : _border);
-            btnSeen.Location = new Point(stageWidth - 56, 36);
+            CyberPillButton btnSeen = CreatePillButton("Seen", isWatched ? Color.FromArgb(16, 62, 46) : _surfaceAlt, isWatched ? _green : _textSecondary, 54, 34, 17, isWatched ? _green : _border);
+            btnSeen.Location = new Point(stageWidth - 64, 40);
             btnSeen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnSeen.Click += delegate
             {
@@ -4361,110 +5519,269 @@ namespace LootStreamHost
                 else movies++;
             }
 
-            AuroraPanel topBand = new AuroraPanel();
-            topBand.Size = new Size(Math.Max(680, _mediaGrid.ClientSize.Width - 38), 278);
-            topBand.Margin = new Padding(4, 4, 4, 14);
+            List<MediaEntry> spotlightCandidates = new List<MediaEntry>();
+            foreach (MediaEntry e in snapshot)
+            {
+                MediaMetadataInfo m = metaSnapshot.ContainsKey(e.Id) ? metaSnapshot[e.Id] : null;
+                string mt = (m != null && !string.IsNullOrEmpty(m.MediaType)) ? m.MediaType : e.MediaType;
+                bool hasArt = !string.IsNullOrEmpty(e.PosterPath) || (m != null && (!string.IsNullOrEmpty(m.BackdropUrl) || !string.IsNullOrEmpty(m.PosterUrl) || !string.IsNullOrEmpty(m.SeriesPosterUrl)));
+                if (hasArt && mt != "AUDIO") spotlightCandidates.Add(e);
+            }
+            if (spotlightCandidates.Count == 0 && snapshot.Count > 0)
+            {
+                int cap = Math.Min(8, snapshot.Count);
+                for (int i = 0; i < cap; i++) spotlightCandidates.Add(snapshot[i]);
+            }
+
+            MediaEntry spotlightItem = null;
+            MediaMetadataInfo spotlightMeta = null;
+            ItemProgress spotlightProg = null;
+            if (spotlightCandidates.Count > 0)
+            {
+                int safeIdx = ((_homeSpotlightIndex % spotlightCandidates.Count) + spotlightCandidates.Count) % spotlightCandidates.Count;
+                spotlightItem = spotlightCandidates[safeIdx];
+                spotlightMeta = metaSnapshot.ContainsKey(spotlightItem.Id) ? metaSnapshot[spotlightItem.Id] : null;
+                spotlightProg = progSnapshot.ContainsKey(spotlightItem.Id) ? progSnapshot[spotlightItem.Id] : null;
+            }
+
+            int bandWidth = Math.Max(680, _mediaGrid.ClientSize.Width - 38);
+            Panel topBand = new AuroraPanel();
+            topBand.Size = new Size(bandWidth, 276);
+            topBand.Margin = new Padding(4, 4, 4, 12);
             topBand.BackColor = _bg;
 
-            // Hero Welcome & Stats Card
+            // Featured Cinema Spotlight Hero Card
             RoundedPanel heroCard = new RoundedPanel();
             heroCard.Location = new Point(0, 0);
-            heroCard.Size = new Size(Math.Max(420, topBand.Width - 294), 270);
+            heroCard.Size = new Size(Math.Max(420, bandWidth - 292), 270);
             heroCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             heroCard.BackColor = _surface;
-            heroCard.GradientTopColor = _tintCyan;
-            heroCard.GradientBottomColor = _tintPurple;
-            heroCard.TopAccentColor = _cyan;
-            heroCard.TopAccentHeight = 4;
-            heroCard.CornerRadius = 22;
-            heroCard.BorderColor = Color.FromArgb(40, 114, 162);
+            heroCard.CornerRadius = 20;
+            heroCard.BorderColor = _border;
+            heroCard.TopAccentHeight = 0;
+            heroCard.ClipToRoundedRegion = true;
 
-            Label lblHeroTitle = new Label();
-            lblHeroTitle.Text = _state.ServerName;
-            lblHeroTitle.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            lblHeroTitle.ForeColor = _textPrimary;
-            lblHeroTitle.BackColor = Color.Transparent;
-            lblHeroTitle.Location = new Point(22, 16);
-            lblHeroTitle.AutoSize = true;
-
-            Label lblHeroSub = new Label();
-            lblHeroSub.Text = "Play Movies, TV Shows, Games & Music in LootStream with automatic IMDb posters & episode names.";
-            lblHeroSub.Font = new Font("Segoe UI", 9.5f);
-            lblHeroSub.ForeColor = _textSecondary;
-            lblHeroSub.BackColor = Color.Transparent;
-            lblHeroSub.Location = new Point(22, 48);
-            lblHeroSub.Size = new Size(heroCard.Width - 44, 38);
-
-            Panel stat1 = CreateStatTile("Movies", movies.ToString(), _sky, _tintCyan, 22, 98, delegate { SwitchTab(AppTab.Movies); });
-            Panel stat2 = CreateStatTile("TV Shows", tv.ToString(), _purple, _tintPurple, 152, 98, delegate { SwitchTab(AppTab.TvShows); });
-            Panel stat3 = CreateStatTile("Games", games.ToString(), _gold, _tintGold, 282, 98, delegate { SwitchTab(AppTab.Games); });
-            Panel stat4 = CreateStatTile("Music", music.ToString(), _green, _tintGreen, 412, 98, delegate { SwitchTab(AppTab.Music); });
-
-            CyberPillButton btnHeroAddFolder = CreatePillButton("+ Add Media Folder", _green, _bg, 164, 36, 18, _cyan);
-            btnHeroAddFolder.GradientStartColor = _green;
-            btnHeroAddFolder.GradientEndColor = _cyan;
-            btnHeroAddFolder.Location = new Point(22, 208);
-            btnHeroAddFolder.Click += delegate { AddFolder(); RenderActiveTab(); };
-
-            CyberPillButton btnHeroRescan = CreatePillButton("Rescan Library", _tintCyan, _sky, 134, 36, 18, _sky);
-            btnHeroRescan.Location = new Point(194, 208);
-            btnHeroRescan.Click += delegate
+            Image heroArt = null;
+            if (spotlightItem != null)
             {
-                RescanLibrary();
-                RenderActiveTab();
+                string spUrl = "";
+                if (spotlightMeta != null)
+                {
+                    if (!string.IsNullOrEmpty(spotlightMeta.BackdropUrl)) spUrl = spotlightMeta.BackdropUrl;
+                    else if (!string.IsNullOrEmpty(spotlightMeta.PosterUrl)) spUrl = spotlightMeta.PosterUrl;
+                    else if (!string.IsNullOrEmpty(spotlightMeta.SeriesPosterUrl)) spUrl = spotlightMeta.SeriesPosterUrl;
+                }
+                Image rawArt = CyberUiAssets.LoadImageUnlocked(spotlightItem.PosterPath);
+                if (rawArt == null && !string.IsNullOrEmpty(spUrl) && spUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    rawArt = TryGetOrFetchRemoteBanner(spUrl, heroCard);
+                }
+                if (rawArt != null)
+                {
+                    heroArt = CyberUiAssets.CreateCoverBitmap(rawArt, 380, 270);
+                    if (string.IsNullOrEmpty(spUrl)) rawArt.Dispose();
+                    if (heroArt != null) _cardBitmaps.Add(heroArt);
+                }
+            }
+
+            heroCard.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                Graphics g = pe.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int w = heroCard.Width;
+                int h = heroCard.Height;
+                if (heroArt != null)
+                {
+                    int artW = Math.Min(380, w / 2 + 40);
+                    Rectangle artRect = new Rectangle(w - artW, 0, artW, h);
+                    g.DrawImage(heroArt, artRect);
+                    using (LinearGradientBrush fade = new LinearGradientBrush(
+                        new Rectangle(artRect.X - 2, 0, artW + 4, h),
+                        _surface,
+                        Color.FromArgb(40, 8, 12, 21),
+                        LinearGradientMode.Horizontal))
+                    {
+                        g.FillRectangle(fade, artRect.X - 2, 0, artW + 4, h);
+                    }
+                }
+                else
+                {
+                    CyberUiAssets.PaintRadialGlowPublic(g, w * 0.82f, h * 0.25f, 220f, Color.FromArgb(32, _cyan));
+                    CyberUiAssets.PaintRadialGlowPublic(g, w * 0.18f, h * 0.85f, 180f, Color.FromArgb(24, _purple));
+                }
             };
 
-            CyberPillButton btnHeroSettings = CreatePillButton("Metadata & Keys", _tintPurple, Color.FromArgb(221, 214, 254), 138, 36, 18, _purple);
-            btnHeroSettings.Location = new Point(336, 208);
-            btnHeroSettings.Click += delegate { SwitchTab(AppTab.Folders); };
+            if (spotlightItem != null)
+            {
+                string spTitle = (spotlightMeta != null && !string.IsNullOrEmpty(spotlightMeta.Title)) ? spotlightMeta.Title : spotlightItem.Title;
+                if (!string.IsNullOrEmpty(spotlightItem.SeriesName) && spotlightItem.SeasonNumber.HasValue && spotlightItem.EpisodeNumber.HasValue)
+                {
+                    spTitle = spotlightItem.SeriesName + " - " + string.Format("S{0:00}E{1:00}", spotlightItem.SeasonNumber.Value, spotlightItem.EpisodeNumber.Value);
+                }
+                string spType = (spotlightMeta != null && !string.IsNullOrEmpty(spotlightMeta.MediaType)) ? spotlightMeta.MediaType : spotlightItem.MediaType;
+                int? spYear = (spotlightMeta != null && spotlightMeta.ReleaseYear.HasValue) ? spotlightMeta.ReleaseYear : spotlightItem.ReleaseYear;
+                double? spRate = spotlightMeta != null ? spotlightMeta.CommunityRating : null;
+                string spOverview = (spotlightMeta != null && !string.IsNullOrEmpty(spotlightMeta.Overview))
+                    ? spotlightMeta.Overview
+                    : ((spotlightMeta != null && !string.IsNullOrEmpty(spotlightMeta.SeriesOverview))
+                        ? spotlightMeta.SeriesOverview
+                        : "Stream instantly on Windows, in the Website Player, or on Android over Wi-Fi.");
+                bool isResume = spotlightProg != null && spotlightProg.PlaybackPositionMs > 5000 && spotlightProg.WatchStatus != "WATCHED";
 
-            heroCard.Controls.Add(lblHeroTitle);
-            heroCard.Controls.Add(lblHeroSub);
-            heroCard.Controls.Add(stat1);
-            heroCard.Controls.Add(stat2);
-            heroCard.Controls.Add(stat3);
-            heroCard.Controls.Add(stat4);
-            heroCard.Controls.Add(btnHeroAddFolder);
-            heroCard.Controls.Add(btnHeroRescan);
-            heroCard.Controls.Add(btnHeroSettings);
+                Label lblTag = new Label();
+                lblTag.Text = isResume ? "CONTINUE WATCHING" : "FEATURED IN STUDIO";
+                lblTag.Font = new Font("Consolas", 8f, FontStyle.Bold);
+                lblTag.ForeColor = isResume ? _green : _cyan;
+                lblTag.BackColor = Color.Transparent;
+                lblTag.Location = new Point(24, 18);
+                lblTag.AutoSize = true;
+
+                Label lblHeroTitle = new Label();
+                lblHeroTitle.Text = spTitle;
+                lblHeroTitle.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+                lblHeroTitle.ForeColor = _textPrimary;
+                lblHeroTitle.BackColor = Color.Transparent;
+                lblHeroTitle.Location = new Point(24, 42);
+                lblHeroTitle.Size = new Size(Math.Max(260, heroCard.Width - 180), 38);
+
+                List<string> spBits = new List<string>();
+                if (spYear.HasValue) spBits.Add(spYear.Value.ToString());
+                spBits.Add(spType);
+                spBits.Add(spotlightItem.CodecBadge);
+                if (spRate.HasValue && spRate.Value > 0) spBits.Add("IMDb " + string.Format("{0:0.0}", spRate.Value));
+                Label lblSpMeta = new Label();
+                lblSpMeta.Text = string.Join("  |  ", spBits.ToArray());
+                lblSpMeta.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+                lblSpMeta.ForeColor = _sky;
+                lblSpMeta.BackColor = Color.Transparent;
+                lblSpMeta.Location = new Point(24, 84);
+                lblSpMeta.Size = new Size(Math.Max(260, heroCard.Width - 180), 22);
+
+                Label lblHeroSub = new Label();
+                lblHeroSub.Text = spOverview;
+                lblHeroSub.Font = new Font("Segoe UI", 9.5f);
+                lblHeroSub.ForeColor = _textSecondary;
+                lblHeroSub.BackColor = Color.Transparent;
+                lblHeroSub.Location = new Point(24, 112);
+                lblHeroSub.Size = new Size(Math.Max(260, heroCard.Width - 220), 66);
+
+                CyberPillButton btnHeroPlay = CreatePillButton(isResume ? "Resume" : "Play Now", _green, _bg, 146, 38, 19, _cyan);
+                btnHeroPlay.LeftGlyph = "play";
+                btnHeroPlay.GradientStartColor = _green;
+                btnHeroPlay.GradientEndColor = _cyan;
+                btnHeroPlay.Location = new Point(24, 206);
+                btnHeroPlay.Click += delegate { PlayMediaItem(spotlightItem, snapshot); };
+
+                CyberPillButton btnHeroDetails = CreatePillButton("Details", _surfaceAlt, _textPrimary, 106, 38, 19, _border);
+                btnHeroDetails.Location = new Point(180, 206);
+                btnHeroDetails.Click += delegate { ShowMediaDetailsDialog(spotlightItem); };
+
+                CyberPillButton btnHeroWeb = CreatePillButton("Web Player", _surfaceAlt, _sky, 116, 38, 19, _border);
+                btnHeroWeb.LeftGlyph = "theater";
+                btnHeroWeb.Location = new Point(296, 206);
+                btnHeroWeb.Click += delegate { OpenItemInWebTheater(spotlightItem); };
+
+                heroCard.Controls.Add(lblTag);
+                heroCard.Controls.Add(lblHeroTitle);
+                heroCard.Controls.Add(lblSpMeta);
+                heroCard.Controls.Add(lblHeroSub);
+                heroCard.Controls.Add(btnHeroPlay);
+                heroCard.Controls.Add(btnHeroDetails);
+                heroCard.Controls.Add(btnHeroWeb);
+
+                if (spotlightCandidates.Count > 1)
+                {
+                    CyberPillButton btnPrevSpot = CreatePillButton("<", _surfaceAlt, _textPrimary, 32, 28, 14, _border);
+                    btnPrevSpot.Location = new Point(heroCard.Width - 84, 16);
+                    btnPrevSpot.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    btnPrevSpot.Click += delegate
+                    {
+                        _homeSpotlightIndex--;
+                        RenderActiveTab();
+                    };
+
+                    CyberPillButton btnNextSpot = CreatePillButton(">", _surfaceAlt, _textPrimary, 32, 28, 14, _border);
+                    btnNextSpot.Location = new Point(heroCard.Width - 46, 16);
+                    btnNextSpot.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    btnNextSpot.Click += delegate
+                    {
+                        _homeSpotlightIndex++;
+                        RenderActiveTab();
+                    };
+
+                    heroCard.Controls.Add(btnPrevSpot);
+                    heroCard.Controls.Add(btnNextSpot);
+                }
+            }
+            else
+            {
+                Label lblHeroTitle = new Label();
+                lblHeroTitle.Text = _state.ServerName;
+                lblHeroTitle.Font = new Font("Segoe UI", 18f, FontStyle.Bold);
+                lblHeroTitle.ForeColor = _textPrimary;
+                lblHeroTitle.BackColor = Color.Transparent;
+                lblHeroTitle.Location = new Point(24, 24);
+                lblHeroTitle.AutoSize = true;
+
+                Label lblHeroSub = new Label();
+                lblHeroSub.Text = "Your Obsidian Cinema Studio is ready.\nPoint LootStream at your Movies, TV Shows, Games, or Music folders to populate posters, IMDb ratings, and Wi-Fi streaming.";
+                lblHeroSub.Font = new Font("Segoe UI", 9.5f);
+                lblHeroSub.ForeColor = _textSecondary;
+                lblHeroSub.BackColor = Color.Transparent;
+                lblHeroSub.Location = new Point(24, 68);
+                lblHeroSub.Size = new Size(Math.Max(260, heroCard.Width - 80), 60);
+
+                CyberPillButton btnHeroAddFolder = CreatePillButton("+ Add Media Folder", _green, _bg, 168, 38, 19, _cyan);
+                btnHeroAddFolder.GradientStartColor = _green;
+                btnHeroAddFolder.GradientEndColor = _cyan;
+                btnHeroAddFolder.Location = new Point(24, 206);
+                btnHeroAddFolder.Click += delegate { AddFolder(); RenderActiveTab(); };
+
+                CyberPillButton btnHeroSettings = CreatePillButton("Settings & HTTPS", _surfaceAlt, _purple, 152, 38, 19, _border);
+                btnHeroSettings.LeftGlyph = "settings";
+                btnHeroSettings.Location = new Point(202, 206);
+                btnHeroSettings.Click += delegate { SwitchTab(AppTab.Settings); };
+
+                heroCard.Controls.Add(lblHeroTitle);
+                heroCard.Controls.Add(lblHeroSub);
+                heroCard.Controls.Add(btnHeroAddFolder);
+                heroCard.Controls.Add(btnHeroSettings);
+            }
 
             // Embedded QR + 6-Digit Easy Wi-Fi Login Card
             RoundedPanel qrCard = new RoundedPanel();
-            qrCard.Location = new Point(topBand.Width - 280, 0);
-            qrCard.Size = new Size(276, 270);
+            qrCard.Location = new Point(bandWidth - 278, 0);
+            qrCard.Size = new Size(274, 270);
             qrCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             qrCard.BackColor = _surface;
-            qrCard.GradientTopColor = _tintGreen;
-            qrCard.GradientBottomColor = _surface;
-            qrCard.TopAccentColor = _green;
-            qrCard.TopAccentHeight = 4;
-            qrCard.CornerRadius = 22;
-            qrCard.BorderColor = Color.FromArgb(24, 136, 108);
+            qrCard.CornerRadius = 20;
+            qrCard.BorderColor = _border;
+            qrCard.TopAccentHeight = 0;
 
             Label lblQrHdr = new Label();
             lblQrHdr.Text = "Easy Wi-Fi Android Login";
-            lblQrHdr.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            lblQrHdr.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
             lblQrHdr.ForeColor = _green;
             lblQrHdr.BackColor = Color.Transparent;
             lblQrHdr.TextAlign = ContentAlignment.MiddleCenter;
-            lblQrHdr.Location = new Point(12, 10);
-            lblQrHdr.Size = new Size(252, 22);
+            lblQrHdr.Location = new Point(12, 12);
+            lblQrHdr.Size = new Size(250, 22);
 
             _picHomeQr = new PictureBox();
-            _picHomeQr.Size = new Size(138, 138);
-            _picHomeQr.Location = new Point(69, 36);
+            _picHomeQr.Size = new Size(134, 134);
+            _picHomeQr.Location = new Point(70, 38);
             _picHomeQr.SizeMode = PictureBoxSizeMode.Zoom;
             _picHomeQr.BackColor = Color.White;
             _picHomeQr.Image = QrEncoder.RenderBitmap(GetQuickPairUri(), 4);
 
             _lblHomeQuickCode = new Label();
             _lblHomeQuickCode.Text = FormatSixDigitCode(_quickCode);
-            _lblHomeQuickCode.Font = new Font("Consolas", 17f, FontStyle.Bold);
+            _lblHomeQuickCode.Font = new Font("Consolas", 16.5f, FontStyle.Bold);
             _lblHomeQuickCode.ForeColor = _green;
             _lblHomeQuickCode.BackColor = Color.Transparent;
             _lblHomeQuickCode.TextAlign = ContentAlignment.MiddleCenter;
             _lblHomeQuickCode.Location = new Point(12, 178);
-            _lblHomeQuickCode.Size = new Size(252, 30);
+            _lblHomeQuickCode.Size = new Size(250, 28);
 
             _lblHomeLanUrl = new Label();
             _lblHomeLanUrl.Text = GetLanUrl();
@@ -4472,11 +5789,11 @@ namespace LootStreamHost
             _lblHomeLanUrl.ForeColor = _cyan;
             _lblHomeLanUrl.BackColor = Color.Transparent;
             _lblHomeLanUrl.TextAlign = ContentAlignment.MiddleCenter;
-            _lblHomeLanUrl.Location = new Point(12, 208);
-            _lblHomeLanUrl.Size = new Size(252, 18);
+            _lblHomeLanUrl.Location = new Point(12, 206);
+            _lblHomeLanUrl.Size = new Size(250, 18);
 
-            CyberPillButton btnHomeNewCode = CreatePillButton("New 6-Digit Code", _tintCyan, _cyan, 168, 30, 15, _cyan);
-            btnHomeNewCode.Location = new Point(54, 232);
+            CyberPillButton btnHomeNewCode = CreatePillButton("New 6-Digit Code", _surfaceAlt, _cyan, 166, 30, 15, _border);
+            btnHomeNewCode.Location = new Point(54, 230);
             btnHomeNewCode.Click += delegate { RefreshQuickCode(); };
 
             qrCard.Controls.Add(lblQrHdr);
@@ -4488,6 +5805,18 @@ namespace LootStreamHost
             topBand.Controls.Add(heroCard);
             topBand.Controls.Add(qrCard);
             _mediaGrid.Controls.Add(topBand);
+
+            // Compact Category Strip Row
+            FlowLayoutPanel statStrip = new FlowLayoutPanel();
+            statStrip.Size = new Size(bandWidth, 74);
+            statStrip.Margin = new Padding(4, 0, 4, 14);
+            statStrip.BackColor = _bg;
+            statStrip.WrapContents = true;
+            statStrip.Controls.Add(CreateStatTile("Movies", movies.ToString(), _sky, "movie", delegate { SwitchTab(AppTab.Movies); }));
+            statStrip.Controls.Add(CreateStatTile("TV Shows", tv.ToString(), _purple, "tv", delegate { SwitchTab(AppTab.TvShows); }));
+            statStrip.Controls.Add(CreateStatTile("Games", games.ToString(), _gold, "game", delegate { SwitchTab(AppTab.Games); }));
+            statStrip.Controls.Add(CreateStatTile("Music", music.ToString(), _green, "music", delegate { SwitchTab(AppTab.Music); }));
+            _mediaGrid.Controls.Add(statStrip);
 
             // Section Title + Quick Cards
             List<MediaEntry> homeItems = new List<MediaEntry>();
@@ -4521,7 +5850,7 @@ namespace LootStreamHost
             lblRecentHdr.ForeColor = _textPrimary;
             lblRecentHdr.BackColor = Color.Transparent;
             lblRecentHdr.Size = new Size(Math.Max(400, _mediaGrid.ClientSize.Width - 60), 28);
-            lblRecentHdr.Margin = new Padding(6, 4, 6, 8);
+            lblRecentHdr.Margin = new Padding(6, 2, 6, 8);
             _mediaGrid.Controls.Add(lblRecentHdr);
 
             int maxHome = Math.Min(24, homeItems.Count);
@@ -4530,11 +5859,11 @@ namespace LootStreamHost
                 RoundedPanel emptyHome = new RoundedPanel();
                 emptyHome.Size = new Size(680, 100);
                 emptyHome.BackColor = _surface;
-                emptyHome.CornerRadius = 20;
+                emptyHome.CornerRadius = 18;
                 emptyHome.BorderColor = _border;
                 emptyHome.Margin = new Padding(6);
                 Label lblNone = new Label();
-                lblNone.Text = "Your library is empty. Click '+ Add Media Folder' above to point LootStream at your Movies, TV Shows, or Music.";
+                lblNone.Text = "Your library is empty. Click '+ Add Media Folder' above to point LootStream at your Movies, TV Shows, Games, or Music.";
                 lblNone.ForeColor = _textSecondary;
                 lblNone.BackColor = _surface;
                 lblNone.Location = new Point(18, 34);
@@ -4554,45 +5883,55 @@ namespace LootStreamHost
             }
         }
 
-        private Panel CreateStatTile(string label, string count, Color accent, Color tintBg, int x, int y, Action onClick)
+        private Panel CreateStatTile(string label, string count, Color accent, string glyphKind, Action onClick)
         {
             RoundedPanel p = new RoundedPanel();
-            p.Size = new Size(122, 88);
-            p.Location = new Point(x, y);
-            p.BackColor = tintBg;
-            p.GradientTopColor = tintBg;
-            p.GradientBottomColor = _surface;
-            p.TopAccentColor = accent;
-            p.TopAccentHeight = 3;
+            p.Size = new Size(166, 66);
+            p.Margin = new Padding(0, 0, 10, 4);
+            p.BackColor = _surface;
             p.CornerRadius = 16;
-            p.BorderColor = Color.FromArgb(
-                Math.Min(255, (accent.R + _surface.R) / 2),
-                Math.Min(255, (accent.G + _surface.G) / 2),
-                Math.Min(255, (accent.B + _surface.B) / 2)
-            );
+            p.BorderColor = _border;
+            p.TopAccentHeight = 0;
             p.Cursor = Cursors.Hand;
+
+            Panel glyphBadge = new DoubleBufferedPanel();
+            glyphBadge.Size = new Size(36, 36);
+            glyphBadge.Location = new Point(12, 15);
+            glyphBadge.BackColor = _surface;
+            glyphBadge.Cursor = Cursors.Hand;
+            glyphBadge.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (SolidBrush br = new SolidBrush(Color.FromArgb(28, accent)))
+                {
+                    pe.Graphics.FillEllipse(br, 0, 0, 35, 35);
+                }
+                CyberUiAssets.DrawVectorGlyph(pe.Graphics, glyphKind, new RectangleF(8f, 8f, 20f, 20f), accent);
+            };
 
             Label lblCount = new Label();
             lblCount.Text = count;
-            lblCount.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
-            lblCount.ForeColor = accent;
+            lblCount.Font = new Font("Segoe UI", 14.5f, FontStyle.Bold);
+            lblCount.ForeColor = _textPrimary;
             lblCount.BackColor = Color.Transparent;
-            lblCount.Location = new Point(14, 14);
-            lblCount.AutoSize = true;
+            lblCount.Location = new Point(58, 10);
+            lblCount.Size = new Size(96, 26);
 
             Label lblName = new Label();
             lblName.Text = label;
-            lblName.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
-            lblName.ForeColor = _textPrimary;
+            lblName.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            lblName.ForeColor = accent;
             lblName.BackColor = Color.Transparent;
-            lblName.Location = new Point(16, 54);
-            lblName.AutoSize = true;
+            lblName.Location = new Point(58, 36);
+            lblName.Size = new Size(96, 18);
 
             EventHandler clickHandler = delegate { onClick(); };
             p.Click += clickHandler;
+            glyphBadge.Click += clickHandler;
             lblCount.Click += clickHandler;
             lblName.Click += clickHandler;
 
+            p.Controls.Add(glyphBadge);
             p.Controls.Add(lblCount);
             p.Controls.Add(lblName);
             return p;
@@ -4604,143 +5943,57 @@ namespace LootStreamHost
             string effTitle = (meta != null && !string.IsNullOrEmpty(meta.Title)) ? meta.Title : item.Title;
             int? effYear = (meta != null && meta.ReleaseYear.HasValue) ? meta.ReleaseYear : item.ReleaseYear;
             double? effRating = meta != null ? meta.CommunityRating : null;
-            string effOverview = (meta != null && !string.IsNullOrEmpty(meta.Overview)) ? meta.Overview : "";
             string effRemotePoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
                 ? meta.PosterUrl
                 : (meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl) ? meta.SeriesPosterUrl : "");
-            bool isManual = meta != null && meta.IsManualOverride;
 
             bool isAudio = effType == "AUDIO";
             bool isGame = effType == "GAME";
             bool isTv = effType == "EPISODE" || effType == "SERIES";
             Color accent = isAudio ? _green : (isGame ? _gold : (isTv ? _purple : _sky));
-            Color cardTint = isAudio ? _tintGreen : (isGame ? _tintGold : (isTv ? _tintPurple : _tintCyan));
-            Color ctaEnd = isAudio ? _cyan : (isGame ? _coral : (isTv ? _indigo : _indigo));
+            string catKind = isAudio ? "music" : (isGame ? "game" : (isTv ? "tv" : "movie"));
             bool isFav = prog != null && prog.IsFavorite;
             bool isWatched = prog != null && prog.WatchStatus == "WATCHED";
 
             RoundedPanel card = new RoundedPanel();
-            card.Size = new Size(272, 336);
+            card.Size = new Size(196, 312);
             card.Margin = new Padding(8);
             card.BackColor = _surface;
-            card.GradientTopColor = cardTint;
-            card.GradientBottomColor = _surface;
-            card.TopAccentColor = accent;
-            card.TopAccentHeight = 4;
-            card.CornerRadius = 20;
-            card.BorderColor = Color.FromArgb(
-                Math.Min(255, (accent.R + _surface.R * 2) / 3),
-                Math.Min(255, (accent.G + _surface.G * 2) / 3),
-                Math.Min(255, (accent.B + _surface.B * 2) / 3)
-            );
+            card.CornerRadius = 16;
+            card.BorderColor = _border;
+            card.TopAccentHeight = 0;
 
-            RoundedPanel thumbBox = new RoundedPanel();
-            thumbBox.Size = new Size(256, 144);
-            thumbBox.Location = new Point(8, 10);
-            thumbBox.BackColor = cardTint;
-            thumbBox.CornerRadius = 14;
-            thumbBox.BorderColor = Color.FromArgb(
-                Math.Min(255, (accent.R + _surface.R) / 2),
-                Math.Min(255, (accent.G + _surface.G) / 2),
-                Math.Min(255, (accent.B + _surface.B) / 2)
-            );
-            thumbBox.ClipToRoundedRegion = true;
-            thumbBox.Cursor = Cursors.Hand;
+            CinemaPosterCanvas poster = new CinemaPosterCanvas();
+            poster.Size = new Size(180, 234);
+            poster.Location = new Point(8, 8);
+            poster.AccentColor = accent;
+            poster.CategoryKind = catKind;
+            poster.FallbackSubLabel = isAudio ? "MUSIC" : (isGame ? "GAME" : (isTv ? "TV" : "MOVIE"));
+            poster.IsFavoriteBadge = isFav;
+            poster.IsWatchedDot = isWatched;
+            poster.BadgeTopRight = item.CodecBadge;
+            poster.BadgeTopRightBack = Color.FromArgb(210, 11, 16, 28);
+            poster.BadgeTopRightFore = accent;
+            if (effRating.HasValue && effRating.Value > 0)
+            {
+                poster.BadgeTopLeft = string.Format("{0:0.0}", effRating.Value);
+            }
+            if (prog != null && prog.DurationMs > 0 && prog.PlaybackPositionMs > 0)
+            {
+                poster.ProgressRatio = (double)prog.PlaybackPositionMs / (double)prog.DurationMs;
+            }
+            poster.Click += delegate { PlayMediaItem(item, playlistContext); };
 
             Image localPoster = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
-            PictureBox pic = new PictureBox();
-            pic.Dock = DockStyle.Fill;
-            pic.SizeMode = PictureBoxSizeMode.Zoom;
-            pic.BackColor = Color.FromArgb(14, 21, 38);
-            pic.Cursor = Cursors.Hand;
-            pic.Click += delegate { PlayMediaItem(item, playlistContext); };
-
-            Label lblGlyph = new Label();
-            lblGlyph.Text = isAudio ? "AUDIO" : (isGame ? "GAME" : (isTv ? "TV SHOW" : "MOVIE"));
-            lblGlyph.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold);
-            lblGlyph.ForeColor = accent;
-            lblGlyph.BackColor = cardTint;
-            lblGlyph.TextAlign = ContentAlignment.MiddleCenter;
-            lblGlyph.Dock = DockStyle.Fill;
-            lblGlyph.Cursor = Cursors.Hand;
-            lblGlyph.Click += delegate { PlayMediaItem(item, playlistContext); };
-
             if (localPoster != null)
             {
-                _cardBitmaps.Add(localPoster);
-                pic.Image = localPoster;
-                thumbBox.Controls.Add(pic);
+                poster.SetSourceImage(localPoster);
+                localPoster.Dispose();
             }
             else if (!string.IsNullOrEmpty(effRemotePoster) && effRemotePoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                Image cachedRemote = TryGetOrFetchRemotePoster(effRemotePoster, pic, lblGlyph);
-                if (cachedRemote != null)
-                {
-                    pic.Image = cachedRemote;
-                    lblGlyph.Visible = false;
-                }
-                thumbBox.Controls.Add(pic);
-                thumbBox.Controls.Add(lblGlyph);
-                if (cachedRemote == null) lblGlyph.BringToFront();
-            }
-            else
-            {
-                thumbBox.Controls.Add(lblGlyph);
-            }
-
-            Label lblCodec = new Label();
-            lblCodec.Text = item.CodecBadge;
-            lblCodec.Font = new Font("Consolas", 7.5f, FontStyle.Bold);
-            lblCodec.ForeColor = isTv ? Color.White : _bg;
-            lblCodec.BackColor = accent;
-            lblCodec.TextAlign = ContentAlignment.MiddleCenter;
-            lblCodec.Size = new Size(44, 18);
-            lblCodec.Location = new Point(204, 8);
-            thumbBox.Controls.Add(lblCodec);
-            lblCodec.BringToFront();
-
-            if (effRating.HasValue && effRating.Value > 0)
-            {
-                Label lblRate = new Label();
-                lblRate.Text = string.Format("* {0:0.0}", effRating.Value);
-                lblRate.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-                lblRate.ForeColor = _gold;
-                lblRate.BackColor = Color.FromArgb(24, 30, 50);
-                lblRate.TextAlign = ContentAlignment.MiddleCenter;
-                lblRate.Size = new Size(44, 18);
-                lblRate.Location = new Point(8, 8);
-                thumbBox.Controls.Add(lblRate);
-                lblRate.BringToFront();
-            }
-
-            if (isManual)
-            {
-                Label lblEdited = new Label();
-                lblEdited.Text = "Edited";
-                lblEdited.Font = new Font("Segoe UI", 7f, FontStyle.Bold);
-                lblEdited.ForeColor = _bg;
-                lblEdited.BackColor = _purple;
-                lblEdited.TextAlign = ContentAlignment.MiddleCenter;
-                lblEdited.Size = new Size(44, 16);
-                lblEdited.Location = new Point(8, 30);
-                thumbBox.Controls.Add(lblEdited);
-                lblEdited.BringToFront();
-            }
-
-            if (prog != null && prog.DurationMs > 0 && prog.PlaybackPositionMs > 0)
-            {
-                double pct = Math.Min(1.0, Math.Max(0.0, (double)prog.PlaybackPositionMs / (double)prog.DurationMs));
-                Panel barBg = new Panel();
-                barBg.Size = new Size(256, 4);
-                barBg.Location = new Point(0, 140);
-                barBg.BackColor = Color.FromArgb(40, 50, 70);
-                Panel barFill = new Panel();
-                barFill.Size = new Size(Math.Max(6, (int)(256.0 * pct)), 4);
-                barFill.Location = new Point(0, 0);
-                barFill.BackColor = _green;
-                barBg.Controls.Add(barFill);
-                thumbBox.Controls.Add(barBg);
-                barBg.BringToFront();
+                Image cachedRemote = TryGetOrFetchRemotePosterForCanvas(effRemotePoster, poster);
+                if (cachedRemote != null) poster.SetSourceImage(cachedRemote);
             }
 
             Label lblTitle = new Label();
@@ -4748,82 +6001,75 @@ namespace LootStreamHost
             lblTitle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblTitle.ForeColor = _textPrimary;
             lblTitle.BackColor = Color.Transparent;
-            lblTitle.Location = new Point(12, 162);
-            lblTitle.Size = new Size(248, 38);
+            lblTitle.Location = new Point(10, 248);
+            lblTitle.Size = new Size(176, 36);
             lblTitle.Cursor = Cursors.Hand;
             lblTitle.Click += delegate { ShowMediaDetailsDialog(item); };
 
             List<string> metaParts = new List<string>();
             if (effYear.HasValue) metaParts.Add(effYear.Value.ToString());
-            if (meta != null && meta.Genres != null && meta.Genres.Count > 0) metaParts.Add(string.Join(", ", meta.Genres.GetRange(0, Math.Min(2, meta.Genres.Count)).ToArray()));
-            else if (!string.IsNullOrEmpty(item.Subtitle)) metaParts.Add(item.Subtitle);
             if (item.SeasonNumber.HasValue && item.EpisodeNumber.HasValue)
             {
                 metaParts.Add(string.Format("S{0:00}E{1:00}", item.SeasonNumber.Value, item.EpisodeNumber.Value));
             }
-            if (isWatched) metaParts.Add("Watched");
+            if (meta != null && meta.Genres != null && meta.Genres.Count > 0) metaParts.Add(meta.Genres[0]);
+            else if (!string.IsNullOrEmpty(item.Subtitle)) metaParts.Add(item.Subtitle);
+            if (metaParts.Count == 0) metaParts.Add(FormatBytes(item.FileSizeBytes));
 
             Label lblSub = new Label();
             lblSub.Text = string.Join(" | ", metaParts.ToArray());
-            lblSub.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            lblSub.ForeColor = isWatched ? _green : accent;
+            lblSub.Font = new Font("Segoe UI", 8f);
+            lblSub.ForeColor = isWatched ? _green : _textSecondary;
             lblSub.BackColor = Color.Transparent;
-            lblSub.Location = new Point(12, 202);
-            lblSub.Size = new Size(248, 20);
+            lblSub.Location = new Point(10, 286);
+            lblSub.Size = new Size(176, 18);
+            lblSub.Cursor = Cursors.Hand;
+            lblSub.Click += delegate { ShowMediaDetailsDialog(item); };
 
-            Label lblPlot = new Label();
-            lblPlot.Text = !string.IsNullOrEmpty(effOverview)
-                ? effOverview
-                : (FormatBytes(item.FileSizeBytes) + "  |  Click Info or Fix to match metadata");
-            lblPlot.Font = new Font("Segoe UI", 8f);
-            lblPlot.ForeColor = _textSecondary;
-            lblPlot.BackColor = Color.Transparent;
-            lblPlot.Location = new Point(12, 224);
-            lblPlot.Size = new Size(248, 54);
-
-            CyberPillButton btnPlay = CreatePillButton(isAudio ? "Listen" : "Watch", accent, isTv ? Color.White : _bg, 74, 32, 16, accent);
-            btnPlay.GradientStartColor = accent;
-            btnPlay.GradientEndColor = ctaEnd;
-            btnPlay.Location = new Point(10, 290);
-            btnPlay.Click += delegate { PlayMediaItem(item, playlistContext); };
-
-            CyberPillButton btnInfo = CreatePillButton("Info", _surfaceAlt, _textPrimary, 44, 32, 16, Color.FromArgb(72, 96, 146));
-            btnInfo.Location = new Point(88, 290);
-            btnInfo.Click += delegate { ShowMediaDetailsDialog(item); };
-
-            CyberPillButton btnFix = CreatePillButton("Fix", _tintCyan, _cyan, 40, 32, 16, Color.FromArgb(24, 130, 172));
-            btnFix.Location = new Point(136, 290);
-            btnFix.Click += delegate { ShowFixMetadataDialog(item); };
-
-            CyberPillButton btnFav = CreatePillButton("Fav", isFav ? Color.FromArgb(68, 52, 16) : _surfaceAlt, isFav ? Color.Gold : _textSecondary, 38, 32, 16, isFav ? _gold : _border);
-            btnFav.Location = new Point(180, 290);
-            btnFav.Click += delegate
+            ContextMenuStrip ctx = new ContextMenuStrip();
+            ctx.BackColor = _surfaceAlt;
+            ctx.ForeColor = _textPrimary;
+            ToolStripMenuItem miPlay = new ToolStripMenuItem(isAudio ? "Listen Now" : "Play in Theater");
+            miPlay.Click += delegate { PlayMediaItem(item, playlistContext); };
+            ToolStripMenuItem miWeb = new ToolStripMenuItem("Open in Website Player");
+            miWeb.Click += delegate { OpenItemInWebTheater(item); };
+            ToolStripMenuItem miDetails = new ToolStripMenuItem("View Details & Synopsis");
+            miDetails.Click += delegate { ShowMediaDetailsDialog(item); };
+            ToolStripMenuItem miFix = new ToolStripMenuItem("Fix Match / Edit Metadata");
+            miFix.Click += delegate { ShowFixMetadataDialog(item); };
+            ToolStripMenuItem miFav = new ToolStripMenuItem(isFav ? "Remove Favorite" : "Add to Favorites");
+            miFav.Click += delegate
             {
                 ToggleFavoriteItem(item.Id);
                 RenderActiveTab();
             };
-
-            CyberPillButton btnWat = CreatePillButton("Seen", isWatched ? Color.FromArgb(16, 68, 48) : _surfaceAlt, isWatched ? _green : _textSecondary, 40, 32, 16, isWatched ? _green : _border);
-            btnWat.Location = new Point(222, 290);
-            btnWat.Click += delegate
+            ToolStripMenuItem miWatched = new ToolStripMenuItem(isWatched ? "Mark as Unwatched" : "Mark as Watched");
+            miWatched.Click += delegate
             {
                 ToggleWatchedItem(item.Id);
                 RenderActiveTab();
             };
+            ctx.Items.Add(miPlay);
+            ctx.Items.Add(miWeb);
+            ctx.Items.Add(new ToolStripSeparator());
+            ctx.Items.Add(miDetails);
+            ctx.Items.Add(miFix);
+            ctx.Items.Add(new ToolStripSeparator());
+            ctx.Items.Add(miFav);
+            ctx.Items.Add(miWatched);
 
-            card.Controls.Add(thumbBox);
+            card.ContextMenuStrip = ctx;
+            poster.ContextMenuStrip = ctx;
+            lblTitle.ContextMenuStrip = ctx;
+            lblSub.ContextMenuStrip = ctx;
+
+            card.Controls.Add(poster);
             card.Controls.Add(lblTitle);
             card.Controls.Add(lblSub);
-            card.Controls.Add(lblPlot);
-            card.Controls.Add(btnPlay);
-            card.Controls.Add(btnInfo);
-            card.Controls.Add(btnFix);
-            card.Controls.Add(btnFav);
-            card.Controls.Add(btnWat);
             return card;
         }
 
-        private Image TryGetOrFetchRemotePoster(string url, PictureBox targetPic, Label placeholderGlyph)
+        private Image FetchOrGetCachedRemoteImage(string url, Action<Image> onLoadedUi)
         {
             if (string.IsNullOrEmpty(url)) return null;
             lock (_syncLock)
@@ -4846,12 +6092,12 @@ namespace LootStreamHost
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                     req.Method = "GET";
                     req.Timeout = 7000;
-                    req.UserAgent = "LootStream-WindowsHost/1.0";
+                    req.UserAgent = "LootStream-WindowsHost/1.1";
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     using (Stream st = resp.GetResponseStream())
                     using (Image raw = Image.FromStream(st))
                     {
-                        loadedImg = new Bitmap(raw, new Size(220, Math.Max(140, (int)((220.0 * raw.Height) / Math.Max(1, raw.Width)))));
+                        loadedImg = new Bitmap(raw, new Size(400, Math.Max(220, (int)((400.0 * raw.Height) / Math.Max(1, raw.Width)))));
                     }
                 }
                 catch
@@ -4869,28 +6115,54 @@ namespace LootStreamHost
                     }
                 }
 
-                if (loadedImg != null)
+                if (loadedImg != null && onLoadedUi != null)
                 {
                     RunOnUi(delegate
                     {
-                        try
-                        {
-                            if (targetPic != null && !targetPic.IsDisposed)
-                            {
-                                targetPic.Image = loadedImg;
-                                if (placeholderGlyph != null && !placeholderGlyph.IsDisposed)
-                                {
-                                    placeholderGlyph.Visible = false;
-                                }
-                            }
-                        }
-                        catch { }
+                        try { onLoadedUi(loadedImg); } catch { }
                     });
                 }
             });
             t.IsBackground = true;
             t.Start();
             return null;
+        }
+
+        private Image TryGetOrFetchRemotePosterForCanvas(string url, CinemaPosterCanvas targetCanvas)
+        {
+            return FetchOrGetCachedRemoteImage(url, delegate(Image loadedImg)
+            {
+                if (targetCanvas != null && !targetCanvas.IsDisposed)
+                {
+                    targetCanvas.SetSourceImage(loadedImg);
+                }
+            });
+        }
+
+        private Image TryGetOrFetchRemoteBanner(string url, Panel targetPanel)
+        {
+            return FetchOrGetCachedRemoteImage(url, delegate(Image loadedImg)
+            {
+                if (targetPanel != null && !targetPanel.IsDisposed)
+                {
+                    targetPanel.Invalidate();
+                }
+            });
+        }
+
+        private Image TryGetOrFetchRemotePoster(string url, PictureBox targetPic, Label placeholderGlyph)
+        {
+            return FetchOrGetCachedRemoteImage(url, delegate(Image loadedImg)
+            {
+                if (targetPic != null && !targetPic.IsDisposed)
+                {
+                    targetPic.Image = loadedImg;
+                    if (placeholderGlyph != null && !placeholderGlyph.IsDisposed)
+                    {
+                        placeholderGlyph.Visible = false;
+                    }
+                }
+            });
         }
 
         private static string FormatBytes(long bytes)
@@ -4917,18 +6189,104 @@ namespace LootStreamHost
             return h > 0 ? string.Format("{0}:{1:00}:{2:00}", h, m, s) : string.Format("{0}:{1:00}", m, s);
         }
 
-        private void OpenCurrentInWebTheater()
+        private string GetActiveScheme()
         {
-            string url = "http://127.0.0.1:" + _state.Port + "/";
-            if (_currentItem != null)
+            return _httpsActive ? "https" : "http";
+        }
+
+        private string GetLocalWebBaseUrl()
+        {
+            return GetActiveScheme() + "://127.0.0.1:" + _state.Port;
+        }
+
+        private void OpenItemInWebTheater(MediaEntry item)
+        {
+            string url = GetLocalWebBaseUrl() + "/";
+            if (item != null)
             {
-                url += "#play=" + Uri.EscapeDataString(_currentItem.Id);
+                double resumeSec = 0.0;
+                if (_currentItem != null && _currentItem.Id == item.Id)
+                {
+                    resumeSec = _lastLoadResumeSec;
+                    int ps;
+                    double pos;
+                    double dur;
+                    ActiveGetSnapshot(out ps, out pos, out dur);
+                    if (pos > 2.0) resumeSec = pos;
+                }
+                else
+                {
+                    lock (_syncLock)
+                    {
+                        ItemProgress prog;
+                        if (_state.Progress.TryGetValue(item.Id, out prog) && prog != null && prog.PlaybackPositionMs > 5000)
+                        {
+                            resumeSec = prog.PlaybackPositionMs / 1000.0;
+                        }
+                    }
+                }
+                url += "#play=" + Uri.EscapeDataString(item.Id);
+                if (resumeSec > 2.0)
+                {
+                    url += "&t=" + ((int)Math.Floor(resumeSec)).ToString();
+                }
             }
+            AppendLog("Opening LootStream Website Player: " + url);
             try
             {
                 Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
             }
             catch { }
+        }
+
+        private void OpenCurrentInWebTheater()
+        {
+            OpenItemInWebTheater(_currentItem);
+        }
+
+        private void TriggerAutoWebTheaterFallback(string reason)
+        {
+            if (_currentItem == null) return;
+            bool allowAuto = (!_state.AutoWebFallbackOnDecodeFail.HasValue || _state.AutoWebFallbackOnDecodeFail.Value);
+            string cleanReason = string.IsNullOrEmpty(reason) ? "Built-in Windows decoder failed to display video" : reason;
+
+            if (_lblFallbackReason != null)
+            {
+                _lblFallbackReason.Text = allowAuto
+                    ? (cleanReason + " -> Automatically launched Website Player")
+                    : cleanReason;
+            }
+            if (_lblTheaterSub != null)
+            {
+                _lblTheaterSub.Text = allowAuto
+                    ? ("Switched to Website Player  |  " + _currentItem.CodecBadge)
+                    : ("Decoder failed  |  " + _currentItem.CodecBadge);
+            }
+            if (_wpfHost != null)
+            {
+                _wpfHost.StopPlayback();
+                _wpfHost.Visible = false;
+            }
+            if (_wmpHost != null)
+            {
+                _wmpHost.StopPlayback();
+                _wmpHost.Visible = false;
+            }
+            if (_audioStagePanel != null) _audioStagePanel.Visible = false;
+            if (_wmpFallbackPanel != null)
+            {
+                _wmpFallbackPanel.Visible = true;
+                _wmpFallbackPanel.BringToFront();
+            }
+            _btnTheaterPlayPause.Text = "Play";
+            _btnMiniPlayPause.Text = "Play";
+
+            if (allowAuto && !_autoWebFallbackTriggeredForCurrent)
+            {
+                _autoWebFallbackTriggeredForCurrent = true;
+                AppendLog("Auto website-player fallback triggered for " + _currentItem.Title + " (" + cleanReason + ")");
+                OpenCurrentInWebTheater();
+            }
         }
 
         private void TryFallbackToLegacyWmp()
@@ -4967,11 +6325,7 @@ namespace LootStreamHost
                     if (!string.IsNullOrEmpty(reason)) reason += "  |  ";
                     reason += "WMP: " + _wmpHost.LastError;
                 }
-                if (_lblFallbackReason != null) _lblFallbackReason.Text = reason;
-                _audioStagePanel.Visible = false;
-                if (_wmpHost != null) _wmpHost.Visible = false;
-                _wmpFallbackPanel.Visible = true;
-                _wmpFallbackPanel.BringToFront();
+                TriggerAutoWebTheaterFallback(reason);
             }
         }
 
@@ -5060,8 +6414,19 @@ namespace LootStreamHost
 
             _lastLoadResumeSec = resumeSec;
             _triedWmpFallbackForCurrent = false;
+            _autoWebFallbackTriggeredForCurrent = false;
             if (_wmpHost != null) _wmpHost.StopPlayback();
             if (_wpfHost != null) _wpfHost.StopPlayback();
+
+            if (!isAudio && _state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value)
+            {
+                _autoWebFallbackTriggeredForCurrent = true;
+                if (_lblFallbackReason != null) _lblFallbackReason.Text = "Website Player preference active - launched in browser.";
+                _wmpFallbackPanel.Visible = true;
+                _wmpFallbackPanel.BringToFront();
+                OpenCurrentInWebTheater();
+                return;
+            }
 
             bool started = false;
             if (_wpfHost != null && _wpfHost.IsAvailable)
@@ -5086,21 +6451,17 @@ namespace LootStreamHost
                 }
             }
 
-            _wmpFallbackPanel.Visible = !started;
             if (!started)
             {
-                if (_wpfHost != null) _wpfHost.Visible = false;
-                if (_wmpHost != null) _wmpHost.Visible = false;
-                _audioStagePanel.Visible = false;
-                if (_lblFallbackReason != null)
-                {
-                    _lblFallbackReason.Text = (_wpfHost != null && !string.IsNullOrEmpty(_wpfHost.LastError))
-                        ? _wpfHost.LastError
-                        : (_wmpHost != null ? _wmpHost.LastError : "");
-                }
-                _wmpFallbackPanel.BringToFront();
+                string failReason = (_wpfHost != null && !string.IsNullOrEmpty(_wpfHost.LastError))
+                    ? _wpfHost.LastError
+                    : (_wmpHost != null && !string.IsNullOrEmpty(_wmpHost.LastError) ? _wmpHost.LastError : "Windows could not decode this media format");
+                TriggerAutoWebTheaterFallback(failReason);
+                return;
             }
-            else if (isAudio)
+
+            _wmpFallbackPanel.Visible = false;
+            if (isAudio)
             {
                 if (_wpfHost != null) _wpfHost.Visible = _useWpfEngine;
                 if (_wmpHost != null) _wmpHost.Visible = !_useWpfEngine;
@@ -5160,6 +6521,7 @@ namespace LootStreamHost
                 _wmpHost.Visible = false;
             }
             _currentItem = null;
+            _autoWebFallbackTriggeredForCurrent = false;
             _audioStagePanel.Visible = false;
             _wmpFallbackPanel.Visible = false;
             _seekBar.Value = 0;
@@ -5238,6 +6600,87 @@ namespace LootStreamHost
             if (_currentItem == null) return;
             if (_useWpfEngine && (_wpfHost == null || !_wpfHost.IsAvailable)) return;
             if (!_useWpfEngine && (_wmpHost == null || !_wmpHost.IsAvailable)) return;
+
+            // Detect Windows decoder / video display failures (0x0 video, MediaFailed, WMP Error, or hang)
+            if (_currentItem.MediaType != "AUDIO" && !_autoWebFallbackTriggeredForCurrent && (_wmpFallbackPanel == null || !_wmpFallbackPanel.Visible))
+            {
+                if (_useWpfEngine && _wpfHost != null)
+                {
+                    bool wpfOpened;
+                    bool wpfFailed;
+                    bool wpfHasVideo;
+                    int vw;
+                    int vh;
+                    double elapsed;
+                    _wpfHost.GetVideoHealth(out wpfOpened, out wpfFailed, out wpfHasVideo, out vw, out vh, out elapsed);
+                    if (wpfFailed)
+                    {
+                        if (!_triedWmpFallbackForCurrent)
+                        {
+                            _triedWmpFallbackForCurrent = true;
+                            TryFallbackToLegacyWmp();
+                        }
+                        else
+                        {
+                            TriggerAutoWebTheaterFallback(_wpfHost.LastError);
+                        }
+                        return;
+                    }
+                    if (wpfOpened && (!wpfHasVideo || vw <= 0 || vh <= 0) && elapsed >= 1.2)
+                    {
+                        if (!_triedWmpFallbackForCurrent)
+                        {
+                            _triedWmpFallbackForCurrent = true;
+                            AppendLog("WPF decoder opened audio without video frames (" + vw + "x" + vh + ") -> trying WMP");
+                            TryFallbackToLegacyWmp();
+                        }
+                        else
+                        {
+                            TriggerAutoWebTheaterFallback("Video track could not be rendered by Windows decoder (0x0 pixels)");
+                        }
+                        return;
+                    }
+                    if (!wpfOpened && elapsed >= 4.8)
+                    {
+                        if (!_triedWmpFallbackForCurrent)
+                        {
+                            _triedWmpFallbackForCurrent = true;
+                            AppendLog("WPF decoder timed out -> trying Legacy WMP");
+                            TryFallbackToLegacyWmp();
+                        }
+                        else
+                        {
+                            TriggerAutoWebTheaterFallback("Windows built-in decoder timed out opening video stream");
+                        }
+                        return;
+                    }
+                }
+                else if (!_useWpfEngine && _wmpHost != null)
+                {
+                    int wmpPs;
+                    int vw;
+                    int vh;
+                    double elapsed;
+                    string wmpErr;
+                    _wmpHost.GetVideoHealth(out wmpPs, out vw, out vh, out elapsed, out wmpErr);
+                    if (!string.IsNullOrEmpty(wmpErr) && elapsed >= 0.4)
+                    {
+                        TriggerAutoWebTheaterFallback("WMP decoder error: " + wmpErr);
+                        return;
+                    }
+                    if (wmpPs == 3 && (vw <= 0 || vh <= 0) && elapsed >= 1.4)
+                    {
+                        TriggerAutoWebTheaterFallback("WMP could not display video frames (0x0 pixels)");
+                        return;
+                    }
+                    if ((wmpPs == 0 || wmpPs == 9 || wmpPs == 10) && elapsed >= 5.2)
+                    {
+                        TriggerAutoWebTheaterFallback("Legacy WMP decoder timed out or rejected codec");
+                        return;
+                    }
+                }
+            }
+
             int ps;
             double pos;
             double dur;
@@ -5375,7 +6818,7 @@ namespace LootStreamHost
         {
             Form dlg = new Form();
             dlg.Text = "Easy Wi-Fi Android Login";
-            dlg.Size = new Size(380, 470);
+            dlg.Size = new Size(390, 480);
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
@@ -5384,29 +6827,41 @@ namespace LootStreamHost
             dlg.ForeColor = _textPrimary;
             if (_appIcon != null) try { dlg.Icon = _appIcon; } catch { }
 
+            RoundedPanel card = new RoundedPanel();
+            card.Size = new Size(346, 420);
+            card.Location = new Point(14, 12);
+            card.BackColor = _surface;
+            card.CornerRadius = 20;
+            card.BorderColor = _border;
+            card.TopAccentHeight = 0;
+
             PictureBox pic = new PictureBox();
-            pic.Size = new Size(240, 240);
-            pic.Location = new Point(62, 20);
+            pic.Size = new Size(224, 224);
+            pic.Location = new Point(61, 18);
             pic.SizeMode = PictureBoxSizeMode.Zoom;
             pic.BackColor = Color.White;
 
             Label lblCode = new Label();
-            lblCode.Font = new Font("Consolas", 22f, FontStyle.Bold);
+            lblCode.Font = new Font("Consolas", 21f, FontStyle.Bold);
             lblCode.ForeColor = _green;
+            lblCode.BackColor = Color.Transparent;
             lblCode.TextAlign = ContentAlignment.MiddleCenter;
-            lblCode.Location = new Point(20, 274);
-            lblCode.Size = new Size(324, 40);
+            lblCode.Location = new Point(16, 252);
+            lblCode.Size = new Size(314, 38);
 
             Label lblInfo = new Label();
             lblInfo.Text = "Scan this QR code or enter the 6-digit code\nin LootStream Android on the same Wi-Fi.";
             lblInfo.Font = new Font("Segoe UI", 9.5f);
             lblInfo.ForeColor = _textSecondary;
+            lblInfo.BackColor = Color.Transparent;
             lblInfo.TextAlign = ContentAlignment.MiddleCenter;
-            lblInfo.Location = new Point(20, 320);
-            lblInfo.Size = new Size(324, 42);
+            lblInfo.Location = new Point(16, 294);
+            lblInfo.Size = new Size(314, 42);
 
-            Button btnNew = CreateCyberButton("Generate New Code", _cyan, _bg, 160, 34);
-            btnNew.Location = new Point(102, 376);
+            CyberPillButton btnNew = CreatePillButton("Generate New Code", _green, _bg, 184, 36, 18, _cyan);
+            btnNew.GradientStartColor = _green;
+            btnNew.GradientEndColor = _cyan;
+            btnNew.Location = new Point(81, 354);
 
             Action renderDialog = delegate
             {
@@ -5426,10 +6881,11 @@ namespace LootStreamHost
                 if (pic.Image != null) pic.Image.Dispose();
             };
 
-            dlg.Controls.Add(pic);
-            dlg.Controls.Add(lblCode);
-            dlg.Controls.Add(lblInfo);
-            dlg.Controls.Add(btnNew);
+            card.Controls.Add(pic);
+            card.Controls.Add(lblCode);
+            card.Controls.Add(lblInfo);
+            card.Controls.Add(btnNew);
+            dlg.Controls.Add(card);
             dlg.ShowDialog(this);
         }
 
@@ -5594,22 +7050,59 @@ namespace LootStreamHost
 
             try
             {
-                _listener = new HttpListener();
-                try
+                bool wantHttps = _state.UseHttps;
+                bool startedHttps = false;
+                if (wantHttps)
                 {
-                    _listener.Prefixes.Add(string.Format("http://+:{0}/", parsedPort));
-                    _listener.Start();
+                    try
+                    {
+                        _listener = new HttpListener();
+                        _listener.Prefixes.Add(string.Format("https://+:{0}/", parsedPort));
+                        _listener.Start();
+                        startedHttps = true;
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            _listener = new HttpListener();
+                            _listener.Prefixes.Add(string.Format("https://localhost:{0}/", parsedPort));
+                            _listener.Prefixes.Add(string.Format("https://127.0.0.1:{0}/", parsedPort));
+                            foreach (string ip in GetAllLocalIpv4Addresses())
+                            {
+                                _listener.Prefixes.Add(string.Format("https://{0}:{1}/", ip, parsedPort));
+                            }
+                            _listener.Start();
+                            startedHttps = true;
+                        }
+                        catch (Exception tlsEx)
+                        {
+                            AppendLog("HTTPS bind failed (" + tlsEx.Message + ") - falling back to HTTP. Use Settings -> Generate Self-Signed Cert (UAC) to bind HTTPS.");
+                            startedHttps = false;
+                        }
+                    }
                 }
-                catch
+
+                _httpsActive = startedHttps;
+                if (!startedHttps)
                 {
                     _listener = new HttpListener();
-                    _listener.Prefixes.Add(string.Format("http://localhost:{0}/", parsedPort));
-                    _listener.Prefixes.Add(string.Format("http://127.0.0.1:{0}/", parsedPort));
-                    foreach (string ip in GetAllLocalIpv4Addresses())
+                    try
                     {
-                        _listener.Prefixes.Add(string.Format("http://{0}:{1}/", ip, parsedPort));
+                        _listener.Prefixes.Add(string.Format("http://+:{0}/", parsedPort));
+                        _listener.Start();
                     }
-                    _listener.Start();
+                    catch
+                    {
+                        _listener = new HttpListener();
+                        _listener.Prefixes.Add(string.Format("http://localhost:{0}/", parsedPort));
+                        _listener.Prefixes.Add(string.Format("http://127.0.0.1:{0}/", parsedPort));
+                        foreach (string ip in GetAllLocalIpv4Addresses())
+                        {
+                            _listener.Prefixes.Add(string.Format("http://{0}:{1}/", ip, parsedPort));
+                        }
+                        _listener.Start();
+                    }
                 }
 
                 _isRunning = true;
@@ -5619,25 +7112,37 @@ namespace LootStreamHost
                 StartUdpDiscoveryResponder();
 
                 string lanUrl = GetLanUrl();
-                _lblServerStatusPill.Text = "ONLINE";
-                _lblServerStatusPill.ForeColor = _green;
-                _btnToggleServer.Text = "Stop Server";
-                _btnToggleServer.BackColor = Color.FromArgb(239, 68, 68);
-                _btnToggleServer.ForeColor = Color.White;
-                _lblLanUrl.Text = lanUrl;
+                if (_lblServerStatusPill != null)
+                {
+                    _lblServerStatusPill.Text = "ONLINE";
+                    _lblServerStatusPill.ForeColor = _green;
+                }
+                if (_btnToggleServer != null)
+                {
+                    _btnToggleServer.Text = "Stop";
+                    _btnToggleServer.BackColor = Color.FromArgb(239, 68, 68);
+                    _btnToggleServer.ForeColor = Color.White;
+                }
+                if (_lblLanUrl != null) _lblLanUrl.Text = lanUrl;
                 _btnLanStatus.Text = "ONLINE  " + lanUrl;
                 _btnLanStatus.BackColor = Color.FromArgb(16, 44, 40);
                 _btnLanStatus.ForeColor = _green;
                 if (_lblHomeLanUrl != null) _lblHomeLanUrl.Text = lanUrl;
+                RefreshSettingsUi();
                 AppendLog("Server started on " + lanUrl + " (" + _catalog.Count + " media items)");
             }
             catch (Exception ex)
             {
                 _isRunning = false;
-                _lblServerStatusPill.Text = "ERROR";
-                _lblServerStatusPill.ForeColor = Color.FromArgb(248, 113, 113);
+                _httpsActive = false;
+                if (_lblServerStatusPill != null)
+                {
+                    _lblServerStatusPill.Text = "ERROR";
+                    _lblServerStatusPill.ForeColor = Color.FromArgb(248, 113, 113);
+                }
                 _btnLanStatus.Text = "SERVER ERROR";
                 _btnLanStatus.ForeColor = Color.FromArgb(248, 113, 113);
+                RefreshSettingsUi();
                 AppendLog("Failed to start server: " + ex.Message);
             }
         }
@@ -5666,13 +7171,15 @@ namespace LootStreamHost
                             byte[] data = _udpDiscovery.Receive(ref remote);
                             string msg = Encoding.UTF8.GetString(data).Trim();
                             if (!msg.StartsWith("LOOTSTREAM_DISCOVER", StringComparison.Ordinal)) continue;
+                            if (_state.UdpDiscoveryEnabled.HasValue && !_state.UdpDiscoveryEnabled.Value) continue;
 
+                            string scheme = GetActiveScheme();
                             List<string> urls = new List<string>();
                             foreach (string ip in GetAllLocalIpv4Addresses())
                             {
-                                urls.Add(string.Format("http://{0}:{1}", ip, _state.Port));
+                                urls.Add(string.Format("{0}://{1}:{2}", scheme, ip, _state.Port));
                             }
-                            if (urls.Count == 0) urls.Add(string.Format("http://127.0.0.1:{0}", _state.Port));
+                            if (urls.Count == 0) urls.Add(string.Format("{0}://127.0.0.1:{1}", scheme, _state.Port));
 
                             Dictionary<string, object> resp = new Dictionary<string, object>();
                             lock (_syncLock)
@@ -5682,6 +7189,7 @@ namespace LootStreamHost
                                 resp["serverName"] = _state.ServerName;
                                 resp["hostPlatform"] = "Windows";
                                 resp["port"] = _state.Port;
+                                resp["useHttps"] = _httpsActive;
                                 resp["urls"] = urls;
                                 resp["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
                                 resp["quickCodeActive"] = true;
@@ -5704,6 +7212,7 @@ namespace LootStreamHost
         private void StopServer()
         {
             _isRunning = false;
+            _httpsActive = false;
             try
             {
                 if (_udpDiscovery != null)
@@ -5739,7 +7248,7 @@ namespace LootStreamHost
                 }
                 if (_btnToggleServer != null)
                 {
-                    _btnToggleServer.Text = "Start Server";
+                    _btnToggleServer.Text = "Start";
                     _btnToggleServer.BackColor = _cyan;
                     _btnToggleServer.ForeColor = _bg;
                 }
@@ -5798,6 +7307,7 @@ namespace LootStreamHost
                         info["version"] = SelfInstaller.AppVersion;
                         info["hostPlatform"] = "Windows";
                         info["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
+                        info["useHttps"] = _httpsActive;
                         info["itemCount"] = _catalog.Count;
                     }
                     WriteJson(res, 200, info);
@@ -6075,12 +7585,13 @@ namespace LootStreamHost
                 if (method == "GET" && path == "/api/host/state")
                 {
                     List<Dictionary<string, object>> items = BuildPublicItems();
+                    string scheme = GetActiveScheme();
                     List<string> lanUrls = new List<string>();
                     foreach (string ip in GetAllLocalIpv4Addresses())
                     {
-                        lanUrls.Add(string.Format("http://{0}:{1}", ip, _state.Port));
+                        lanUrls.Add(string.Format("{0}://{1}:{2}", scheme, ip, _state.Port));
                     }
-                    if (lanUrls.Count == 0) lanUrls.Add(string.Format("http://127.0.0.1:{0}", _state.Port));
+                    if (lanUrls.Count == 0) lanUrls.Add(string.Format("{0}://127.0.0.1:{1}", scheme, _state.Port));
 
                     Dictionary<string, object> stateResp = new Dictionary<string, object>();
                     string pairUri = GetQuickPairUri();
@@ -6096,6 +7607,14 @@ namespace LootStreamHost
                         stateResp["version"] = SelfInstaller.AppVersion;
                         stateResp["hostPlatform"] = "Windows";
                         stateResp["port"] = _state.Port;
+                        stateResp["scheme"] = scheme;
+                        stateResp["useHttps"] = _state.UseHttps;
+                        stateResp["httpsActive"] = _httpsActive;
+                        stateResp["httpsCertPath"] = _state.HttpsCertThumbprint ?? "";
+                        stateResp["httpsKeyPath"] = "";
+                        stateResp["udpDiscoveryEnabled"] = (!_state.UdpDiscoveryEnabled.HasValue || _state.UdpDiscoveryEnabled.Value);
+                        stateResp["autoWebFallback"] = (!_state.AutoWebFallbackOnDecodeFail.HasValue || _state.AutoWebFallbackOnDecodeFail.Value);
+                        stateResp["preferWebPlayer"] = (_state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value);
                         stateResp["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
                         stateResp["metadataProvidersConfigured"] = providersConfigured;
                         stateResp["imdbEnabled"] = true;
@@ -6201,9 +7720,12 @@ namespace LootStreamHost
                     return;
                 }
 
-                if (method == "POST" && path == "/api/host/config")
+                if (method == "POST" && (path == "/api/host/config" || path == "/api/host/settings"))
                 {
                     Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    bool restartNeeded = false;
+                    bool applyRestart = payload.ContainsKey("applyRestart") && payload["applyRestart"] != null && Convert.ToBoolean(payload["applyRestart"]);
+                    int nextPort = _state.Port;
                     lock (_syncLock)
                     {
                         if (payload.ContainsKey("serverName") && payload["serverName"] != null && !string.IsNullOrEmpty(payload["serverName"].ToString().Trim()))
@@ -6220,15 +7742,94 @@ namespace LootStreamHost
                             string nextPin = payload["pin"].ToString().Trim();
                             if (!string.IsNullOrEmpty(nextPin)) _state.Pin = nextPin;
                         }
+                        if (payload.ContainsKey("port") && payload["port"] != null)
+                        {
+                            int parsedP;
+                            if (int.TryParse(payload["port"].ToString().Trim(), out parsedP) && parsedP >= 1024 && parsedP <= 65535 && parsedP != _state.Port)
+                            {
+                                _state.Port = parsedP;
+                                nextPort = parsedP;
+                                restartNeeded = true;
+                            }
+                        }
+                        if (payload.ContainsKey("useHttps") && payload["useHttps"] != null)
+                        {
+                            bool uh = Convert.ToBoolean(payload["useHttps"]);
+                            if (uh != _state.UseHttps)
+                            {
+                                _state.UseHttps = uh;
+                                restartNeeded = true;
+                            }
+                        }
+                        if (payload.ContainsKey("udpDiscoveryEnabled") && payload["udpDiscoveryEnabled"] != null)
+                        {
+                            _state.UdpDiscoveryEnabled = Convert.ToBoolean(payload["udpDiscoveryEnabled"]);
+                        }
+                        if (payload.ContainsKey("autoWebFallback") && payload["autoWebFallback"] != null)
+                        {
+                            _state.AutoWebFallbackOnDecodeFail = Convert.ToBoolean(payload["autoWebFallback"]);
+                        }
+                        if (payload.ContainsKey("preferWebPlayer") && payload["preferWebPlayer"] != null)
+                        {
+                            _state.PreferWebTheaterPlayer = Convert.ToBoolean(payload["preferWebPlayer"]);
+                        }
+                        if (payload.ContainsKey("autoCheckUpdates") && payload["autoCheckUpdates"] != null)
+                        {
+                            _state.AutoCheckUpdates = Convert.ToBoolean(payload["autoCheckUpdates"]);
+                        }
                         SaveState();
                     }
                     RunOnUi(delegate
                     {
-                        _txtServerName.Text = _state.ServerName;
-                        _txtPin.Text = "";
+                        if (_txtServerName != null) _txtServerName.Text = _state.ServerName;
+                        if (_txtPin != null) _txtPin.Text = "";
+                        RefreshSettingsUi();
                     });
-                    AppendLog("Updated host configuration.");
-                    WriteJson(res, 200, new Dictionary<string, object> { { "ok", true } });
+                    if (applyRestart && restartNeeded)
+                    {
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            Thread.Sleep(500);
+                            RunOnUi(delegate { RestartServerCleanly(); });
+                        });
+                    }
+                    AppendLog("Updated host settings.");
+                    WriteJson(res, 200, new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "restartRequired", restartNeeded },
+                        { "restarting", applyRestart && restartNeeded },
+                        { "useHttps", _state.UseHttps },
+                        { "port", nextPort },
+                        { "message", restartNeeded ? "Saved settings. Server restart ready to bind updated port/HTTPS." : "Saved host settings." }
+                    });
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/host/https/generate-cert")
+                {
+                    int targetPort = _state.Port;
+                    string newTp;
+                    string certMsg;
+                    bool okCert = SelfInstaller.GenerateAndBindSelfSignedHttpsCert(targetPort, _state.HttpsCertThumbprint, out newTp, out certMsg);
+                    if (okCert)
+                    {
+                        lock (_syncLock)
+                        {
+                            _state.HttpsCertThumbprint = newTp;
+                            _state.UseHttps = true;
+                            SaveState();
+                        }
+                        RunOnUi(delegate { RefreshSettingsUi(); });
+                    }
+                    AppendLog(certMsg);
+                    WriteJson(res, okCert ? 200 : 500, new Dictionary<string, object>
+                    {
+                        { "ok", okCert },
+                        { "certPath", newTp },
+                        { "keyPath", "" },
+                        { "message", certMsg }
+                    });
                     return;
                 }
 
@@ -7004,7 +8605,7 @@ namespace LootStreamHost
                     ? chosenAsset["updated_at"].ToString()
                     : publishedAt;
 
-                int[] localSem = ParseSemverTuple(SelfInstaller.AppVersion) ?? new int[] { 1, 1, 0 };
+                int[] localSem = ParseSemverTuple(SelfInstaller.AppVersion) ?? new int[] { 1, 2, 0 };
                 int[] remoteSem = ParseSemverTuple(tag);
                 string installedStamp;
                 lock (_syncLock)
@@ -8686,47 +10287,27 @@ namespace LootStreamHost
             dlg.ForeColor = _textPrimary;
             if (_appIcon != null) try { dlg.Icon = _appIcon; } catch { }
 
-            RoundedPanel posterFrame = new RoundedPanel();
-            posterFrame.Location = new Point(22, 20);
-            posterFrame.Size = new Size(210, 315);
-            posterFrame.BackColor = _surface;
-            posterFrame.CornerRadius = 18;
-            posterFrame.BorderColor = _border;
-            posterFrame.ClipToRoundedRegion = true;
-
-            PictureBox pic = new PictureBox();
-            pic.Dock = DockStyle.Fill;
-            pic.SizeMode = PictureBoxSizeMode.Zoom;
-            pic.BackColor = _surface;
-            Label lblGlyph = new Label();
-            lblGlyph.Text = effType;
-            lblGlyph.Font = new Font("Segoe UI", 14f, FontStyle.Bold);
-            lblGlyph.ForeColor = _cyan;
-            lblGlyph.BackColor = _surface;
-            lblGlyph.TextAlign = ContentAlignment.MiddleCenter;
-            lblGlyph.Dock = DockStyle.Fill;
+            CinemaPosterCanvas posterCanvas = new CinemaPosterCanvas();
+            posterCanvas.Location = new Point(22, 20);
+            posterCanvas.Size = new Size(210, 315);
+            posterCanvas.AccentColor = effType == "GAME" ? _gold : ((effType == "EPISODE" || effType == "SERIES") ? _purple : (effType == "AUDIO" ? _green : _cyan));
+            posterCanvas.CategoryKind = effType == "GAME" ? "game" : ((effType == "EPISODE" || effType == "SERIES") ? "tv" : (effType == "AUDIO" ? "music" : "movie"));
+            posterCanvas.FallbackSubLabel = effType;
+            if (effRating.HasValue && effRating.Value > 0)
+            {
+                posterCanvas.BadgeTopLeft = string.Format("{0:0.0}", effRating.Value);
+            }
 
             Image localImg = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
             if (localImg != null)
             {
-                pic.Image = localImg;
-                posterFrame.Controls.Add(pic);
+                posterCanvas.SetSourceImage(localImg);
+                localImg.Dispose();
             }
             else if (!string.IsNullOrEmpty(effPoster) && effPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                Image cached = TryGetOrFetchRemotePoster(effPoster, pic, lblGlyph);
-                if (cached != null)
-                {
-                    pic.Image = cached;
-                    lblGlyph.Visible = false;
-                }
-                posterFrame.Controls.Add(pic);
-                posterFrame.Controls.Add(lblGlyph);
-                if (cached == null) lblGlyph.BringToFront();
-            }
-            else
-            {
-                posterFrame.Controls.Add(lblGlyph);
+                Image cached = TryGetOrFetchRemotePosterForCanvas(effPoster, posterCanvas);
+                if (cached != null) posterCanvas.SetSourceImage(cached);
             }
 
             Label lblTitle = new Label();
@@ -8740,7 +10321,7 @@ namespace LootStreamHost
             if (effYear.HasValue) chips.Add(effYear.Value.ToString());
             chips.Add(effType);
             chips.Add(item.CodecBadge);
-            if (effRating.HasValue) chips.Add("* " + string.Format("{0:0.0}", effRating.Value));
+            if (effRating.HasValue) chips.Add("IMDb " + string.Format("{0:0.0}", effRating.Value));
             chips.Add(effProvider + (meta != null && meta.IsManualOverride ? " (Manual)" : ""));
 
             Label lblMeta = new Label();
@@ -8783,7 +10364,10 @@ namespace LootStreamHost
             lblOrig.Location = new Point(22, 352);
             lblOrig.Size = new Size(704, 24);
 
-            CyberPillButton btnWatch = CreatePillButton(item.MediaType == "AUDIO" ? "Listen Now" : "Watch Now", _green, _bg, 148, 38, 19, _green);
+            CyberPillButton btnWatch = CreatePillButton(item.MediaType == "AUDIO" ? "Listen Now" : "Watch Now", _green, _bg, 146, 38, 19, _cyan);
+            btnWatch.LeftGlyph = "play";
+            btnWatch.GradientStartColor = _green;
+            btnWatch.GradientEndColor = _cyan;
             btnWatch.Location = new Point(22, 412);
             btnWatch.Click += delegate
             {
@@ -8791,8 +10375,17 @@ namespace LootStreamHost
                 PlayMediaItem(item, _catalog);
             };
 
-            CyberPillButton btnFix = CreatePillButton("Fix Match / Edit Metadata", _surfaceAlt, _cyan, 210, 38, 19, Color.FromArgb(24, 92, 120));
-            btnFix.Location = new Point(182, 412);
+            CyberPillButton btnWeb = CreatePillButton("Website Player", _surfaceAlt, _sky, 142, 38, 19, _border);
+            btnWeb.LeftGlyph = "theater";
+            btnWeb.Location = new Point(178, 412);
+            btnWeb.Click += delegate
+            {
+                dlg.Close();
+                OpenItemInWebTheater(item);
+            };
+
+            CyberPillButton btnFix = CreatePillButton("Fix Match / Edit", _surfaceAlt, _cyan, 148, 38, 19, _border);
+            btnFix.Location = new Point(330, 412);
             btnFix.Click += delegate
             {
                 dlg.Close();
@@ -8803,12 +10396,7 @@ namespace LootStreamHost
             btnClose.Location = new Point(618, 412);
             btnClose.Click += delegate { dlg.Close(); };
 
-            dlg.FormClosed += delegate
-            {
-                if (localImg != null) try { localImg.Dispose(); } catch { }
-            };
-
-            dlg.Controls.Add(posterFrame);
+            dlg.Controls.Add(posterCanvas);
             dlg.Controls.Add(lblTitle);
             dlg.Controls.Add(lblMeta);
             dlg.Controls.Add(lblGenreRow);
@@ -8816,6 +10404,7 @@ namespace LootStreamHost
             dlg.Controls.Add(lblCast);
             dlg.Controls.Add(lblOrig);
             dlg.Controls.Add(btnWatch);
+            dlg.Controls.Add(btnWeb);
             dlg.Controls.Add(btnFix);
             dlg.Controls.Add(btnClose);
             dlg.ShowDialog(this);
@@ -8912,7 +10501,7 @@ namespace LootStreamHost
             candList.AutoScroll = true;
             candList.FlowDirection = FlowDirection.TopDown;
             candList.WrapContents = false;
-            candList.BackColor = Color.FromArgb(12, 18, 30);
+            candList.BackColor = _bg;
 
             searchPanel.Controls.Add(lblSTitle);
             searchPanel.Controls.Add(txtSearchTitle);
@@ -9533,7 +11122,7 @@ namespace LootStreamHost
         {
             List<string> ips = GetAllLocalIpv4Addresses();
             string ip = ips.Count > 0 ? ips[0] : "127.0.0.1";
-            return string.Format("http://{0}:{1}", ip, _state.Port);
+            return string.Format("{0}://{1}:{2}", GetActiveScheme(), ip, _state.Port);
         }
 
         private static List<string> GetAllLocalIpv4Addresses()

@@ -3,84 +3,112 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LootStream — Media Center &amp; Host</title>
+  <title>LootStream</title>
   <link rel="icon" type="image/svg+xml" href="/lootstream-host.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
   <div class="app-shell">
-    <!-- Floating Curved Navigation Sidebar -->
+    <!-- Slim Obsidian Cinema Sidebar -->
     <aside class="sidebar">
       <div class="brand-card">
         <div class="brand-logo" aria-label="LootStream Logo">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="48" height="48">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="40" height="40">
             <defs>
               <linearGradient id="navShieldBg" x1="6" y1="6" x2="102" y2="102" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#090F1D"/>
-                <stop offset="100%" stop-color="#152542"/>
+                <stop offset="0%" stop-color="#0B1325"/>
+                <stop offset="100%" stop-color="#172A4D"/>
               </linearGradient>
               <linearGradient id="navPlayPrism" x1="34" y1="24" x2="75" y2="84" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#00E5FF"/>
-                <stop offset="100%" stop-color="#00FF87"/>
+                <stop offset="100%" stop-color="#10F59E"/>
               </linearGradient>
             </defs>
             <path d="M18,6 L90,6 C96.6,6 102,11.4 102,18 L102,90 C102,96.6 96.6,102 90,102 L18,102 C11.4,102 6,96.6 6,90 L6,18 C6,11.4 11.4,6 18,6 Z" fill="url(#navShieldBg)"/>
             <path d="M20,9 L88,9 C94.1,9 99,13.9 99,20 L99,88 C99,94.1 94.1,99 88,99 L20,99 C13.9,99 9,94.1 9,88 L9,20 C9,13.9 13.9,9 20,9 Z" fill="none" stroke="#00E5FF" stroke-opacity="0.35" stroke-width="2.5"/>
-            <path d="M73,30 C83,42 83,66 73,78" fill="none" stroke="#00FF87" stroke-width="5" stroke-linecap="round"/>
+            <path d="M73,30 C83,42 83,66 73,78" fill="none" stroke="#10F59E" stroke-width="5" stroke-linecap="round"/>
             <path d="M34,27 C34,23.8 37.5,21.8 40.2,23.5 L73.5,48.5 C76.1,50.4 76.1,57.6 73.5,59.5 L40.2,84.5 C37.5,86.2 34,84.2 34,81 Z" fill="url(#navPlayPrism)"/>
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">LOOTSTREAM</div>
-          <div class="brand-sub" id="brand-platform-sub">MEDIA HOST</div>
+          <div class="brand-title">LootStream</div>
+          <div class="brand-sub" id="brand-platform-sub">MEDIA CENTER</div>
         </div>
       </div>
 
       <div class="status-pill" id="host-status-pill">
         <span class="pulse-dot"></span>
-        <span id="host-status-text">ONLINE</span>
+        <span id="host-status-text">LIVE</span>
+        <span class="status-proto" id="host-proto-badge">HTTP</span>
       </div>
 
+      <div class="nav-group-label">BROWSE</div>
       <nav class="nav-list" id="sidebar-nav">
         <button class="nav-btn active" data-view="home">
-          <span class="nav-icon">&#9673;</span>
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
+          </span>
           <span>Home</span>
         </button>
         <button class="nav-btn" data-view="movies">
-          <span class="nav-icon">&#127909;</span>
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 8h4M3 16h4M17 8h4M17 16h4M7 12h10"/></svg>
+          </span>
           <span>Movies</span>
           <span class="nav-count" id="count-movies">0</span>
         </button>
         <button class="nav-btn" data-view="shows">
-          <span class="nav-icon">&#128250;</span>
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2.5"/><path d="m17 2-5 5-5-5"/></svg>
+          </span>
           <span>TV Shows</span>
           <span class="nav-count" id="count-shows">0</span>
         </button>
         <button class="nav-btn" data-view="music">
-          <span class="nav-icon">&#9835;</span>
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </span>
           <span>Music</span>
           <span class="nav-count" id="count-music">0</span>
         </button>
         <button class="nav-btn" data-view="games">
-          <span class="nav-icon">&#127918;</span>
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg>
+          </span>
           <span>Games</span>
           <span class="nav-count" id="count-games">0</span>
         </button>
+
+        <div class="nav-group-label" style="margin-top:10px;">SERVER</div>
         <button class="nav-btn" data-view="host">
-          <span class="nav-icon">&#9881;</span>
-          <span>Host &amp; Folders</span>
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          </span>
+          <span>Folders &amp; Pairing</span>
+        </button>
+        <button class="nav-btn" data-view="settings">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          </span>
+          <span>Settings</span>
         </button>
       </nav>
 
       <div class="sidebar-connect-box">
-        <div class="connect-label">EASY WI-FI LOGIN CODE</div>
-        <div class="sidebar-code-row">
-          <div class="sidebar-code-val" id="sidebar-quick-code">------</div>
-          <button class="btn-outline btn-pill btn-sm" id="btn-refresh-code" title="New 6-digit code">&#8635;</button>
+        <div class="connect-top-row">
+          <span class="connect-label">ANDROID WI-FI CODE</span>
+          <button class="icon-mini-btn" id="btn-refresh-code" title="Generate new 6-digit code">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
         </div>
-        <div class="connect-label" style="margin-top:4px;">ANDROID LAN URL</div>
+        <div class="sidebar-code-val" id="sidebar-quick-code">------</div>
         <div class="connect-url" id="sidebar-lan-url">http://127.0.0.1:8765</div>
-        <button class="btn-secondary btn-pill btn-sm" id="btn-copy-lan">Copy URL</button>
+        <div class="connect-btn-row">
+          <button class="btn-glass btn-sm" id="btn-show-qr-sidebar">Show QR</button>
+          <button class="btn-ghost btn-sm" id="btn-copy-lan">Copy</button>
+        </div>
       </div>
     </aside>
 
@@ -88,18 +116,22 @@
     <div class="main-area">
       <header class="topbar">
         <div class="search-wrap">
-          <span class="search-icon">&#128269;</span>
+          <span class="search-icon">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </span>
           <input
             type="search"
             id="search-input"
-            placeholder="Search movies, shows, cast, directors, genres, tracks..."
+            placeholder="Search movies, shows, cast, directors, tracks..."
             autocomplete="off"
           />
+          <kbd class="search-kbd">/</kbd>
         </div>
         <div class="topbar-actions">
-          <button class="btn-outline btn-pill" id="btn-updates-top" title="Check GitHub Releases for updates">&#8679; Updates</button>
-          <button class="btn-outline btn-pill" id="btn-enrich-top" title="Auto-fetch posters &amp; plot info">&#10024; Match Metadata</button>
-          <button class="btn-outline btn-pill" id="btn-rescan">&#8635; Rescan</button>
+          <button class="btn-ghost btn-pill" id="btn-updates-top" title="Check GitHub Releases for updates">Updates</button>
+          <button class="btn-ghost btn-pill" id="btn-enrich-top" title="Auto-fetch posters &amp; IMDb info">Match Art</button>
+          <button class="btn-ghost btn-pill" id="btn-rescan" title="Rescan media folders">Rescan</button>
+          <button class="btn-ghost btn-pill" id="btn-pair-top" title="Pair Android device via QR code">Pair QR</button>
           <button class="btn-primary btn-pill" id="btn-quick-add-folder">+ Add Folder</button>
         </div>
       </header>
@@ -113,9 +145,9 @@
           </div>
         </div>
         <div class="update-banner-actions">
-          <button class="btn-success btn-pill btn-sm" id="update-banner-install">&#8679; Download &amp; Install</button>
-          <a class="btn-outline btn-pill btn-sm" id="update-banner-notes" href="https://github.com/BIGBKOG/LootStream/releases" target="_blank" rel="noopener">View Notes</a>
-          <button class="btn-outline btn-pill btn-sm" id="update-banner-dismiss">Dismiss</button>
+          <button class="btn-success btn-pill btn-sm" id="update-banner-install">Download &amp; Install</button>
+          <a class="btn-ghost btn-pill btn-sm" id="update-banner-notes" href="https://github.com/BIGBKOG/LootStream/releases" target="_blank" rel="noopener">Release Notes</a>
+          <button class="btn-ghost btn-pill btn-sm" id="update-banner-dismiss">Dismiss</button>
         </div>
       </div>
 
@@ -125,13 +157,15 @@
     </div>
   </div>
 
-  <!-- Persistent Floating Curved Music Player Dock -->
+  <!-- Persistent Floating Translucent Music Player Dock -->
   <div class="music-dock hidden" id="music-dock">
     <div class="music-dock-left">
-      <div class="music-art" id="music-dock-art">&#9835;</div>
+      <div class="music-art" id="music-dock-art">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
       <div class="music-info">
         <div class="music-title" id="music-dock-title">No track playing</div>
-        <div class="music-sub" id="music-dock-sub">LootStream Audio Engine</div>
+        <div class="music-sub" id="music-dock-sub">LootStream Audio</div>
       </div>
     </div>
     <div class="music-dock-center">
@@ -147,23 +181,25 @@
       </div>
     </div>
     <div class="music-dock-right">
-      <span class="vol-label">&#128266;</span>
+      <span class="vol-label" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+      </span>
       <input type="range" id="music-volume" min="0" max="1" step="0.02" value="0.9" />
       <button class="icon-btn" id="music-close" title="Close">&#10005;</button>
     </div>
     <audio id="audio-player" preload="metadata"></audio>
   </div>
 
-  <!-- Fullscreen Theater Video Player Modal -->
+  <!-- Fullscreen Cinema Theater Video Modal -->
   <div class="theater-modal hidden" id="theater-modal">
     <div class="theater-header">
-      <div>
+      <div class="theater-title-wrap">
         <div class="theater-title" id="theater-title">Playing Video</div>
-        <div class="theater-subtitle" id="theater-subtitle">Linux Host Direct Stream</div>
+        <div class="theater-subtitle" id="theater-subtitle">LootStream Direct Stream</div>
       </div>
       <div class="theater-actions">
-        <button class="btn-outline btn-pill btn-sm" id="theater-fav-btn">&#9734; Favorite</button>
-        <button class="btn-outline btn-pill btn-sm" id="theater-watched-btn">&#10003; Mark Watched</button>
+        <button class="btn-ghost btn-pill btn-sm" id="theater-fav-btn">Favorite</button>
+        <button class="btn-ghost btn-pill btn-sm" id="theater-watched-btn">Mark Watched</button>
         <select id="theater-speed" class="speed-select" title="Playback Speed">
           <option value="0.75">0.75x</option>
           <option value="1" selected>1.0x</option>
@@ -171,18 +207,32 @@
           <option value="1.5">1.5x</option>
           <option value="2">2.0x</option>
         </select>
-        <button class="btn-outline btn-pill btn-sm" id="theater-fit-btn">Fit</button>
-        <button class="btn-outline btn-pill btn-sm" id="theater-next-btn">Next &#9197;</button>
-        <button class="btn-danger btn-pill btn-sm" id="theater-close-btn">&#10005; Close</button>
+        <button class="btn-ghost btn-pill btn-sm" id="theater-fit-btn">Fit</button>
+        <button class="btn-ghost btn-pill btn-sm" id="theater-next-btn">Next</button>
+        <button class="btn-danger btn-pill btn-sm" id="theater-close-btn">Close</button>
       </div>
     </div>
     <div class="theater-stage">
       <video id="video-player" controls playsinline autoplay></video>
     </div>
     <div class="theater-footer">
-      <button class="btn-secondary btn-pill btn-sm" id="theater-rew-btn">-10s</button>
-      <button class="btn-secondary btn-pill btn-sm" id="theater-fwd-btn">+10s</button>
+      <button class="btn-ghost btn-pill btn-sm" id="theater-rew-btn">-10s</button>
+      <button class="btn-ghost btn-pill btn-sm" id="theater-fwd-btn">+10s</button>
       <span class="theater-sync-status" id="theater-sync-status">Watch progress auto-syncs with Android</span>
+    </div>
+  </div>
+
+  <!-- Pair Android QR Modal -->
+  <div class="modal-backdrop hidden" id="qr-modal">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div>
+          <h3>Pair Android Device</h3>
+          <div class="modal-sub">Scan with LootStream Android or type the 6-digit code on the same Wi-Fi</div>
+        </div>
+        <button class="icon-btn" id="qr-modal-close">&#10005;</button>
+      </div>
+      <div class="modal-body qr-modal-body" id="qr-modal-body"></div>
     </div>
   </div>
 
@@ -198,7 +248,7 @@
         <div class="detail-top-row">
           <div class="detail-poster-wrap" id="detail-poster-wrap">
             <img id="detail-poster-img" class="hidden" alt="" />
-            <div class="detail-poster-fallback" id="detail-poster-fallback">&#127909;</div>
+            <div class="detail-poster-fallback" id="detail-poster-fallback"></div>
           </div>
           <div class="detail-head-info">
             <div class="detail-badges" id="detail-badges"></div>
@@ -207,16 +257,16 @@
             <div class="detail-director" id="detail-director"></div>
             <div class="detail-action-row">
               <button class="btn-primary btn-pill" id="detail-play-btn">&#9654; Play</button>
-              <button class="btn-outline btn-pill btn-sm" id="detail-fav-btn">&#9734; Favorite</button>
-              <button class="btn-outline btn-pill btn-sm" id="detail-watched-btn">&#10003; Watched</button>
-              <button class="btn-secondary btn-pill btn-sm" id="detail-fix-match-btn">&#9998; Fix Match / Edit</button>
-              <button class="btn-outline btn-pill btn-sm" id="detail-auto-pick-btn">&#10024; Re-Pick Auto</button>
+              <button class="btn-ghost btn-pill btn-sm" id="detail-fav-btn">Favorite</button>
+              <button class="btn-ghost btn-pill btn-sm" id="detail-watched-btn">Watched</button>
+              <button class="btn-glass btn-pill btn-sm" id="detail-fix-match-btn">Fix Match</button>
+              <button class="btn-ghost btn-pill btn-sm" id="detail-auto-pick-btn">Auto-Pick</button>
             </div>
           </div>
         </div>
         <div class="detail-chips" id="detail-genres"></div>
         <div class="detail-section">
-          <h4>Plot Summary</h4>
+          <h4>Synopsis</h4>
           <p id="detail-overview"></p>
         </div>
         <div class="detail-section hidden" id="detail-cast-section">
@@ -234,21 +284,20 @@
       <div class="modal-head">
         <div>
           <h3>Fix Match &amp; Edit Metadata</h3>
-          <div class="modal-sub" id="meta-modal-subtitle">Search TMDb/OMDb or customize details</div>
+          <div class="modal-sub" id="meta-modal-subtitle">Search IMDb / TMDb / OMDb or customize details</div>
         </div>
         <button class="icon-btn" id="metadata-modal-close">&#10005;</button>
       </div>
       <div class="modal-body">
         <div class="pill-tabs">
-          <button class="pill-tab active" data-meta-tab="search" id="meta-tab-search-btn">&#128269; Search &amp; Pick Match</button>
-          <button class="pill-tab" data-meta-tab="manual" id="meta-tab-manual-btn">&#9998; Manual Edit</button>
+          <button class="pill-tab active" data-meta-tab="search" id="meta-tab-search-btn">Search &amp; Pick Match</button>
+          <button class="pill-tab" data-meta-tab="manual" id="meta-tab-manual-btn">Manual Edit</button>
         </div>
 
-        <!-- Tab 1: Search TMDb / OMDb -->
         <div id="meta-pane-search" class="meta-pane">
           <div class="meta-search-grid">
             <div class="field-group" style="flex:2;min-width:180px">
-              <label>Movie or Show Title</label>
+              <label>Title</label>
               <input type="text" id="meta-search-title" placeholder="e.g. Inception" />
             </div>
             <div class="field-group" style="width:96px">
@@ -269,14 +318,13 @@
             </div>
           </div>
           <div class="meta-search-actions">
-            <button class="btn-primary btn-pill" id="meta-run-search-btn">&#128269; Find Matches</button>
-            <button class="btn-outline btn-pill btn-sm" id="meta-reset-auto-btn">&#8635; Reset Override &amp; Auto-Pick</button>
+            <button class="btn-primary btn-pill" id="meta-run-search-btn">Find Matches</button>
+            <button class="btn-ghost btn-pill btn-sm" id="meta-reset-auto-btn">Reset Override &amp; Auto-Pick</button>
           </div>
-          <div id="meta-search-status" class="meta-status-text">Enter title or IMDb ID to browse IMDb / TMDb / OMDb matches.</div>
+          <div id="meta-search-status" class="meta-status-text">Enter title or IMDb ID to browse matches.</div>
           <div id="meta-candidate-list" class="candidate-list"></div>
         </div>
 
-        <!-- Tab 2: Manual Metadata Editor -->
         <div id="meta-pane-manual" class="meta-pane hidden">
           <div class="meta-manual-grid">
             <div class="field-group" style="grid-column:span 2">
@@ -299,7 +347,7 @@
             </div>
             <div class="field-group" style="grid-column:span 2">
               <label>Poster Image URL</label>
-              <input type="text" id="meta-edit-poster" placeholder="https://image.tmdb.org/..." />
+              <input type="text" id="meta-edit-poster" placeholder="https://..." />
             </div>
             <div class="field-group">
               <label>Director / Creator</label>
@@ -319,12 +367,12 @@
             </div>
             <div class="field-group" style="grid-column:span 2">
               <label>Plot Summary</label>
-              <textarea id="meta-edit-overview" rows="4" placeholder="Enter movie or show synopsis..."></textarea>
+              <textarea id="meta-edit-overview" rows="4" placeholder="Enter synopsis..."></textarea>
             </div>
           </div>
           <div class="meta-search-actions">
             <button class="btn-primary btn-pill" id="meta-save-manual-btn">Save Metadata Changes</button>
-            <button class="btn-outline btn-pill btn-sm" id="meta-manual-reset-btn">Reset to Auto Match</button>
+            <button class="btn-ghost btn-pill btn-sm" id="meta-manual-reset-btn">Reset to Auto Match</button>
           </div>
         </div>
       </div>
@@ -342,10 +390,10 @@
         <div class="folder-path-row">
           <input type="text" id="folder-manual-input" placeholder="/home/user/Videos" />
           <button class="btn-primary btn-pill btn-sm" id="btn-add-current-dir">Add Path</button>
-          <button class="btn-outline btn-pill btn-sm" id="btn-native-picker">OS Picker</button>
+          <button class="btn-ghost btn-pill btn-sm" id="btn-native-picker">OS Picker</button>
         </div>
         <div class="dir-breadcrumb">
-          <button class="btn-outline btn-pill btn-sm" id="btn-dir-up">&#8593; Up</button>
+          <button class="btn-ghost btn-pill btn-sm" id="btn-dir-up">Up</button>
           <span id="dir-current-label">/home</span>
         </div>
         <div class="dir-list" id="dir-list"></div>

@@ -369,13 +369,22 @@ def _try_launch_gtk_webkit(url: str, app_title: str = "LootStream", store=None) 
             pass
 
     bg_rgba = Gdk.RGBA()
-    bg_rgba.parse("#0f1d3a")
+    bg_rgba.parse("#080c15")
     try:
         window.override_background_color(Gtk.StateFlags.NORMAL, bg_rgba)
     except Exception:
         pass
 
+    try:
+        WebKit2.WebContext.get_default().set_tls_errors_policy(WebKit2.TLSErrorsPolicy.IGNORE)
+    except Exception:
+        pass
+
     webview = WebKit2.WebView()
+    try:
+        webview.get_context().set_tls_errors_policy(WebKit2.TLSErrorsPolicy.IGNORE)
+    except Exception:
+        pass
     try:
         webview.set_background_color(bg_rgba)
     except Exception:
@@ -389,7 +398,7 @@ def _try_launch_gtk_webkit(url: str, app_title: str = "LootStream", store=None) 
         settings.set_enable_webaudio(True)
         settings.set_enable_smooth_scrolling(True)
         settings.set_media_playback_requires_user_gesture(False)
-        settings.set_user_agent("LootStreamDesktopApp/1.0 Linux")
+        settings.set_user_agent("LootStreamDesktopApp/1.1 Linux")
     except Exception:
         pass
 
@@ -427,7 +436,7 @@ def _try_launch_pywebview(url: str, app_title: str = "LootStream") -> Optional[b
             width=1280,
             height=820,
             min_size=(920, 620),
-            background_color="#0f1d3a",
+            background_color="#080c15",
         )
         webview.start()
         return True
@@ -495,32 +504,35 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     except Exception:
         return None
 
-    from lootstream_linux_host import save_private_api_keys
+    from lootstream_linux_host import ensure_self_signed_tls_cert, save_private_api_keys
 
-    BG = "#111F42"
-    SURFACE = "#172A56"
-    SURFACE_ALT = "#213970"
-    SURFACE_HOVER = "#2B4A8E"
-    CYAN = "#00E5FF"
+    BG = "#080C15"
+    SIDEBAR_BG = "#0B101C"
+    SURFACE = "#111829"
+    SURFACE_CARD = "#141C30"
+    SURFACE_ALT = "#1B2640"
+    SURFACE_HOVER = "#233154"
+    CYAN = "#00D8FF"
     SKY = "#38BDF8"
-    GREEN = "#00FF87"
-    PURPLE = "#B066FF"
-    INDIGO = "#818CF8"
+    GREEN = "#10F59E"
+    PURPLE = "#A78BFA"
     GOLD = "#FBBF24"
     CORAL = "#FB7185"
     TEXT = "#F8FAFC"
-    MUTED = "#B6C6E3"
-    BORDER = "#3B5EA6"
+    MUTED = "#9FB0CC"
+    SUBTLE = "#64748B"
+    BORDER = "#22304D"
+    BORDER_STRONG = "#33476E"
 
-    SURFACE_TINT_CYAN = "#12345C"
-    SURFACE_TINT_PURPLE = "#271F52"
-    SURFACE_TINT_GOLD = "#352A18"
-    SURFACE_TINT_GREEN = "#103B36"
-    SURFACE_TINT_CORAL = "#3B1D3B"
+    SURFACE_TINT_CYAN = "#11243E"
+    SURFACE_TINT_PURPLE = "#1C1838"
+    SURFACE_TINT_GOLD = "#282114"
+    SURFACE_TINT_GREEN = "#0E2924"
+    SURFACE_TINT_CORAL = "#2D1628"
 
     root = tk.Tk()
-    root.title("LootStream — Desktop Media Center & Host")
-    root.geometry("1240x780")
+    root.title("LootStream — Obsidian Cinema Studio")
+    root.geometry("1280x820")
     root.minsize(960, 640)
     root.configure(bg=BG)
 
@@ -532,11 +544,6 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             root._app_icon_img = _tk_icon_img  # keep reference
         except Exception:
             pass
-
-    def add_accent_strip(parent, color: str, height: int = 3) -> tk.Frame:
-        bar = tk.Frame(parent, bg=color, height=height)
-        bar.pack(side=tk.TOP, fill=tk.X)
-        return bar
 
     def draw_round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float, r: float, **kwargs) -> int:
         r = max(1.0, min(r, (x2 - x1) / 2.0, (y2 - y1) / 2.0))
@@ -622,12 +629,13 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             self.delete("all")
             fill = self._bg_color
             outline = self._border_color
-            border_w = 2 if (outline not in (SURFACE, BORDER) or self._hovered) else 1
+            border_w = 1
             if self._hovered:
-                if fill in (SURFACE, SURFACE_ALT):
+                if fill in (SIDEBAR_BG, SURFACE, SURFACE_CARD, SURFACE_ALT):
                     fill = SURFACE_HOVER
-                if outline in (SURFACE, BORDER):
-                    outline = CYAN
+                if outline in (SIDEBAR_BG, SURFACE, BORDER):
+                    outline = BORDER_STRONG
+                border_w = 1
             draw_round_rect(
                 self,
                 1,
@@ -639,15 +647,6 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 outline=outline,
                 width=border_w,
             )
-            if self._width > 24:
-                self.create_line(
-                    min(self._radius + 2, self._width // 3),
-                    3,
-                    max(self._width - min(self._radius + 2, self._width // 3), self._width // 2),
-                    3,
-                    fill="#334870" if fill in (SURFACE, SURFACE_ALT, SURFACE_HOVER) else "#D9F9FF",
-                    width=1,
-                )
             if self._anchor == "w":
                 tx, anchor_opt = 16, "w"
             else:
@@ -665,88 +664,131 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         "tab": "home",
         "selected_show": None,
         "selected_season": None,
+        "selected_item": None,
         "search": tk.StringVar(),
         "server_name": tk.StringVar(value=store.server_name),
+        "port": tk.StringVar(value=str(store.port)),
         "pin": tk.StringVar(value=""),
+        "use_https": tk.BooleanVar(value=bool(store.use_https)),
+        "https_cert_path": tk.StringVar(value=str(getattr(store, "https_cert_path", "") or "")),
+        "https_key_path": tk.StringVar(value=str(getattr(store, "https_key_path", "") or "")),
+        "udp_discovery": tk.BooleanVar(value=bool(getattr(store, "udp_discovery_enabled", True))),
+        "auto_web_fallback": tk.BooleanVar(value=bool(getattr(store, "auto_web_fallback", True))),
+        "prefer_web_player": tk.BooleanVar(value=bool(getattr(store, "prefer_web_player", True))),
         "tmdb_key": tk.StringVar(value=""),
         "omdb_key": tk.StringVar(value=""),
         "now_playing_proc": None,
         "now_playing_item": None,
     }
 
-    # Floating curved Top Bar
-    header_outer = tk.Frame(root, bg=BG, padx=14, pady=(12, 6))
-    header_outer.pack(side=tk.TOP, fill=tk.X)
-    header_shell = tk.Frame(header_outer, bg=SURFACE, highlightthickness=1, highlightbackground="#1E4B6E")
-    header_shell.pack(fill=tk.X)
-    add_accent_strip(header_shell, CYAN, height=3)
-    header = tk.Frame(header_shell, bg=SURFACE, height=60)
-    header.pack(fill=tk.X)
+    # Main Split Layout: Sleek Left Sidebar + Topbar + Content
+    main_shell = tk.Frame(root, bg=BG)
+    main_shell.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+    sidebar = tk.Frame(main_shell, bg=SIDEBAR_BG, width=232, highlightthickness=1, highlightbackground=BORDER)
+    sidebar.pack(side=tk.LEFT, fill=tk.Y)
+    sidebar.pack_propagate(False)
+
+    brand_row = tk.Frame(sidebar, bg=SIDEBAR_BG, padx=14, pady=16)
+    brand_row.pack(fill=tk.X)
+    logo_badge = tk.Canvas(brand_row, width=38, height=38, bg=SIDEBAR_BG, highlightthickness=0)
+    logo_badge.pack(side=tk.LEFT, padx=(0, 10))
+    draw_round_rect(logo_badge, 2, 2, 36, 36, 9, fill="#0D172B", outline="#1F4A6E", width=1)
+    logo_badge.create_arc(16, 10, 30, 28, start=-42, extent=84, style=tk.ARC, outline=GREEN, width=2.2)
+    logo_badge.create_polygon(12, 10, 25, 19, 12, 28, fill=CYAN, outline="")
+
+    brand_txt = tk.Frame(brand_row, bg=SIDEBAR_BG)
+    brand_txt.pack(side=tk.LEFT, fill=tk.X)
+    tk.Label(brand_txt, text="LootStream", bg=SIDEBAR_BG, fg=TEXT, font=("Sans", 13, "bold")).pack(anchor="w")
+    tk.Label(brand_txt, text="MEDIA STUDIO", bg=SIDEBAR_BG, fg=CYAN, font=("Sans", 8, "bold")).pack(anchor="w")
+
+    scheme_hdr = store.active_scheme() if hasattr(store, "active_scheme") else "http"
+    lan_primary = lan_urls[0] if lan_urls else f"{scheme_hdr}://127.0.0.1:{store.port}"
+    status_pill = tk.Frame(sidebar, bg="#0C2621", highlightthickness=1, highlightbackground="#1B5B4B", padx=10, pady=4)
+    status_pill.pack(anchor="w", padx=16, pady=(0, 10))
+    tk.Label(status_pill, text=f"● LIVE  {scheme_hdr.upper()}", bg="#0C2621", fg=GREEN, font=("Sans", 8, "bold")).pack()
+
+    right_col = tk.Frame(main_shell, bg=BG)
+    right_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    # Minimal Glass Top Bar
+    header = tk.Frame(right_col, bg=SIDEBAR_BG, height=58, highlightthickness=1, highlightbackground=BORDER)
+    header.pack(side=tk.TOP, fill=tk.X)
     header.pack_propagate(False)
 
-    logo_badge = tk.Canvas(header, width=40, height=40, bg=SURFACE, highlightthickness=0)
-    logo_badge.pack(side=tk.LEFT, padx=(14, 10), pady=10)
-    draw_round_rect(logo_badge, 2, 2, 38, 38, 9, fill="#0D1932", outline="#196D8F", width=2)
-    logo_badge.create_arc(17, 10, 32, 30, start=-42, extent=84, style=tk.ARC, outline=GREEN, width=2.4)
-    logo_badge.create_polygon(13, 10, 27, 20, 13, 30, fill=CYAN, outline=GREEN, width=1)
-
-    tk.Label(
-        header,
-        text="LOOTSTREAM",
-        bg=SURFACE,
-        fg=CYAN,
-        font=("Sans", 15, "bold"),
-    ).pack(side=tk.LEFT, padx=(0, 6))
-
-    tk.Label(
-        header,
-        text="Desktop Media App",
-        bg=SURFACE,
-        fg=PURPLE,
-        font=("Sans", 9, "bold"),
-    ).pack(side=tk.LEFT, padx=(0, 14))
-
-    search_pill = tk.Frame(header, bg=SURFACE_ALT, highlightthickness=1, highlightbackground="#294D78")
-    search_pill.pack(side=tk.LEFT, padx=8, pady=12)
+    search_pill = tk.Frame(header, bg=SURFACE_CARD, highlightthickness=1, highlightbackground=BORDER)
+    search_pill.pack(side=tk.LEFT, padx=(20, 10), pady=11)
+    tk.Label(search_pill, text="Search", bg=SURFACE_CARD, fg=SUBTLE, font=("Sans", 8, "bold")).pack(side=tk.LEFT, padx=(10, 4))
     search_entry = tk.Entry(
         search_pill,
         textvariable=state_ui["search"],
-        bg=SURFACE_ALT,
+        bg=SURFACE_CARD,
         fg=TEXT,
         insertbackground=CYAN,
         relief=tk.FLAT,
         font=("Sans", 10),
         width=28,
     )
-    search_entry.pack(side=tk.LEFT, padx=12, ipady=4)
+    search_entry.pack(side=tk.LEFT, padx=(0, 10), ipady=4)
+
+    def open_browser_theater(url_target: Optional[str] = None) -> None:
+        target = url_target or f"{scheme_hdr}://127.0.0.1:{store.port}/"
+        if shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def run_auto_match_all() -> None:
         store.trigger_background_enrichment(force=False)
-        lbl_now_playing.configure(text="Auto-matching IMDb/TMDb/OMDb metadata in the background...", fg=CYAN)
+        lbl_now_playing.configure(text="Matching IMDb / TMDb artwork in the background...", fg=CYAN)
         root.after(2200, refresh_current_tab)
 
     PillButton(
         header,
-        text="Auto-Match",
-        command=run_auto_match_all,
-        bg_color=SURFACE_TINT_PURPLE,
-        fg_color="#E9D5FF",
-        parent_bg=SURFACE,
-        border_color=PURPLE,
+        text="+ Add Folder",
+        command=lambda: add_folder_via_dialog(),
+        bg_color=CYAN,
+        fg_color=BG,
+        parent_bg=SIDEBAR_BG,
+        border_color=CYAN,
         width=114,
         height=32,
         radius=16,
-    ).pack(side=tk.RIGHT, padx=(6, 14))
+    ).pack(side=tk.RIGHT, padx=(6, 18))
+
+    PillButton(
+        header,
+        text="Web Player",
+        command=open_browser_theater,
+        bg_color=SURFACE_ALT,
+        fg_color=TEXT,
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=100,
+        height=32,
+        radius=16,
+    ).pack(side=tk.RIGHT, padx=4)
+
+    PillButton(
+        header,
+        text="Match Art",
+        command=run_auto_match_all,
+        bg_color=SURFACE_ALT,
+        fg_color=MUTED,
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=92,
+        height=32,
+        radius=16,
+    ).pack(side=tk.RIGHT, padx=4)
 
     PillButton(
         header,
         text="Rescan",
         command=lambda: (store.scan_library(), refresh_current_tab()),
-        bg_color=SURFACE_TINT_CYAN,
-        fg_color=SKY,
-        parent_bg=SURFACE,
-        border_color=SKY,
-        width=88,
+        bg_color=SURFACE_ALT,
+        fg_color=MUTED,
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=82,
         height=32,
         radius=16,
     ).pack(side=tk.RIGHT, padx=4)
@@ -754,35 +796,22 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     btn_updates_hdr = PillButton(
         header,
         text="Updates",
-        command=lambda: (switch_tab("folders"), do_check_updates(True)),
+        command=lambda: (switch_tab("settings"), do_check_updates(True)),
         bg_color=SURFACE_ALT,
-        fg_color=CYAN,
-        parent_bg=SURFACE,
-        border_color=CYAN,
-        width=110,
+        fg_color=MUTED,
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=96,
         height=32,
         radius=16,
     )
     btn_updates_hdr.pack(side=tk.RIGHT, padx=4)
 
-    lbl_status = tk.Label(
-        header,
-        text=f"ONLINE  •  {(lan_urls[0] if lan_urls else f'http://127.0.0.1:{store.port}')}",
-        bg="#0D3129",
-        fg=GREEN,
-        font=("Monospace", 9, "bold"),
-        padx=12,
-        pady=5,
-        highlightthickness=1,
-        highlightbackground="#1B6E58",
-    )
-    lbl_status.pack(side=tk.RIGHT, padx=6)
-
-    # Dismissible GitHub Update Banner Strip (shown dynamically when newer release exists)
-    update_banner_outer = tk.Frame(root, bg=BG, padx=14, pady=(0, 6))
-    update_banner = tk.Frame(update_banner_outer, bg="#102235", padx=14, pady=8, highlightthickness=1, highlightbackground=CYAN)
+    # Dismissible GitHub Update Banner Strip
+    update_banner_outer = tk.Frame(right_col, bg=BG, padx=20, pady=(10, 0))
+    update_banner = tk.Frame(update_banner_outer, bg=SURFACE_TINT_GREEN, padx=14, pady=9, highlightthickness=1, highlightbackground="#1E6B56")
     update_banner.pack(fill=tk.X)
-    lbl_upd_banner = tk.Label(update_banner, text="", bg="#102235", fg=CYAN, font=("Sans", 9, "bold"))
+    lbl_upd_banner = tk.Label(update_banner, text="", bg=SURFACE_TINT_GREEN, fg=GREEN, font=("Sans", 9, "bold"))
     lbl_upd_banner.pack(side=tk.LEFT)
 
     def open_release_url(url_val: str) -> None:
@@ -799,7 +828,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
             def finish() -> None:
                 refresh_update_ui()
-                if state_ui["tab"] == "folders":
+                if state_ui["tab"] in ("folders", "settings"):
                     refresh_current_tab()
                 msg = res.get("message") or res.get("error") or ("Update complete!" if ok else "Update failed.")
                 lbl_now_playing.configure(text=msg, fg=GREEN if ok else GOLD)
@@ -818,7 +847,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
             def finish() -> None:
                 refresh_update_ui()
-                if state_ui["tab"] == "folders":
+                if state_ui["tab"] in ("folders", "settings"):
                     refresh_current_tab()
                 lbl_now_playing.configure(text=res.get("message") or "Update check finished", fg=GREEN if res.get("updateAvailable") else MUTED)
 
@@ -839,8 +868,8 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         command=do_dismiss_update,
         bg_color=SURFACE_ALT,
         fg_color=MUTED,
-        parent_bg="#102235",
-        width=84,
+        parent_bg=SURFACE_TINT_GREEN,
+        width=80,
         height=28,
         radius=14,
     ).pack(side=tk.RIGHT, padx=(6, 0))
@@ -850,8 +879,8 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         command=lambda: open_release_url(store.get_update_status().get("releaseUrl", "")),
         bg_color=SURFACE_ALT,
         fg_color=TEXT,
-        parent_bg="#102235",
-        width=110,
+        parent_bg=SURFACE_TINT_GREEN,
+        width=104,
         height=28,
         radius=14,
     ).pack(side=tk.RIGHT, padx=(6, 0))
@@ -861,8 +890,9 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         command=do_install_update,
         bg_color=GREEN,
         fg_color=BG,
-        parent_bg="#102235",
-        width=118,
+        parent_bg=SURFACE_TINT_GREEN,
+        border_color=GREEN,
+        width=114,
         height=28,
         radius=14,
     ).pack(side=tk.RIGHT)
@@ -873,7 +903,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         if avail:
             btn_updates_hdr.set_style(text="Update Ready", bg_color=SURFACE_TINT_GREEN, fg_color=GREEN, border_color=GREEN)
         else:
-            btn_updates_hdr.set_style(text="Updates", bg_color=SURFACE_ALT, fg_color=CYAN, border_color=CYAN)
+            btn_updates_hdr.set_style(text="Updates", bg_color=SURFACE_ALT, fg_color=MUTED, border_color=BORDER)
         if avail and not st.get("dismissed"):
             rel_name = st.get("releaseName") or st.get("latestTag") or "New Release"
             lbl_upd_banner.configure(text=f"GitHub Update Available: {rel_name}  ({st.get('assetName') or 'Linux Host'})")
@@ -883,36 +913,25 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             if update_banner_outer.winfo_ismapped():
                 update_banner_outer.pack_forget()
 
-    # Main Split (Floating Sidebar + Content)
-    body = tk.Frame(root, bg=BG, padx=14, pady=6)
+    body = tk.Frame(right_col, bg=BG, padx=20, pady=14)
     body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
-
-    sidebar = tk.Frame(body, bg=SURFACE, width=224, highlightthickness=1, highlightbackground="#253E63")
-    sidebar.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 14))
-    sidebar.pack_propagate(False)
-    add_accent_strip(sidebar, PURPLE, height=3)
 
     content = tk.Frame(body, bg=BG)
     content.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-    # Floating Bottom Now Playing Bar
-    player_outer = tk.Frame(root, bg=BG, padx=14, pady=(6, 12))
-    player_outer.pack(side=tk.BOTTOM, fill=tk.X)
-    player_shell = tk.Frame(player_outer, bg=SURFACE, highlightthickness=1, highlightbackground="#1B5E50")
-    player_shell.pack(fill=tk.X)
-    add_accent_strip(player_shell, GREEN, height=2)
-    player_bar = tk.Frame(player_shell, bg=SURFACE, height=54)
-    player_bar.pack(fill=tk.X)
+    # Bottom Glass Playback Dock
+    player_bar = tk.Frame(right_col, bg=SIDEBAR_BG, height=48, highlightthickness=1, highlightbackground=BORDER)
+    player_bar.pack(side=tk.BOTTOM, fill=tk.X)
     player_bar.pack_propagate(False)
 
     lbl_now_playing = tk.Label(
         player_bar,
-        text="Ready — select any Movie, TV Show, or Music track to play or inspect metadata",
-        bg=SURFACE,
+        text=f"Live on {lan_primary}  —  Select any card to inspect or double-click to play",
+        bg=SIDEBAR_BG,
         fg=MUTED,
-        font=("Sans", 10),
+        font=("Sans", 9),
     )
-    lbl_now_playing.pack(side=tk.LEFT, padx=18)
+    lbl_now_playing.pack(side=tk.LEFT, padx=20)
 
     def stop_local_player() -> None:
         proc = state_ui.get("now_playing_proc")
@@ -930,14 +949,16 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         command=stop_local_player,
         bg_color=SURFACE_ALT,
         fg_color=TEXT,
-        parent_bg=SURFACE,
-        width=108,
-        height=32,
-        radius=16,
-    ).pack(side=tk.RIGHT, padx=16, pady=12)
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=100,
+        height=28,
+        radius=14,
+    ).pack(side=tk.RIGHT, padx=18, pady=9)
 
     def current_pair_uri() -> str:
-        base_url = lan_urls[0] if lan_urls else f"http://127.0.0.1:{store.port}"
+        scheme_cur = store.active_scheme() if hasattr(store, "active_scheme") else "http"
+        base_url = lan_urls[0] if lan_urls else f"{scheme_cur}://127.0.0.1:{store.port}"
         with store.lock:
             code = store.quick_code
             name = store.server_name
@@ -962,7 +983,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 if matrix[r][c]:
                     x0 = offset + c * cell
                     y0 = offset + r * cell
-                    canvas.create_rectangle(x0, y0, x0 + cell, y0 + cell, fill="#0B0F19", outline="")
+                    canvas.create_rectangle(x0, y0, x0 + cell, y0 + cell, fill="#080C15", outline="")
 
     def clear_content() -> None:
         for w in content.winfo_children():
@@ -975,9 +996,17 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 raw = store.by_id.get(item.get("id", ""))
                 if raw:
                     file_path = raw.get("filePath", "")
+        if getattr(store, "prefer_web_player", False):
+            open_browser_theater(f"{scheme_hdr}://127.0.0.1:{store.port}/#play={item['id']}")
+            lbl_now_playing.configure(text=f"Launched Web Theater: {item['title']}", fg=GREEN)
+            return
         stop_local_player()
         proc, info = _launch_native_media_player(file_path)
         if proc is None:
+            if getattr(store, "auto_web_fallback", True):
+                open_browser_theater(f"{scheme_hdr}://127.0.0.1:{store.port}/#play={item['id']}")
+                lbl_now_playing.configure(text=f"Switched to Web Theater for {item['title']}", fg=CYAN)
+                return
             messagebox.showwarning("LootStream Player", info)
             return
         state_ui["now_playing_proc"] = proc
@@ -989,7 +1018,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             watch_status="IN_PROGRESS",
         )
         lbl_now_playing.configure(
-            text=f"Playing ({info}): {item['title']}  •  {item.get('subtitle', '')}",
+            text=f"Playing ({info}): {item['title']}  ·  {item.get('subtitle', '')}",
             fg=GREEN,
         )
 
@@ -1227,105 +1256,104 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         PillButton(btn_row, text="Reset to Auto", command=reset_to_auto, bg_color=SURFACE_ALT, fg_color=MUTED, parent_bg=SURFACE, width=124, height=32, radius=16).pack(side=tk.LEFT, padx=(0, 8))
         PillButton(btn_row, text="Save Metadata", command=save_manual_meta, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, width=132, height=32, radius=16).pack(side=tk.LEFT)
 
-    def render_home() -> None:
-        clear_content()
-        items = store.get_public_items()
-        movies_cnt = sum(1 for x in items if x["mediaType"] in ("MOVIE", "VIDEO"))
-        tv_cnt = sum(1 for x in items if x["mediaType"] in ("EPISODE", "SERIES"))
-        games_cnt = sum(1 for x in items if x["mediaType"] == "GAME")
-        music_cnt = sum(1 for x in items if x["mediaType"] == "AUDIO")
+    def draw_cinema_card_canvas(
+        parent,
+        title: str,
+        subtitle: str,
+        badge_left: str = "",
+        badge_right: str = "",
+        rating: Optional[float] = None,
+        progress_pct: float = 0.0,
+        watched: bool = False,
+        media_kind: str = "MOVIE",
+        accent: str = CYAN,
+        selected: bool = False,
+        on_click: Optional[Callable[[], None]] = None,
+        on_double_click: Optional[Callable[[], None]] = None,
+        width: int = 166,
+        poster_h: int = 212,
+    ) -> tk.Canvas:
+        total_h = poster_h + 52
+        cv = tk.Canvas(parent, width=width, height=total_h, bg=BG, highlightthickness=0, bd=0, cursor="hand2")
+        art_fill = SURFACE_CARD
+        border_c = accent if selected else BORDER
+        draw_round_rect(cv, 2, 2, width - 2, poster_h - 2, 12, fill=art_fill, outline=border_c, width=2 if selected else 1)
 
-        top_row = tk.Frame(content, bg=BG)
-        top_row.pack(fill=tk.X, pady=(0, 14))
+        # Subtle top glow arc & studio vector glyph
+        cx, cy = width // 2, (poster_h // 2) - 8
+        cv.create_oval(cx - 32, cy - 32, cx + 32, cy + 32, fill="#19243D", outline="#28385C", width=1)
+        if media_kind in ("SERIES", "EPISODE"):
+            cv.create_rectangle(cx - 14, cy - 8, cx + 14, cy + 12, outline=PURPLE, width=2)
+            cv.create_line(cx - 8, cy - 15, cx, cy - 8, cx + 8, cy - 15, fill=PURPLE, width=2)
+        elif media_kind == "GAME":
+            cv.create_rectangle(cx - 15, cy - 8, cx + 15, cy + 10, outline=GOLD, width=2)
+            cv.create_line(cx - 8, cy - 2, cx - 8, cy + 4, fill=GOLD, width=2)
+            cv.create_line(cx - 11, cy + 1, cx - 5, cy + 1, fill=GOLD, width=2)
+            cv.create_oval(cx + 5, cy - 2, cx + 9, cy + 2, fill=GOLD, outline="")
+        elif media_kind == "AUDIO":
+            cv.create_line(cx - 6, cy + 10, cx - 6, cy - 10, cx + 10, cy - 13, cx + 10, cy + 7, fill=GREEN, width=2)
+            cv.create_oval(cx - 12, cy + 6, cx - 4, cy + 14, fill=GREEN, outline="")
+            cv.create_oval(cx + 4, cy + 3, cx + 12, cy + 11, fill=GREEN, outline="")
+        else:
+            cv.create_rectangle(cx - 14, cy - 12, cx + 14, cy + 12, outline=CYAN, width=2)
+            cv.create_polygon(cx - 5, cy - 6, cx + 7, cy, cx - 5, cy + 6, fill=CYAN, outline="")
 
-        hero_shell = tk.Frame(top_row, bg=SURFACE_TINT_CYAN, highlightthickness=1, highlightbackground="#25638A")
-        hero_shell.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 14))
-        add_accent_strip(hero_shell, CYAN, height=3)
-        hero = tk.Frame(hero_shell, bg=SURFACE_TINT_CYAN, padx=20, pady=16)
-        hero.pack(fill=tk.BOTH, expand=True)
-
-        tk.Label(hero, text="PERSONAL MEDIA HOST", bg=CYAN, fg=BG, font=("Sans", 8, "bold"), padx=8, pady=2).pack(anchor="w", pady=(0, 6))
-        tk.Label(hero, text=store.server_name, bg=SURFACE_TINT_CYAN, fg=TEXT, font=("Sans", 17, "bold")).pack(anchor="w")
-        tk.Label(
-            hero,
-            text="Play Movies, TV Shows, Games & Music directly with IMDb posters & episode names, or pair Android on Wi-Fi.",
-            bg=SURFACE_TINT_CYAN,
-            fg=MUTED,
-            wraplength=540,
-            justify="left",
-            font=("Sans", 10),
-        ).pack(anchor="w", pady=(6, 14))
-
-        stats_frame = tk.Frame(hero, bg=SURFACE_TINT_CYAN)
-        stats_frame.pack(fill=tk.X, pady=(0, 14))
-        for label_txt, count_val, accent, tint_bg in (
-            ("Movies", movies_cnt, CYAN, "#112844"),
-            ("TV Shows", tv_cnt, PURPLE, SURFACE_TINT_PURPLE),
-            ("Games", games_cnt, GOLD, SURFACE_TINT_GOLD),
-            ("Music", music_cnt, GREEN, SURFACE_TINT_GREEN),
-        ):
-            card = tk.Frame(stats_frame, bg=tint_bg, highlightthickness=1, highlightbackground=accent)
-            card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
-            add_accent_strip(card, accent, height=3)
-            inner_c = tk.Frame(card, bg=tint_bg, padx=12, pady=8)
-            inner_c.pack(fill=tk.X)
-            tk.Label(inner_c, text=str(count_val), bg=tint_bg, fg=accent, font=("Sans", 18, "bold")).pack(anchor="w")
-            tk.Label(inner_c, text=label_txt, bg=tint_bg, fg=TEXT, font=("Sans", 9, "bold")).pack(anchor="w")
-
-        btns = tk.Frame(hero, bg=SURFACE_TINT_CYAN)
-        btns.pack(anchor="w")
-        PillButton(btns, text="Browse Movies", command=lambda: switch_tab("movies"), bg_color=CYAN, fg_color=BG, parent_bg=SURFACE_TINT_CYAN, border_color=CYAN, width=130, height=34, radius=17).pack(side=tk.LEFT, padx=(0, 8))
-        PillButton(btns, text="+ Add Media Folder", command=add_folder_via_dialog, bg_color=GREEN, fg_color=BG, parent_bg=SURFACE_TINT_CYAN, border_color=GREEN, width=152, height=34, radius=17).pack(side=tk.LEFT, padx=(0, 8))
-        PillButton(btns, text="Rescan Library", command=lambda: (store.scan_library(), refresh_current_tab()), bg_color=SURFACE_ALT, fg_color=SKY, parent_bg=SURFACE_TINT_CYAN, border_color=SKY, width=130, height=34, radius=17).pack(side=tk.LEFT)
-
-        # Easy Wi-Fi Login Card with QR + 6-digit code
-        qr_shell = tk.Frame(top_row, bg=SURFACE_TINT_GREEN, highlightthickness=1, highlightbackground="#1E7B64")
-        qr_shell.pack(side=tk.RIGHT, fill=tk.Y)
-        add_accent_strip(qr_shell, GREEN, height=3)
-        qr_card = tk.Frame(qr_shell, bg=SURFACE_TINT_GREEN, padx=16, pady=12)
-        qr_card.pack(fill=tk.BOTH, expand=True)
-
-        tk.Label(qr_card, text="Easy Wi-Fi Android Login", bg=SURFACE_TINT_GREEN, fg=GREEN, font=("Sans", 11, "bold")).pack()
-        qr_canvas = tk.Canvas(qr_card, width=164, height=164, bg="#FFFFFF", highlightthickness=2, highlightbackground=CYAN)
-        qr_canvas.pack(pady=8)
-        draw_qr_on_canvas(qr_canvas, current_pair_uri())
-
-        code = store.quick_code
-        lbl_code = tk.Label(
-            qr_card,
-            text=f"{code[:3]} {code[3:]}",
-            bg=SURFACE_TINT_GREEN,
-            fg=CYAN,
-            font=("Monospace", 18, "bold"),
+        cv.create_text(
+            width // 2,
+            cy + 48,
+            text=(title[:20] + "...") if len(title) > 22 else title,
+            fill=MUTED,
+            font=("Sans", 8, "bold"),
+            width=width - 20,
+            justify="center",
         )
-        lbl_code.pack()
 
-        def do_new_code() -> None:
-            new_c = store.refresh_quick_code()
-            lbl_code.configure(text=f"{new_c[:3]} {new_c[3:]}")
-            draw_qr_on_canvas(qr_canvas, current_pair_uri())
+        if watched:
+            draw_round_rect(cv, 10, 10, 32, 32, 11, fill=GREEN, outline="")
+            cv.create_text(21, 21, text="✓", fill=BG, font=("Sans", 9, "bold"))
+        elif badge_left:
+            draw_round_rect(cv, 10, 10, min(width - 14, 18 + len(badge_left) * 6), 30, 10, fill="#0B101C", outline=BORDER)
+            cv.create_text(16, 20, text=badge_left, fill=TEXT, font=("Sans", 7, "bold"), anchor="w")
 
-        PillButton(
-            qr_card,
-            text="New 6-Digit Code",
-            command=do_new_code,
-            bg_color=SURFACE_ALT,
-            fg_color=CYAN,
-            parent_bg=SURFACE_TINT_GREEN,
-            border_color=CYAN,
-            width=150,
-            height=30,
-            radius=15,
-        ).pack(pady=(6, 0))
+        if rating is not None:
+            rt = f"★ {float(rating):.1f}"
+            draw_round_rect(cv, 10, poster_h - 30, 62, poster_h - 10, 10, fill="#0B101C", outline=BORDER)
+            cv.create_text(36, poster_h - 20, text=rt, fill=GOLD, font=("Sans", 8, "bold"))
+        elif badge_right:
+            bw = min(width - 20, 18 + len(badge_right) * 6)
+            draw_round_rect(cv, width - bw - 10, poster_h - 30, width - 10, poster_h - 10, 10, fill="#2A1E4D", outline=PURPLE)
+            cv.create_text(width - 10 - bw // 2, poster_h - 20, text=badge_right, fill=TEXT, font=("Sans", 7, "bold"))
 
-        # Recently Added List
-        tk.Label(content, text="Recently Added Media", bg=BG, fg=CYAN, font=("Sans", 12, "bold")).pack(
-            anchor="w", pady=(2, 6)
+        if progress_pct > 1:
+            fill_w = int((width - 20) * min(1.0, progress_pct / 100.0))
+            cv.create_rectangle(10, poster_h - 8, width - 10, poster_h - 4, fill="#26334D", outline="")
+            if fill_w > 2:
+                cv.create_rectangle(10, poster_h - 8, 10 + fill_w, poster_h - 4, fill=CYAN, outline="")
+
+        cv.create_text(
+            4,
+            poster_h + 14,
+            text=(title[:21] + "...") if len(title) > 23 else title,
+            fill=accent if selected else TEXT,
+            font=("Sans", 9, "bold"),
+            anchor="w",
         )
-        recent = sorted(items, key=lambda x: x.get("addedAt", 0), reverse=True)[:24]
-        render_media_listbox(recent, accent=CYAN)
+        cv.create_text(
+            4,
+            poster_h + 33,
+            text=(subtitle[:24] + "...") if len(subtitle) > 26 else subtitle,
+            fill=MUTED,
+            font=("Sans", 8),
+            anchor="w",
+        )
 
-    def render_media_listbox(items: List[dict], accent: str = CYAN) -> None:
+        if on_click:
+            cv.bind("<Button-1>", lambda _e: on_click())
+        if on_double_click:
+            cv.bind("<Double-Button-1>", lambda _e: on_double_click())
+        return cv
+
+    def render_cinema_cards(items: List[dict], accent: str = CYAN) -> None:
         query = state_ui["search"].get().strip().lower()
         if query:
             items = [
@@ -1340,83 +1368,51 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         split = tk.Frame(content, bg=BG)
         split.pack(fill=tk.BOTH, expand=True)
 
-        list_wrap = tk.Frame(split, bg=SURFACE, highlightthickness=1, highlightbackground=accent)
-        list_wrap.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        add_accent_strip(list_wrap, accent, height=3)
+        grid_shell = tk.Frame(split, bg=BG)
+        grid_shell.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        preview = tk.Frame(split, bg=SURFACE, width=296, highlightthickness=1, highlightbackground=PURPLE)
-        preview.pack(side=tk.RIGHT, fill=tk.Y, padx=(12, 0))
+        preview = tk.Frame(split, bg=SURFACE, width=292, highlightthickness=1, highlightbackground=BORDER)
+        preview.pack(side=tk.RIGHT, fill=tk.Y, padx=(14, 0))
         preview.pack_propagate(False)
-        add_accent_strip(preview, PURPLE, height=3)
-        preview_inner = tk.Frame(preview, bg=SURFACE, padx=14, pady=12)
+        preview_inner = tk.Frame(preview, bg=SURFACE, padx=16, pady=14)
         preview_inner.pack(fill=tk.BOTH, expand=True)
 
-        lbl_prev_title = tk.Label(preview_inner, text="Select an item", bg=SURFACE, fg=TEXT, font=("Sans", 11.5, "bold"), wraplength=260, justify="left")
-        lbl_prev_title.pack(anchor="w")
-        lbl_prev_meta = tk.Label(preview_inner, text="Metadata summary will appear here.", bg=SURFACE, fg=accent, font=("Sans", 9, "bold"), wraplength=260, justify="left")
-        lbl_prev_meta.pack(anchor="w", pady=(4, 8))
-        lbl_prev_plot = tk.Label(preview_inner, text="", bg=SURFACE, fg=MUTED, font=("Sans", 9), wraplength=260, justify="left")
-        lbl_prev_plot.pack(anchor="w", pady=(0, 8))
-        lbl_prev_credits = tk.Label(preview_inner, text="", bg=SURFACE, fg=SKY, font=("Sans", 8, "bold"), wraplength=260, justify="left")
+        lbl_prev_kicker = tk.Label(preview_inner, text="DETAILS INSPECTOR", bg=SURFACE, fg=accent, font=("Sans", 8, "bold"))
+        lbl_prev_kicker.pack(anchor="w")
+        lbl_prev_title = tk.Label(preview_inner, text="Select a poster", bg=SURFACE, fg=TEXT, font=("Sans", 13, "bold"), wraplength=256, justify="left")
+        lbl_prev_title.pack(anchor="w", pady=(6, 4))
+        lbl_prev_meta = tk.Label(preview_inner, text="Click any card to inspect IMDb metadata or double-click to play.", bg=SURFACE, fg=MUTED, font=("Sans", 9), wraplength=256, justify="left")
+        lbl_prev_meta.pack(anchor="w", pady=(0, 10))
+        lbl_prev_plot = tk.Label(preview_inner, text="", bg=SURFACE, fg="#CBD5E1", font=("Sans", 9), wraplength=256, justify="left")
+        lbl_prev_plot.pack(anchor="w", pady=(0, 10))
+        lbl_prev_credits = tk.Label(preview_inner, text="", bg=SURFACE, fg=SKY, font=("Sans", 8, "bold"), wraplength=256, justify="left")
         lbl_prev_credits.pack(anchor="w")
 
-        if not items:
-            tk.Label(
-                list_wrap,
-                text="No matching media files found. Add a media folder or adjust your search.",
-                bg=SURFACE,
-                fg=MUTED,
-                font=("Sans", 10),
-            ).pack(pady=40)
-            return
-
-        lb = tk.Listbox(
-            list_wrap,
-            bg=SURFACE,
-            fg=TEXT,
-            selectbackground="#1E3A5F",
-            selectforeground=CYAN,
-            font=("Sans", 10),
-            relief=tk.FLAT,
-            activestyle="none",
-        )
-        sb = tk.Scrollbar(list_wrap, command=lb.yview)
-        lb.configure(yscrollcommand=sb.set)
-        sb.pack(side=tk.RIGHT, fill=tk.Y)
-        lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8, pady=8)
-
-        for it in items:
-            badge = f"[{it['mediaType']}/{it['codecBadge']}]"
-            fav = "★ " if it.get("isFavorite") else ""
-            watched = " ✓" if it.get("watchStatus") == "WATCHED" else ""
-            rat = f" ★{float(it['communityRating']):.1f}" if it.get("communityRating") else ""
-            yr = f" ({it['releaseYear']})" if it.get("releaseYear") else ""
-            edited = " [Edited]" if it.get("isMetadataManual") else ""
-            dur = _format_ms(it.get("durationMs", 0))
-            size_str = _format_bytes(it.get("fileSizeBytes", 0))
-            meta = f"{dur} • {size_str}".strip(" •")
-            lb.insert(tk.END, f"{fav}{it['title']}{yr}{rat}{watched}{edited}   {badge}   {meta}")
+        prev_actions = tk.Frame(preview_inner, bg=SURFACE)
+        prev_actions.pack(side=tk.BOTTOM, fill=tk.X, pady=(10, 0))
 
         def get_selected() -> Optional[dict]:
-            sel = lb.curselection()
-            if not sel:
-                return None
-            return items[sel[0]]
+            sel_id = state_ui.get("selected_item")
+            if sel_id:
+                for it in items:
+                    if it.get("id") == sel_id:
+                        return it
+            return items[0] if items else None
 
-        def update_preview(_e=None) -> None:
-            it = get_selected()
+        def update_inspector(it: Optional[dict]) -> None:
             if not it:
                 return
+            state_ui["selected_item"] = it.get("id")
             lbl_prev_title.configure(text=it.get("title") or "Untitled")
             bits = [it.get("mediaType", "")]
             if it.get("releaseYear"):
                 bits.append(str(it["releaseYear"]))
             if it.get("communityRating") is not None:
                 bits.append(f"★ {float(it['communityRating']):.1f}")
-            if it.get("metadataProvider"):
-                bits.append(it["metadataProvider"])
-            lbl_prev_meta.configure(text=" • ".join([b for b in bits if b]))
-            lbl_prev_plot.configure(text=(it.get("overview") or "No plot summary fetched yet.")[:320])
+            if it.get("durationMs"):
+                bits.append(_format_ms(it["durationMs"]))
+            lbl_prev_meta.configure(text=" · ".join([b for b in bits if b]), fg=CYAN)
+            lbl_prev_plot.configure(text=(it.get("overview") or "No plot synopsis matched yet. Click Fix Match to pull IMDb/TMDb info.")[:360])
             cr_parts = []
             if it.get("director"):
                 cr_parts.append(f"Director: {it['director']}")
@@ -1424,36 +1420,51 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 cr_parts.append(f"Cast: {', '.join(it['cast'][:5])}")
             lbl_prev_credits.configure(text="\n".join(cr_parts))
 
-        lb.bind("<<ListboxSelect>>", update_preview)
-        lb.bind("<Double-Button-1>", lambda _e: get_selected() and play_item(get_selected()))
-
-        actions = tk.Frame(content, bg=BG)
-        actions.pack(fill=tk.X, pady=(10, 0))
         PillButton(
-            actions,
-            text="▶ Play Selected",
+            prev_actions,
+            text="▶  Play Media",
             command=lambda: get_selected() and play_item(get_selected()),
-            bg_color=GREEN,
-            fg_color=BG,
-            parent_bg=BG,
-            width=136,
-            height=34,
-            radius=17,
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        PillButton(
-            actions,
-            text="Info & Fix Match",
-            command=lambda: get_selected() and open_fix_metadata_dialog(get_selected()),
             bg_color=CYAN,
             fg_color=BG,
-            parent_bg=BG,
-            width=142,
-            height=34,
-            radius=17,
+            parent_bg=SURFACE,
+            border_color=CYAN,
+            width=256,
+            height=36,
+            radius=18,
+        ).pack(pady=(0, 8))
+
+        sub_btn_row1 = tk.Frame(prev_actions, bg=SURFACE)
+        sub_btn_row1.pack(fill=tk.X, pady=(0, 6))
+        PillButton(
+            sub_btn_row1,
+            text="Fix Match",
+            command=lambda: get_selected() and open_fix_metadata_dialog(get_selected()),
+            bg_color=SURFACE_ALT,
+            fg_color=TEXT,
+            parent_bg=SURFACE,
+            border_color=BORDER,
+            width=124,
+            height=30,
+            radius=15,
         ).pack(side=tk.LEFT, padx=(0, 8))
         PillButton(
-            actions,
-            text="★ Favorite",
+            sub_btn_row1,
+            text="Web Player",
+            command=lambda: get_selected() and open_browser_theater(f"{scheme_hdr}://127.0.0.1:{store.port}/#play={get_selected()['id']}"),
+            bg_color=SURFACE_ALT,
+            fg_color=CYAN,
+            parent_bg=SURFACE,
+            border_color=BORDER,
+            width=124,
+            height=30,
+            radius=15,
+        ).pack(side=tk.LEFT)
+
+        sub_btn_row2 = tk.Frame(prev_actions, bg=SURFACE)
+        sub_btn_row2.pack(fill=tk.X)
+        PillButton(
+            sub_btn_row2,
+            text="Favorite",
             command=lambda: (
                 get_selected()
                 and (
@@ -1463,14 +1474,15 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             ),
             bg_color=SURFACE_ALT,
             fg_color=GOLD,
-            parent_bg=BG,
-            width=114,
-            height=34,
-            radius=17,
+            parent_bg=SURFACE,
+            border_color=BORDER,
+            width=124,
+            height=30,
+            radius=15,
         ).pack(side=tk.LEFT, padx=(0, 8))
         PillButton(
-            actions,
-            text="✓ Watched",
+            sub_btn_row2,
+            text="Watched",
             command=lambda: (
                 get_selected()
                 and (
@@ -1482,21 +1494,185 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 )
             ),
             bg_color=SURFACE_ALT,
-            fg_color=PURPLE,
-            parent_bg=BG,
-            width=114,
-            height=34,
-            radius=17,
+            fg_color=GREEN,
+            parent_bg=SURFACE,
+            border_color=BORDER,
+            width=124,
+            height=30,
+            radius=15,
         ).pack(side=tk.LEFT)
+
+        if not items:
+            empty_box = tk.Frame(grid_shell, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=24, pady=36)
+            empty_box.pack(fill=tk.X, pady=10)
+            tk.Label(
+                empty_box,
+                text="No matching media files found. Add a media folder or adjust your search.",
+                bg=SURFACE,
+                fg=MUTED,
+                font=("Sans", 10),
+            ).pack()
+            return
+
+        grid_canvas = tk.Canvas(grid_shell, bg=BG, highlightthickness=0, bd=0)
+        sb = tk.Scrollbar(grid_shell, orient="vertical", command=grid_canvas.yview)
+        grid_inner = tk.Frame(grid_canvas, bg=BG)
+        grid_canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        grid_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        win_id = grid_canvas.create_window((0, 0), window=grid_inner, anchor="nw")
+
+        card_widgets: List[Tuple[str, tk.Canvas]] = []
+
+        def layout_cards(event_width: int) -> None:
+            cols = max(2, (max(380, event_width) - 16) // 180)
+            for idx, (_cid, w) in enumerate(card_widgets):
+                r, c = divmod(idx, cols)
+                w.grid(row=r, column=c, padx=(0, 14), pady=(0, 16), sticky="nw")
+            grid_inner.update_idletasks()
+            grid_canvas.configure(scrollregion=grid_canvas.bbox("all"))
+
+        def select_card(item_obj: dict) -> None:
+            state_ui["selected_item"] = item_obj.get("id")
+            update_inspector(item_obj)
+            # Re-render cards to reflect border focus cleanly
+            for wid, cw in card_widgets:
+                pass
+            lbl_now_playing.configure(text=f"Selected: {item_obj.get('title', '')}", fg=MUTED)
+
+        for it in items:
+            dur = _format_ms(it.get("durationMs", 0))
+            yr = str(it["releaseYear"]) if it.get("releaseYear") else ""
+            sub_txt = " · ".join([x for x in (yr, it.get("codecBadge") or it.get("mediaType"), dur) if x])
+            prog = 0.0
+            if (it.get("durationMs") or 0) > 0 and (it.get("playbackPositionMs") or 0) > 0:
+                prog = min(100.0, (it["playbackPositionMs"] / float(it["durationMs"])) * 100.0)
+            cw = draw_cinema_card_canvas(
+                grid_inner,
+                title=it.get("title") or "Untitled",
+                subtitle=sub_txt,
+                badge_left=it.get("codecBadge") or it.get("mediaType") or "",
+                rating=it.get("communityRating"),
+                progress_pct=prog,
+                watched=it.get("watchStatus") == "WATCHED",
+                media_kind=it.get("mediaType") or "MOVIE",
+                accent=accent,
+                selected=(state_ui.get("selected_item") == it.get("id")),
+                on_click=lambda obj=it: select_card(obj),
+                on_double_click=lambda obj=it: play_item(obj),
+            )
+            card_widgets.append((it.get("id") or "", cw))
+
+        grid_canvas.bind("<Configure>", lambda e: layout_cards(e.width))
+        grid_inner.bind("<Configure>", lambda _e: grid_canvas.configure(scrollregion=grid_canvas.bbox("all")))
+        layout_cards(grid_shell.winfo_width() or 720)
+        update_inspector(get_selected())
+
+    def render_home() -> None:
+        clear_content()
+        items = store.get_public_items()
+        movies_cnt = sum(1 for x in items if x["mediaType"] in ("MOVIE", "VIDEO"))
+        tv_cnt = sum(1 for x in items if x["mediaType"] in ("EPISODE", "SERIES"))
+        games_cnt = sum(1 for x in items if x["mediaType"] == "GAME")
+        music_cnt = sum(1 for x in items if x["mediaType"] == "AUDIO")
+
+        in_prog = sorted(
+            [x for x in items if (x.get("playbackPositionMs") or 0) > 5000 and x.get("watchStatus") != "WATCHED"],
+            key=lambda x: x.get("lastPlayedAt", 0),
+            reverse=True,
+        )
+        recent = sorted(items, key=lambda x: x.get("addedAt", 0), reverse=True)
+        featured = (in_prog or recent or [None])[0]
+
+        top_row = tk.Frame(content, bg=BG)
+        top_row.pack(fill=tk.X, pady=(0, 14))
+
+        hero = tk.Frame(top_row, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=22, pady=18)
+        hero.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 14))
+
+        kicker_txt = "CONTINUE WATCHING" if (in_prog and featured == in_prog[0]) else "FEATURED SPOTLIGHT"
+        tk.Label(hero, text=f"●  {kicker_txt}", bg=SURFACE, fg=CYAN, font=("Sans", 8, "bold")).pack(anchor="w")
+        hero_title = featured["title"] if featured else store.server_name
+        tk.Label(hero, text=hero_title, bg=SURFACE, fg=TEXT, font=("Sans", 20, "bold"), wraplength=540, justify="left").pack(anchor="w", pady=(4, 4))
+
+        if featured:
+            meta_txt = " · ".join(
+                [x for x in (
+                    f"★ {float(featured['communityRating']):.1f} IMDb" if featured.get("communityRating") else "",
+                    str(featured["releaseYear"]) if featured.get("releaseYear") else "",
+                    featured.get("codecBadge") or "",
+                    ", ".join((featured.get("genres") or [])[:2]),
+                ) if x]
+            )
+            if meta_txt:
+                tk.Label(hero, text=meta_txt, bg=SURFACE, fg=GOLD, font=("Sans", 9, "bold")).pack(anchor="w", pady=(0, 4))
+            desc_txt = featured.get("overview") or "Ready for instant playback in native player or Obsidian Web Theater."
+        else:
+            desc_txt = "Add your Movies, TV Shows, Games, or Music folders to populate posters and stream to Android."
+        tk.Label(hero, text=desc_txt[:220], bg=SURFACE, fg=MUTED, wraplength=560, justify="left", font=("Sans", 9.5)).pack(anchor="w", pady=(2, 12))
+
+        btns = tk.Frame(hero, bg=SURFACE)
+        btns.pack(anchor="w")
+        if featured:
+            PillButton(btns, text="▶  Play Featured", command=lambda it=featured: play_item(it), bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=136, height=34, radius=17).pack(side=tk.LEFT, padx=(0, 8))
+            PillButton(btns, text="More Info", command=lambda it=featured: open_fix_metadata_dialog(it), bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, border_color=BORDER, width=104, height=34, radius=17).pack(side=tk.LEFT, padx=(0, 8))
+        else:
+            PillButton(btns, text="+ Add Media Folder", command=add_folder_via_dialog, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=152, height=34, radius=17).pack(side=tk.LEFT, padx=(0, 8))
+        PillButton(btns, text="Open Web Studio", command=open_browser_theater, bg_color=SURFACE_ALT, fg_color=CYAN, parent_bg=SURFACE, border_color=BORDER, width=136, height=34, radius=17).pack(side=tk.LEFT)
+
+        # Compact Pair Android QR Card on right
+        qr_card = tk.Frame(top_row, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=16, pady=12)
+        qr_card.pack(side=tk.RIGHT, fill=tk.Y)
+        tk.Label(qr_card, text="PAIR ANDROID QR", bg=SURFACE, fg=MUTED, font=("Sans", 8, "bold")).pack()
+        qr_canvas = tk.Canvas(qr_card, width=132, height=132, bg="#FFFFFF", highlightthickness=1, highlightbackground=BORDER)
+        qr_canvas.pack(pady=6)
+        draw_qr_on_canvas(qr_canvas, current_pair_uri())
+
+        code = store.quick_code
+        lbl_code = tk.Label(qr_card, text=f"{code[:3]} {code[3:]}", bg=SURFACE, fg=GREEN, font=("Monospace", 15, "bold"))
+        lbl_code.pack()
+
+        def do_new_code() -> None:
+            new_c = store.refresh_quick_code()
+            lbl_code.configure(text=f"{new_c[:3]} {new_c[3:]}")
+            draw_qr_on_canvas(qr_canvas, current_pair_uri())
+
+        PillButton(qr_card, text="New Code", command=do_new_code, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, border_color=BORDER, width=116, height=26, radius=13).pack(pady=(6, 0))
+
+        # Quick Category Pills Strip
+        chip_row = tk.Frame(content, bg=BG)
+        chip_row.pack(fill=tk.X, pady=(0, 12))
+        for tab_k, label_txt, cnt_val in (
+            ("movies", "Movies", movies_cnt),
+            ("tv", "TV Shows", tv_cnt),
+            ("games", "Games", games_cnt),
+            ("music", "Music", music_cnt),
+        ):
+            PillButton(
+                chip_row,
+                text=f"{label_txt}  ({cnt_val})",
+                command=lambda tk_name=tab_k: switch_tab(tk_name),
+                bg_color=SURFACE_CARD,
+                fg_color=TEXT,
+                parent_bg=BG,
+                border_color=BORDER,
+                width=126,
+                height=30,
+                radius=15,
+            ).pack(side=tk.LEFT, padx=(0, 8))
+
+        tk.Label(content, text="Continue Watching & Recently Added", bg=BG, fg=TEXT, font=("Sans", 13, "bold")).pack(
+            anchor="w", pady=(0, 8)
+        )
+        render_cinema_cards((in_prog + recent)[:24], accent=CYAN)
 
     def render_category(title: str, predicate: Callable[[dict], bool], accent: str = CYAN) -> None:
         clear_content()
-        hdr = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=accent)
-        hdr.pack(fill=tk.X, pady=(0, 10))
-        add_accent_strip(hdr, accent, height=3)
-        tk.Label(hdr, text=title, bg=SURFACE, fg=accent, font=("Sans", 15, "bold"), padx=14, pady=8).pack(anchor="w")
         items = [x for x in store.get_public_items() if predicate(x)]
-        render_media_listbox(items, accent=accent)
+        hdr = tk.Frame(content, bg=BG)
+        hdr.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(hdr, text=f"{title}  ({len(items)})", bg=BG, fg=TEXT, font=("Sans", 16, "bold")).pack(side=tk.LEFT)
+        render_cinema_cards(items, accent=accent)
 
     def add_folder_via_dialog() -> None:
         chosen = filedialog.askdirectory(title="Select Movies, TV Shows, or Music folder")
@@ -1506,67 +1682,223 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     def render_folders_tab() -> None:
         clear_content()
-        tk.Label(content, text="Folders, Host & Private Metadata Settings", bg=BG, fg=CORAL, font=("Sans", 15, "bold")).pack(
+        hdr_row = tk.Frame(content, bg=BG)
+        hdr_row.pack(fill=tk.X, pady=(0, 12))
+        tk.Label(hdr_row, text="Folders & Android Pairing", bg=BG, fg=TEXT, font=("Sans", 16, "bold")).pack(side=tk.LEFT)
+        PillButton(
+            hdr_row,
+            text="Open Settings (HTTPS, Updates)",
+            command=lambda: switch_tab("settings"),
+            bg_color=SURFACE_ALT,
+            fg_color=CYAN,
+            parent_bg=BG,
+            border_color=BORDER,
+            width=220,
+            height=32,
+            radius=16,
+        ).pack(side=tk.RIGHT)
+
+        fld_box = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        fld_box.pack(fill=tk.BOTH, expand=True)
+
+        lb_folders = tk.Listbox(fld_box, bg=SURFACE, fg=TEXT, selectbackground=SURFACE_ALT, selectforeground=CYAN, relief=tk.FLAT, font=("Sans", 10))
+        lb_folders.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=12, pady=12)
+        for f in store.folders:
+            lb_folders.insert(tk.END, f)
+
+        fld_btns = tk.Frame(fld_box, bg=SURFACE, padx=14, pady=14)
+        fld_btns.pack(side=tk.RIGHT, fill=tk.Y)
+        PillButton(fld_btns, text="+ Add Folder", command=add_folder_via_dialog, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=148, height=34, radius=17).pack(pady=(0, 8))
+        PillButton(
+            fld_btns,
+            text="Remove Selected",
+            command=lambda: (
+                lb_folders.curselection()
+                and (store.remove_folder(store.folders[lb_folders.curselection()[0]]), refresh_current_tab())
+            ),
+            bg_color=SURFACE_ALT,
+            fg_color=CORAL,
+            parent_bg=SURFACE,
+            border_color=BORDER,
+            width=148,
+            height=34,
+            radius=17,
+        ).pack(pady=(0, 8))
+        PillButton(fld_btns, text="Rescan Library", command=lambda: (store.scan_library(), refresh_current_tab()), bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, border_color=BORDER, width=148, height=34, radius=17).pack()
+
+    def render_settings_tab() -> None:
+        clear_content()
+        tk.Label(content, text="Desktop App & Server Settings", bg=BG, fg=TEXT, font=("Sans", 16, "bold")).pack(
             anchor="w", pady=(0, 10)
         )
 
-        cfg_shell = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=CYAN)
-        cfg_shell.pack(fill=tk.X, pady=(0, 10))
-        add_accent_strip(cfg_shell, CYAN, height=3)
-        cfg = tk.Frame(cfg_shell, bg=SURFACE, padx=16, pady=12)
-        cfg.pack(fill=tk.X)
+        canvas = tk.Canvas(content, bg=BG, highlightthickness=0, bd=0)
+        sb_set = tk.Scrollbar(content, orient="vertical", command=canvas.yview)
+        scroll_inner = tk.Frame(canvas, bg=BG)
+        scroll_inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win_id = canvas.create_window((0, 0), window=scroll_inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
+        canvas.configure(yscrollcommand=sb_set.set)
+        sb_set.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        tk.Label(cfg, text="Host Display Name:", bg=SURFACE, fg=MUTED).grid(row=0, column=0, sticky="w", padx=(0, 8))
-        tk.Entry(cfg, textvariable=state_ui["server_name"], bg=SURFACE_ALT, fg=TEXT, width=24, relief=tk.FLAT).grid(
-            row=0, column=1, padx=(0, 14), ipady=4
-        )
-        pin_label = "New PIN (active):" if store.pin else "Pairing PIN (optional):"
-        tk.Label(cfg, text=pin_label, bg=SURFACE, fg=MUTED).grid(row=0, column=2, sticky="w", padx=(0, 8))
-        tk.Entry(cfg, textvariable=state_ui["pin"], show="*", bg=SURFACE_ALT, fg=TEXT, width=14, relief=tk.FLAT).grid(
-            row=0, column=3, padx=(0, 12), ipady=4
-        )
+        # Card 1: HTTPS / TLS Encryption
+        https_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        https_shell.pack(fill=tk.X, pady=(0, 12))
+        https_cfg = tk.Frame(https_shell, bg=SURFACE, padx=18, pady=14)
+        https_cfg.pack(fill=tk.X)
 
-        def save_cfg() -> None:
-            with store.lock:
-                if state_ui["server_name"].get().strip():
-                    store.server_name = state_ui["server_name"].get().strip()
-                new_pin = state_ui["pin"].get().strip()
-                if new_pin:
-                    store.pin = new_pin
-                    state_ui["pin"].set("")
-                store._save_state()
-            messagebox.showinfo("LootStream Host", "Saved host settings.")
+        tls_status = "HTTPS ACTIVE" if getattr(store, "https_active", False) else ("HTTPS Configured (restart required)" if store.use_https else "HTTP Mode")
+        tk.Label(
+            https_cfg,
+            text=f"HTTPS / TLS Encryption   ·   {tls_status}",
+            bg=SURFACE,
+            fg=GREEN if getattr(store, "https_active", False) else CYAN,
+            font=("Sans", 10.5, "bold"),
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
+
+        tk.Checkbutton(
+            https_cfg,
+            text="Enable HTTPS (TLS) for LootStream server & Web Theater",
+            variable=state_ui["use_https"],
+            bg=SURFACE,
+            fg=TEXT,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 6))
+
+        tk.Label(https_cfg, text="Cert (.pem):", bg=SURFACE, fg=MUTED).grid(row=2, column=0, sticky="w", padx=(0, 6))
+        tk.Entry(https_cfg, textvariable=state_ui["https_cert_path"], bg=SURFACE_ALT, fg=TEXT, width=32, relief=tk.FLAT).grid(row=2, column=1, padx=(0, 12), ipady=4)
+        tk.Label(https_cfg, text="Key (.pem):", bg=SURFACE, fg=MUTED).grid(row=2, column=2, sticky="w", padx=(0, 6))
+        tk.Entry(https_cfg, textvariable=state_ui["https_key_path"], bg=SURFACE_ALT, fg=TEXT, width=32, relief=tk.FLAT).grid(row=2, column=3, ipady=4)
+
+        def generate_tls_cert_action() -> None:
+            ok_c, c_out, k_out, msg_c = ensure_self_signed_tls_cert(
+                store.state_path,
+                state_ui["https_cert_path"].get().strip(),
+                state_ui["https_key_path"].get().strip(),
+                force_regenerate=True,
+            )
+            if ok_c:
+                state_ui["https_cert_path"].set(c_out)
+                state_ui["https_key_path"].set(k_out)
+                state_ui["use_https"].set(True)
+            messagebox.showinfo("LootStream HTTPS", msg_c)
             refresh_current_tab()
 
+        def save_all_settings_action(restart_if_needed: bool = False) -> None:
+            raw_port = state_ui["port"].get().strip()
+            port_val = int(raw_port) if raw_port.isdigit() else None
+            res_u = store.update_config(
+                server_name=state_ui["server_name"].get().strip(),
+                pin=state_ui["pin"].get().strip(),
+                port=port_val,
+                use_https=bool(state_ui["use_https"].get()),
+                https_cert_path=state_ui["https_cert_path"].get().strip(),
+                https_key_path=state_ui["https_key_path"].get().strip(),
+                udp_discovery_enabled=bool(state_ui["udp_discovery"].get()),
+                auto_web_fallback=bool(state_ui["auto_web_fallback"].get()),
+                prefer_web_player=bool(state_ui["prefer_web_player"].get()),
+            )
+            state_ui["pin"].set("")
+            if restart_if_needed and res_u.get("restartRequired") and getattr(store, "_relaunch_callback", None):
+                messagebox.showinfo("LootStream Settings", "Restarting LootStream with new HTTPS / Port settings...")
+                store._relaunch_callback()
+                return
+            msg = res_u.get("message") or "Saved settings."
+            if res_u.get("restartRequired"):
+                msg += "\nClick 'Save & Apply Restart' or relaunch to bind the updated port/HTTPS scheme."
+            messagebox.showinfo("LootStream Settings", msg)
+            refresh_current_tab()
+
+        tls_btns = tk.Frame(https_cfg, bg=SURFACE)
+        tls_btns.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        PillButton(tls_btns, text="Generate Self-Signed Cert", command=generate_tls_cert_action, bg_color=SURFACE_ALT, fg_color=GREEN, parent_bg=SURFACE, border_color=BORDER, width=188, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 8))
+        PillButton(tls_btns, text="Save & Apply Restart", command=lambda: save_all_settings_action(True), bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=164, height=30, radius=15).pack(side=tk.LEFT)
+
+        # Card 2: Server, Port, PIN & Discovery
+        cfg_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        cfg_shell.pack(fill=tk.X, pady=(0, 12))
+        cfg = tk.Frame(cfg_shell, bg=SURFACE, padx=18, pady=14)
+        cfg.pack(fill=tk.X)
+
+        tk.Label(cfg, text="Host Name:", bg=SURFACE, fg=MUTED).grid(row=0, column=0, sticky="w", padx=(0, 6))
+        tk.Entry(cfg, textvariable=state_ui["server_name"], bg=SURFACE_ALT, fg=TEXT, width=22, relief=tk.FLAT).grid(row=0, column=1, padx=(0, 12), ipady=4)
+        tk.Label(cfg, text="Port:", bg=SURFACE, fg=MUTED).grid(row=0, column=2, sticky="w", padx=(0, 6))
+        tk.Entry(cfg, textvariable=state_ui["port"], bg=SURFACE_ALT, fg=TEXT, width=8, relief=tk.FLAT).grid(row=0, column=3, padx=(0, 12), ipady=4)
+        pin_label = "New PIN (active):" if store.pin else "Pairing PIN (opt.):"
+        tk.Label(cfg, text=pin_label, bg=SURFACE, fg=MUTED).grid(row=0, column=4, sticky="w", padx=(0, 6))
+        tk.Entry(cfg, textvariable=state_ui["pin"], show="*", bg=SURFACE_ALT, fg=TEXT, width=14, relief=tk.FLAT).grid(row=0, column=5, padx=(0, 10), ipady=4)
+
         def clear_pin_cfg() -> None:
-            with store.lock:
-                store.pin = ""
-                store._save_state()
+            store.update_config(clear_pin=True)
             state_ui["pin"].set("")
             messagebox.showinfo("LootStream Host", "Cleared manual pairing PIN.")
             refresh_current_tab()
 
-        PillButton(cfg, text="Save Settings", command=save_cfg, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=118, height=30, radius=15).grid(row=0, column=4, padx=(0, 6))
-        if store.pin:
-            PillButton(cfg, text="Clear PIN", command=clear_pin_cfg, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, width=96, height=30, radius=15).grid(row=0, column=5)
+        tk.Checkbutton(
+            cfg,
+            text="Enable UDP LAN discovery beacon (port 8766)",
+            variable=state_ui["udp_discovery"],
+            bg=SURFACE,
+            fg=TEXT,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
-        # Private TMDb & OMDb Keys Card
+        srv_btns = tk.Frame(cfg, bg=SURFACE)
+        srv_btns.grid(row=1, column=4, columnspan=2, sticky="e", pady=(8, 0))
+        PillButton(srv_btns, text="Save Settings", command=lambda: save_all_settings_action(False), bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=118, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 6))
+        if store.pin:
+            PillButton(srv_btns, text="Clear PIN", command=clear_pin_cfg, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, border_color=BORDER, width=96, height=30, radius=15).pack(side=tk.LEFT)
+
+        # Card 3: Playback & Website Player Preferences
+        pb_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        pb_shell.pack(fill=tk.X, pady=(0, 12))
+        pb_cfg = tk.Frame(pb_shell, bg=SURFACE, padx=18, pady=14)
+        pb_cfg.pack(fill=tk.X)
+        tk.Label(pb_cfg, text="Playback & Website Player Preferences", bg=SURFACE, fg=TEXT, font=("Sans", 10.5, "bold")).pack(anchor="w", pady=(0, 6))
+        tk.Checkbutton(
+            pb_cfg,
+            text="Prefer embedded website HTML5 player",
+            variable=state_ui["prefer_web_player"],
+            command=lambda: store.update_config(prefer_web_player=bool(state_ui["prefer_web_player"].get())),
+            bg=SURFACE,
+            fg=TEXT,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).pack(anchor="w")
+        tk.Checkbutton(
+            pb_cfg,
+            text="Automatically open website player when native codec/video display fails",
+            variable=state_ui["auto_web_fallback"],
+            command=lambda: store.update_config(auto_web_fallback=bool(state_ui["auto_web_fallback"].get())),
+            bg=SURFACE,
+            fg=TEXT,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).pack(anchor="w")
+
+        # Card 4: Private TMDb & OMDb Keys
         tmdb_set, omdb_set = store.get_metadata_provider_status()
-        meta_shell = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=PURPLE)
-        meta_shell.pack(fill=tk.X, pady=(0, 10))
-        add_accent_strip(meta_shell, PURPLE, height=3)
-        meta_cfg = tk.Frame(meta_shell, bg=SURFACE, padx=16, pady=12)
+        meta_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        meta_shell.pack(fill=tk.X, pady=(0, 12))
+        meta_cfg = tk.Frame(meta_shell, bg=SURFACE, padx=18, pady=14)
         meta_cfg.pack(fill=tk.X)
         tk.Label(
             meta_cfg,
-            text=f"Metadata Providers — IMDb (Built-in Active)  |  TMDb: {'Configured' if tmdb_set else 'Optional'}  |  OMDb: {'Configured' if omdb_set else 'Optional'}",
+            text=f"Metadata Providers · IMDb Active | TMDb: {'Configured' if tmdb_set else 'Optional'} | OMDb: {'Configured' if omdb_set else 'Optional'}",
             bg=SURFACE,
             fg=PURPLE,
-            font=("Sans", 9, "bold"),
+            font=("Sans", 10, "bold"),
         ).grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 8))
 
         tk.Label(meta_cfg, text="TMDb API Key:", bg=SURFACE, fg=MUTED).grid(row=1, column=0, sticky="w", padx=(0, 6))
-        tk.Entry(meta_cfg, textvariable=state_ui["tmdb_key"], show="•", bg=SURFACE_ALT, fg=TEXT, width=24, relief=tk.FLAT).grid(row=1, column=1, padx=(0, 14), ipady=4)
+        tk.Entry(meta_cfg, textvariable=state_ui["tmdb_key"], show="•", bg=SURFACE_ALT, fg=TEXT, width=22, relief=tk.FLAT).grid(row=1, column=1, padx=(0, 14), ipady=4)
         tk.Label(meta_cfg, text="OMDb API Key:", bg=SURFACE, fg=MUTED).grid(row=1, column=2, sticky="w", padx=(0, 6))
         tk.Entry(meta_cfg, textvariable=state_ui["omdb_key"], show="•", bg=SURFACE_ALT, fg=TEXT, width=20, relief=tk.FLAT).grid(row=1, column=3, padx=(0, 14), ipady=4)
 
@@ -1595,22 +1927,21 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
         btn_meta_row = tk.Frame(meta_cfg, bg=SURFACE)
         btn_meta_row.grid(row=1, column=4, sticky="w")
-        PillButton(btn_meta_row, text="Save Keys", command=save_keys_action, bg_color=GREEN, fg_color=BG, parent_bg=SURFACE, border_color=GREEN, width=96, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 6))
-        PillButton(btn_meta_row, text="Clear Keys", command=clear_keys_action, bg_color=SURFACE_ALT, fg_color=CORAL, parent_bg=SURFACE, border_color=CORAL, width=92, height=30, radius=15).pack(side=tk.LEFT)
+        PillButton(btn_meta_row, text="Save Keys", command=save_keys_action, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=92, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 6))
+        PillButton(btn_meta_row, text="Clear", command=clear_keys_action, bg_color=SURFACE_ALT, fg_color=CORAL, parent_bg=SURFACE, border_color=BORDER, width=74, height=30, radius=15).pack(side=tk.LEFT)
 
-        # GitHub Auto-Updater Card
+        # Card 5: GitHub Auto-Updater
         upd_info = store.get_update_status()
-        upd_shell = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=GREEN)
-        upd_shell.pack(fill=tk.X, pady=(0, 10))
-        add_accent_strip(upd_shell, GREEN, height=3)
-        upd_cfg = tk.Frame(upd_shell, bg=SURFACE, padx=16, pady=12)
+        upd_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        upd_shell.pack(fill=tk.X, pady=(0, 12))
+        upd_cfg = tk.Frame(upd_shell, bg=SURFACE, padx=18, pady=14)
         upd_cfg.pack(fill=tk.X)
         tk.Label(
             upd_cfg,
-            text=f"App Updates (GitHub Releases)   —   Installed v{upd_info.get('currentVersion', '1.1.0')} ({upd_info.get('installKind', 'run')})",
+            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '1.2.0')} ({upd_info.get('installKind', 'run')})",
             bg=SURFACE,
             fg=GREEN if not upd_info.get("updateAvailable") else GOLD,
-            font=("Sans", 9, "bold"),
+            font=("Sans", 10, "bold"),
         ).pack(anchor="w")
         tk.Label(
             upd_cfg,
@@ -1654,51 +1985,21 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             bg_color=SURFACE_ALT,
             fg_color=TEXT,
             parent_bg=SURFACE,
+            border_color=BORDER,
             width=118,
             height=30,
             radius=15,
         ).pack(side=tk.LEFT)
 
-        tk.Label(content, text="Shared Media Folders", bg=BG, fg=GOLD, font=("Sans", 11, "bold")).pack(
-            anchor="w", pady=(2, 6)
-        )
-        fld_box = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=GOLD)
-        fld_box.pack(fill=tk.BOTH, expand=True)
-        add_accent_strip(fld_box, GOLD, height=3)
-
-        lb_folders = tk.Listbox(fld_box, bg=SURFACE, fg=TEXT, selectbackground="#1E3A5F", relief=tk.FLAT, font=("Sans", 10))
-        lb_folders.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8, pady=8)
-        for f in store.folders:
-            lb_folders.insert(tk.END, f)
-
-        fld_btns = tk.Frame(fld_box, bg=SURFACE, padx=12, pady=10)
-        fld_btns.pack(side=tk.RIGHT, fill=tk.Y)
-        PillButton(fld_btns, text="+ Add Folder", command=add_folder_via_dialog, bg_color=GREEN, fg_color=BG, parent_bg=SURFACE, border_color=GREEN, width=148, height=34, radius=17).pack(pady=(0, 8))
-        PillButton(
-            fld_btns,
-            text="Remove Selected",
-            command=lambda: (
-                lb_folders.curselection()
-                and (store.remove_folder(store.folders[lb_folders.curselection()[0]]), refresh_current_tab())
-            ),
-            bg_color=SURFACE_ALT,
-            fg_color="#F87171",
-            parent_bg=SURFACE,
-            border_color=CORAL,
-            width=148,
-            height=34,
-            radius=17,
-        ).pack(pady=(0, 8))
-        PillButton(fld_btns, text="Rescan Library", command=lambda: (store.scan_library(), refresh_current_tab()), bg_color=SURFACE_ALT, fg_color=PURPLE, parent_bg=SURFACE, border_color=PURPLE, width=148, height=34, radius=17).pack()
-
     nav_buttons: Dict[str, PillButton] = {}
     nav_accents: Dict[str, Tuple[str, str]] = {
         "home": (CYAN, SURFACE_TINT_CYAN),
-        "movies": (SKY, "#112844"),
+        "movies": (CYAN, SURFACE_TINT_CYAN),
         "tv": (PURPLE, SURFACE_TINT_PURPLE),
         "games": (GOLD, SURFACE_TINT_GOLD),
         "music": (GREEN, SURFACE_TINT_GREEN),
-        "folders": (CORAL, SURFACE_TINT_CORAL),
+        "folders": (CYAN, SURFACE_TINT_CYAN),
+        "settings": (CYAN, SURFACE_TINT_CYAN),
     }
 
     def render_tv_shows() -> None:
@@ -1717,8 +2018,12 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         for ep in all_eps:
             sname = (ep.get("seriesName") or ep.get("subtitle") or ep.get("title") or "TV Series").strip()
             skey = sname.lower()
-            grp = groups.setdefault(skey, {"title": sname, "seasons": {}, "items": []})
+            grp = groups.setdefault(skey, {"title": sname, "seasons": {}, "items": [], "rating": None, "year": None})
             grp["items"].append(ep)
+            if not grp["rating"] and ep.get("communityRating"):
+                grp["rating"] = ep.get("communityRating")
+            if not grp["year"] and ep.get("releaseYear"):
+                grp["year"] = ep.get("releaseYear")
             snum = ep.get("seasonNumber") if ep.get("seasonNumber") is not None else 1
             grp["seasons"].setdefault(int(snum), []).append(ep)
 
@@ -1731,90 +2036,110 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 cur_s = seasons_sorted[0]
                 state_ui["selected_season"] = cur_s
 
-            hdr_shell = tk.Frame(content, bg=SURFACE_TINT_PURPLE, highlightthickness=1, highlightbackground=PURPLE)
-            hdr_shell.pack(fill=tk.X, pady=(0, 8))
-            add_accent_strip(hdr_shell, PURPLE, height=3)
-            hdr_row = tk.Frame(hdr_shell, bg=SURFACE_TINT_PURPLE, padx=12, pady=10)
-            hdr_row.pack(fill=tk.X)
+            hdr_row = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=16, pady=12)
+            hdr_row.pack(fill=tk.X, pady=(0, 10))
             PillButton(
                 hdr_row,
                 text="← All Shows",
                 command=lambda: (state_ui.update({"selected_show": None, "selected_season": None}), render_tv_shows()),
                 bg_color=SURFACE_ALT,
-                fg_color=CYAN,
-                parent_bg=SURFACE_TINT_PURPLE,
-                border_color=CYAN,
-                width=116,
+                fg_color=TEXT,
+                parent_bg=SURFACE,
+                border_color=BORDER,
+                width=112,
                 height=30,
                 radius=15,
-            ).pack(side=tk.LEFT, padx=(0, 12))
-            tk.Label(hdr_row, text=f"{grp['title']} — Season {cur_s}", bg=SURFACE_TINT_PURPLE, fg="#E9D5FF", font=("Sans", 15, "bold")).pack(
-                side=tk.LEFT
-            )
+            ).pack(side=tk.LEFT, padx=(0, 14))
+            tk.Label(hdr_row, text=f"{grp['title']}  ·  Season {cur_s}", bg=SURFACE, fg=TEXT, font=("Sans", 15, "bold")).pack(side=tk.LEFT)
 
             s_bar = tk.Frame(content, bg=BG)
-            s_bar.pack(fill=tk.X, pady=(0, 8))
+            s_bar.pack(fill=tk.X, pady=(0, 10))
             for snum in seasons_sorted:
                 is_act = snum == cur_s
                 PillButton(
                     s_bar,
                     text=f"Season {snum} ({len(grp['seasons'][snum])})",
                     command=lambda sn=snum: (state_ui.update({"selected_season": sn}), render_tv_shows()),
-                    bg_color=PURPLE if is_act else SURFACE_ALT,
-                    fg_color=TEXT,
+                    bg_color=TEXT if is_act else SURFACE_CARD,
+                    fg_color=BG if is_act else MUTED,
                     parent_bg=BG,
-                    border_color=PURPLE if is_act else BORDER,
+                    border_color=TEXT if is_act else BORDER,
                     width=118,
                     height=30,
                     radius=15,
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
             eps_in_s = sorted(grp["seasons"][cur_s], key=lambda e: (e.get("episodeNumber") or 0, e.get("title") or ""))
-            render_media_listbox(eps_in_s, accent=PURPLE)
+            render_cinema_cards(eps_in_s, accent=PURPLE)
             return
 
-        tv_hdr = tk.Frame(content, bg=SURFACE_TINT_PURPLE, highlightthickness=1, highlightbackground=PURPLE)
-        tv_hdr.pack(fill=tk.X, pady=(0, 10))
-        add_accent_strip(tv_hdr, PURPLE, height=3)
-        tk.Label(tv_hdr, text=f"TV Shows ({len(groups)}) — Pick a Show to browse Seasons & Episodes", bg=SURFACE_TINT_PURPLE, fg="#E9D5FF", font=("Sans", 14, "bold"), padx=14, pady=8).pack(
-            anchor="w"
-        )
+        hdr = tk.Frame(content, bg=BG)
+        hdr.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(hdr, text=f"TV Shows  ({len(groups)} series · {len(all_eps)} episodes)", bg=BG, fg=TEXT, font=("Sans", 16, "bold")).pack(side=tk.LEFT)
+
         if not groups:
-            tk.Label(content, text="No TV shows found yet.", bg=BG, fg=MUTED, font=("Sans", 10)).pack(anchor="w", pady=16)
+            empty_tv = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=24, pady=36)
+            empty_tv.pack(fill=tk.X)
+            tk.Label(empty_tv, text="No TV shows found yet.", bg=SURFACE, fg=MUTED, font=("Sans", 10)).pack()
             return
-        shows_wrap = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=PURPLE)
-        shows_wrap.pack(fill=tk.BOTH, expand=True)
-        lb_shows = tk.Listbox(shows_wrap, bg=SURFACE, fg=TEXT, selectbackground="#322359", selectforeground="#E9D5FF", font=("Sans", 11, "bold"), relief=tk.FLAT)
-        lb_shows.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-        ordered_keys = sorted(groups.keys(), key=lambda k: groups[k]["title"].lower())
-        for k in ordered_keys:
-            g = groups[k]
-            lb_shows.insert(tk.END, f"📺  {g['title']}   —   {len(g['seasons'])} Seasons • {len(g['items'])} Episodes")
 
-        def open_selected_show(_e=None) -> None:
-            sel = lb_shows.curselection()
-            if not sel:
-                return
-            k = ordered_keys[sel[0]]
+        shows_canvas = tk.Canvas(content, bg=BG, highlightthickness=0, bd=0)
+        sb_tv = tk.Scrollbar(content, orient="vertical", command=shows_canvas.yview)
+        shows_inner = tk.Frame(shows_canvas, bg=BG)
+        shows_canvas.configure(yscrollcommand=sb_tv.set)
+        sb_tv.pack(side=tk.RIGHT, fill=tk.Y)
+        shows_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        shows_canvas.create_window((0, 0), window=shows_inner, anchor="nw")
+
+        ordered_keys = sorted(groups.keys(), key=lambda k: groups[k]["title"].lower())
+        show_cards: List[tk.Canvas] = []
+
+        def open_show_key(k: str) -> None:
             state_ui["selected_show"] = k
             state_ui["selected_season"] = sorted(groups[k]["seasons"].keys())[0]
             render_tv_shows()
 
-        lb_shows.bind("<Double-Button-1>", open_selected_show)
-        PillButton(content, text="Open Show Seasons", command=open_selected_show, bg_color=PURPLE, fg_color=TEXT, parent_bg=BG, border_color=PURPLE, width=165, height=34, radius=17).pack(anchor="w", pady=(8, 0))
+        for k in ordered_keys:
+            g = groups[k]
+            s_cnt = len(g["seasons"])
+            e_cnt = len(g["items"])
+            cw = draw_cinema_card_canvas(
+                shows_inner,
+                title=g["title"],
+                subtitle=f"{g.get('year') or ''} · {e_cnt} Episodes".strip(" ·"),
+                badge_right=f"{s_cnt} {'Season' if s_cnt == 1 else 'Seasons'}",
+                rating=g.get("rating"),
+                media_kind="SERIES",
+                accent=PURPLE,
+                on_click=lambda sk=k: open_show_key(sk),
+                on_double_click=lambda sk=k: open_show_key(sk),
+            )
+            show_cards.append(cw)
+
+        def layout_show_grid(w_px: int) -> None:
+            cols = max(3, (max(480, w_px) - 16) // 180)
+            for idx, cw in enumerate(show_cards):
+                r, c = divmod(idx, cols)
+                cw.grid(row=r, column=c, padx=(0, 14), pady=(0, 16), sticky="nw")
+            shows_inner.update_idletasks()
+            shows_canvas.configure(scrollregion=shows_canvas.bbox("all"))
+
+        shows_canvas.bind("<Configure>", lambda e: layout_show_grid(e.width))
+        shows_inner.bind("<Configure>", lambda _e: shows_canvas.configure(scrollregion=shows_canvas.bbox("all")))
+        layout_show_grid(content.winfo_width() or 920)
 
     def refresh_current_tab(*_args) -> None:
         tab = state_ui["tab"]
         for key, btn in nav_buttons.items():
             accent_c, tint_c = nav_accents.get(key, (CYAN, SURFACE_TINT_CYAN))
             if key == tab:
-                btn.set_style(bg_color=tint_c, fg_color=accent_c, border_color=accent_c)
+                btn.set_style(bg_color=tint_c, fg_color=TEXT, border_color=accent_c)
             else:
-                btn.set_style(bg_color=SURFACE, fg_color=TEXT, border_color=SURFACE)
+                btn.set_style(bg_color=SIDEBAR_BG, fg_color=MUTED, border_color=SIDEBAR_BG)
         if tab == "home":
             render_home()
         elif tab == "movies":
-            render_category("Movies", lambda x: x["mediaType"] in ("MOVIE", "VIDEO"), accent=SKY)
+            render_category("Movies", lambda x: x["mediaType"] in ("MOVIE", "VIDEO"), accent=CYAN)
         elif tab == "tv":
             render_tv_shows()
         elif tab == "games":
@@ -1823,43 +2148,78 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             render_category("Music", lambda x: x["mediaType"] == "AUDIO", accent=GREEN)
         elif tab == "folders":
             render_folders_tab()
+        elif tab == "settings":
+            render_settings_tab()
 
     def switch_tab(tab_name: str) -> None:
         if tab_name != state_ui["tab"]:
             state_ui["selected_show"] = None
             state_ui["selected_season"] = None
+            state_ui["selected_item"] = None
         state_ui["tab"] = tab_name
         refresh_current_tab()
 
     state_ui["search"].trace_add("write", refresh_current_tab)
 
-    tk.Label(sidebar, text="NAVIGATION", bg=SURFACE, fg=CYAN, font=("Sans", 8, "bold")).pack(
-        anchor="w", padx=18, pady=(14, 8)
+    tk.Label(sidebar, text="BROWSE", bg=SIDEBAR_BG, fg=SUBTLE, font=("Sans", 8, "bold")).pack(
+        anchor="w", padx=16, pady=(6, 6)
     )
     for key, label in (
-        ("home", "Home & QR Login"),
+        ("home", "Home"),
         ("movies", "Movies"),
         ("tv", "TV Shows"),
         ("games", "Games"),
         ("music", "Music"),
-        ("folders", "Folders & Server"),
     ):
         btn = PillButton(
             sidebar,
             text=label,
             command=lambda k=key: switch_tab(k),
-            bg_color=SURFACE,
-            fg_color=TEXT,
-            parent_bg=SURFACE,
-            border_color=SURFACE,
-            width=196,
-            height=40,
-            radius=20,
+            bg_color=SIDEBAR_BG,
+            fg_color=MUTED,
+            parent_bg=SIDEBAR_BG,
+            border_color=SIDEBAR_BG,
+            width=204,
+            height=36,
+            radius=12,
             anchor="w",
             font=("Sans", 10, "bold"),
         )
-        btn.pack(padx=14, pady=3)
+        btn.pack(padx=14, pady=2)
         nav_buttons[key] = btn
+
+    tk.Label(sidebar, text="SERVER", bg=SIDEBAR_BG, fg=SUBTLE, font=("Sans", 8, "bold")).pack(
+        anchor="w", padx=16, pady=(14, 6)
+    )
+    for key, label in (
+        ("folders", "Folders & Pairing"),
+        ("settings", "Settings"),
+    ):
+        btn = PillButton(
+            sidebar,
+            text=label,
+            command=lambda k=key: switch_tab(k),
+            bg_color=SIDEBAR_BG,
+            fg_color=MUTED,
+            parent_bg=SIDEBAR_BG,
+            border_color=SIDEBAR_BG,
+            width=204,
+            height=36,
+            radius=12,
+            anchor="w",
+            font=("Sans", 10, "bold"),
+        )
+        btn.pack(padx=14, pady=2)
+        nav_buttons[key] = btn
+
+    # Sidebar Android Quick Connect Card
+    side_pair = tk.Frame(sidebar, bg=SURFACE_CARD, highlightthickness=1, highlightbackground=BORDER, padx=12, pady=10)
+    side_pair.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=14)
+    tk.Label(side_pair, text="ANDROID WI-FI CODE", bg=SURFACE_CARD, fg=SUBTLE, font=("Sans", 7.5, "bold")).pack(anchor="w")
+    sb_code_str = store.quick_code
+    lbl_sb_code = tk.Label(side_pair, text=f"{sb_code_str[:3]} {sb_code_str[3:]}", bg=SURFACE_CARD, fg=GREEN, font=("Monospace", 15, "bold"))
+    lbl_sb_code.pack(anchor="w", pady=(2, 2))
+    tk.Label(side_pair, text=lan_primary, bg=SURFACE_CARD, fg=MUTED, font=("Monospace", 7.5)).pack(anchor="w")
 
     refresh_current_tab()
     refresh_update_ui()

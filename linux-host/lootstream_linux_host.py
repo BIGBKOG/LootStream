@@ -21,6 +21,7 @@ import secrets
 import shutil
 import socket
 import socketserver
+import ssl
 import struct
 import subprocess
 import sys
@@ -35,7 +36,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
 UPDATE_CHECK_INTERVAL_SEC = 60
 DISCOVERY_PORT = 8766
@@ -95,6 +96,98 @@ def get_lan_ipv4_addresses() -> List[str]:
         pass
 
     return ips or ["127.0.0.1"]
+
+
+def _default_tls_paths(state_path: Optional[str]) -> Tuple[str, str]:
+    base_dir = os.path.dirname(state_path) if state_path else os.path.join(
+        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        "lootstream-host",
+    )
+    certs_dir = os.path.join(base_dir, "certs")
+    return os.path.join(certs_dir, "lootstream-cert.pem"), os.path.join(certs_dir, "lootstream-key.pem")
+
+
+def ensure_self_signed_tls_cert(
+    state_path: Optional[str],
+    cert_path: str = "",
+    key_path: str = "",
+    force_regenerate: bool = False,
+) -> Tuple[bool, str, str, str]:
+    default_cert, default_key = _default_tls_paths(state_path)
+    out_cert = os.path.abspath(os.path.expanduser(cert_path.strip())) if cert_path.strip() else default_cert
+    out_key = os.path.abspath(os.path.expanduser(key_path.strip())) if key_path.strip() else default_key
+
+    if not force_regenerate and os.path.isfile(out_cert) and os.path.isfile(out_key):
+        return True, out_cert, out_key, f"Using existing TLS certificate: {out_cert}"
+
+    if not shutil.which("openssl"):
+        return False, out_cert, out_key, "OpenSSL CLI (openssl) is not installed on this system. Provide custom cert/key PEM paths or install openssl."
+
+    try:
+        os.makedirs(os.path.dirname(out_cert), mode=0o700, exist_ok=True)
+        os.makedirs(os.path.dirname(out_key), mode=0o700, exist_ok=True)
+        lan_ips = get_lan_ipv4_addresses()
+        hostname = socket.gethostname()
+        san_entries = ["DNS:localhost", f"DNS:{hostname}", "IP:127.0.0.1", "IP:::1"]
+        for ip in lan_ips:
+            entry = f"IP:{ip}"
+            if entry not in san_entries:
+                san_entries.append(entry)
+
+        cfg_fd, cfg_path = tempfile.mkstemp(prefix="lootstream_openssl_", suffix=".cnf")
+        try:
+            with os.fdopen(cfg_fd, "w", encoding="utf-8") as cf:
+                cf.write(
+                    "[req]\n"
+                    "default_bits = 2048\n"
+                    "prompt = no\n"
+                    "default_md = sha256\n"
+                    "distinguished_name = dn\n"
+                    "x509_extensions = v3_ext\n"
+                    "[dn]\n"
+                    f"CN = {hostname}\n"
+                    "O = LootStream Host\n"
+                    "[v3_ext]\n"
+                    f"subjectAltName = {','.join(san_entries)}\n"
+                    "basicConstraints = CA:FALSE\n"
+                    "keyUsage = digitalSignature, keyEncipherment\n"
+                    "extendedKeyUsage = serverAuth\n"
+                )
+            proc = subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-days",
+                    "825",
+                    "-keyout",
+                    out_key,
+                    "-out",
+                    out_cert,
+                    "-config",
+                    cfg_path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or "openssl exited with error").strip()
+                return False, out_cert, out_key, f"Failed generating TLS certificate: {err}"
+        finally:
+            try:
+                os.remove(cfg_path)
+            except OSError:
+                pass
+
+        _enforce_owner_only(out_key, is_dir=False)
+        _enforce_owner_only(out_cert, is_dir=False)
+        return True, out_cert, out_key, f"Generated self-signed HTTPS certificate ({out_cert})"
+    except Exception as exc:
+        return False, out_cert, out_key, f"TLS certificate generation failed: {exc}"
 
 
 def probe_duration_ms(file_path: str) -> int:
@@ -551,6 +644,15 @@ class LinuxHostStore:
         self._enrich_thread: Optional[threading.Thread] = None
         self.quick_code: str = f"{secrets.randbelow(1000000):06d}"
 
+        self.use_https: bool = False
+        self.https_active: bool = False
+        self.https_cert_path: str = ""
+        self.https_key_path: str = ""
+        self.https_last_error: str = ""
+        self.udp_discovery_enabled: bool = True
+        self.auto_web_fallback: bool = True
+        self.prefer_web_player: bool = True
+
         self.auto_check_updates: bool = True
         self.last_update_check_at: int = 0
         self.installed_update_stamp: str = ""
@@ -594,6 +696,15 @@ class LinuxHostStore:
 
         self.scan_library()
 
+    def active_scheme(self) -> str:
+        return "https" if self.https_active else "http"
+
+    def resolve_tls_paths(self) -> Tuple[str, str]:
+        default_cert, default_key = _default_tls_paths(self.state_path)
+        c = os.path.abspath(os.path.expanduser(self.https_cert_path.strip())) if self.https_cert_path.strip() else default_cert
+        k = os.path.abspath(os.path.expanduser(self.https_key_path.strip())) if self.https_key_path.strip() else default_key
+        return c, k
+
     def log_event(self, message: str) -> None:
         stamp = time.strftime("%H:%M:%S")
         with self.lock:
@@ -631,6 +742,18 @@ class LinuxHostStore:
             self.last_update_check_at = int(data.get("lastUpdateCheckAt") or 0)
             self.installed_update_stamp = str(data.get("installedUpdateStamp") or "")
             self.dismissed_update_stamp = str(data.get("dismissedUpdateStamp") or "")
+            if isinstance(data.get("port"), int) and 1024 <= data["port"] <= 65535:
+                self.port = int(data["port"])
+            if "useHttps" in data:
+                self.use_https = bool(data.get("useHttps", False))
+            self.https_cert_path = str(data.get("httpsCertPath") or "").strip()
+            self.https_key_path = str(data.get("httpsKeyPath") or "").strip()
+            if "udpDiscoveryEnabled" in data:
+                self.udp_discovery_enabled = bool(data.get("udpDiscoveryEnabled", True))
+            if "autoWebFallback" in data:
+                self.auto_web_fallback = bool(data.get("autoWebFallback", True))
+            if "preferWebPlayer" in data:
+                self.prefer_web_player = bool(data.get("preferWebPlayer", True))
         except Exception:
             pass
 
@@ -647,7 +770,14 @@ class LinuxHostStore:
                     {
                         "serverId": self.server_id,
                         "serverName": self.server_name,
+                        "port": self.port,
                         "pin": self.pin,
+                        "useHttps": self.use_https,
+                        "httpsCertPath": self.https_cert_path,
+                        "httpsKeyPath": self.https_key_path,
+                        "udpDiscoveryEnabled": self.udp_discovery_enabled,
+                        "autoWebFallback": self.auto_web_fallback,
+                        "preferWebPlayer": self.prefer_web_player,
                         "folders": self.folders,
                         "tokens": sorted(self.tokens),
                         "progress": self.progress,
@@ -691,7 +821,17 @@ class LinuxHostStore:
         server_name: Optional[str] = None,
         pin: Optional[str] = None,
         clear_pin: bool = False,
-    ) -> None:
+        port: Optional[int] = None,
+        use_https: Optional[bool] = None,
+        https_cert_path: Optional[str] = None,
+        https_key_path: Optional[str] = None,
+        udp_discovery_enabled: Optional[bool] = None,
+        auto_web_fallback: Optional[bool] = None,
+        prefer_web_player: Optional[bool] = None,
+        auto_check_updates: Optional[bool] = None,
+    ) -> dict:
+        restart_needed = False
+        cert_msg = ""
         with self.lock:
             if server_name is not None and server_name.strip():
                 self.server_name = server_name.strip()
@@ -699,8 +839,60 @@ class LinuxHostStore:
                 self.pin = ""
             elif pin is not None and pin.strip():
                 self.pin = pin.strip()
+            if port is not None and 1024 <= int(port) <= 65535 and int(port) != self.port:
+                self.port = int(port)
+                restart_needed = True
+            if https_cert_path is not None:
+                new_cp = str(https_cert_path).strip()
+                if new_cp != self.https_cert_path:
+                    self.https_cert_path = new_cp
+                    if self.use_https:
+                        restart_needed = True
+            if https_key_path is not None:
+                new_kp = str(https_key_path).strip()
+                if new_kp != self.https_key_path:
+                    self.https_key_path = new_kp
+                    if self.use_https:
+                        restart_needed = True
+            if use_https is not None and bool(use_https) != self.use_https:
+                self.use_https = bool(use_https)
+                restart_needed = True
+            if udp_discovery_enabled is not None:
+                self.udp_discovery_enabled = bool(udp_discovery_enabled)
+            if auto_web_fallback is not None:
+                self.auto_web_fallback = bool(auto_web_fallback)
+            if prefer_web_player is not None:
+                self.prefer_web_player = bool(prefer_web_player)
+            if auto_check_updates is not None:
+                self.auto_check_updates = bool(auto_check_updates)
+                self.update_state["autoCheckUpdates"] = self.auto_check_updates
             self._save_state()
-        self.log_event("Updated host configuration")
+
+        if self.use_https:
+            ok_cert, c_out, k_out, c_msg = ensure_self_signed_tls_cert(
+                self.state_path,
+                self.https_cert_path,
+                self.https_key_path,
+                force_regenerate=False,
+            )
+            cert_msg = c_msg
+            if not ok_cert:
+                with self.lock:
+                    self.use_https = False
+                    self.https_last_error = c_msg
+                    self._save_state()
+                restart_needed = False
+                self.log_event(c_msg)
+                return {"ok": False, "restartRequired": False, "message": c_msg}
+
+        self.log_event("Updated host settings" + (f" ({cert_msg})" if cert_msg else ""))
+        return {
+            "ok": True,
+            "restartRequired": restart_needed,
+            "useHttps": self.use_https,
+            "port": self.port,
+            "message": cert_msg or "Saved host settings.",
+        }
 
     def refresh_quick_code(self) -> str:
         with self.lock:
@@ -1831,7 +2023,7 @@ class LinuxHostStore:
             install_kind = _detect_linux_install_kind()
             preferred_asset = "LootStreamHost-Linux.deb" if install_kind == "deb" else "LootStreamHost-Linux.run"
             fallback_asset = "LootStreamHost-Linux.run" if install_kind == "deb" else "LootStreamHost-Linux.deb"
-            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 1, 0)
+            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 2, 0)
             local_epoch = _local_host_build_epoch()
 
             chosen_rel = None
@@ -2179,6 +2371,8 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "serverName": self.store.server_name,
                         "version": APP_VERSION,
                         "hostPlatform": "Linux",
+                        "port": self.store.port,
+                        "useHttps": self.store.https_active,
                         "requiresPin": bool(self.store.pin),
                         "itemCount": len(self.store.catalog),
                     },
@@ -2304,10 +2498,12 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/host/state":
             items = self.store.build_public_items()
             lan_ips = get_lan_ipv4_addresses()
-            lan_urls = [f"http://{ip}:{self.store.port}" for ip in lan_ips]
-            primary_url = lan_urls[0] if lan_urls else f"http://127.0.0.1:{self.store.port}"
+            scheme = self.store.active_scheme()
+            lan_urls = [f"{scheme}://{ip}:{self.store.port}" for ip in lan_ips]
+            primary_url = lan_urls[0] if lan_urls else f"{scheme}://127.0.0.1:{self.store.port}"
             tmdb_set, omdb_set = self.store.get_metadata_provider_status()
             upd_info = self.store.get_update_status()
+            cert_resolved, key_resolved = self.store.resolve_tls_paths()
             with self.store.lock:
                 quick_code = self.store.quick_code
                 quick_pair_uri = (
@@ -2323,6 +2519,18 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "version": APP_VERSION,
                         "hostPlatform": "Linux",
                         "port": self.store.port,
+                        "scheme": scheme,
+                        "useHttps": self.store.use_https,
+                        "httpsActive": self.store.https_active,
+                        "httpsCertPath": self.store.https_cert_path,
+                        "httpsKeyPath": self.store.https_key_path,
+                        "resolvedCertPath": cert_resolved,
+                        "resolvedKeyPath": key_resolved,
+                        "httpsCertExists": os.path.isfile(cert_resolved) and os.path.isfile(key_resolved),
+                        "httpsLastError": self.store.https_last_error,
+                        "udpDiscoveryEnabled": self.store.udp_discovery_enabled,
+                        "autoWebFallback": self.store.auto_web_fallback,
+                        "preferWebPlayer": self.store.prefer_web_player,
                         "requiresPin": bool(self.store.pin),
                         "metadataProvidersConfigured": True,
                         "imdbEnabled": True,
@@ -2467,20 +2675,53 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "itemCount": len(items)})
             return
 
-        if path == "/api/host/config":
+        if path in ("/api/host/config", "/api/host/settings"):
             payload = self._read_json_body()
-            self.store.update_config(
+            raw_port = payload.get("port")
+            parsed_port = None
+            if raw_port is not None and str(raw_port).strip().isdigit():
+                parsed_port = int(str(raw_port).strip())
+            res = self.store.update_config(
                 server_name=payload.get("serverName"),
                 pin=payload.get("pin"),
                 clear_pin=bool(payload.get("clearPin", False)),
+                port=parsed_port,
+                use_https=payload.get("useHttps") if "useHttps" in payload else None,
+                https_cert_path=payload.get("httpsCertPath") if "httpsCertPath" in payload else None,
+                https_key_path=payload.get("httpsKeyPath") if "httpsKeyPath" in payload else None,
+                udp_discovery_enabled=payload.get("udpDiscoveryEnabled") if "udpDiscoveryEnabled" in payload else None,
+                auto_web_fallback=payload.get("autoWebFallback") if "autoWebFallback" in payload else None,
+                prefer_web_player=payload.get("preferWebPlayer") if "preferWebPlayer" in payload else None,
+                auto_check_updates=payload.get("autoCheckUpdates") if "autoCheckUpdates" in payload else None,
             )
-            self._send_json(200, {"ok": True})
+            apply_restart = bool(payload.get("applyRestart", False)) and bool(res.get("restartRequired"))
+            if apply_restart and self.store._relaunch_callback is not None:
+                res["restarting"] = True
+                threading.Timer(0.6, self.store._relaunch_callback).start()
+            else:
+                res["restarting"] = False
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if path == "/api/host/https/generate-cert":
+            payload = self._read_json_body()
+            c_in = str(payload.get("httpsCertPath") or self.store.https_cert_path or "").strip()
+            k_in = str(payload.get("httpsKeyPath") or self.store.https_key_path or "").strip()
+            ok, c_out, k_out, msg = ensure_self_signed_tls_cert(
+                self.store.state_path,
+                c_in,
+                k_in,
+                force_regenerate=True,
+            )
+            self.store.log_event(msg)
+            self._send_json(200 if ok else 500, {"ok": ok, "certPath": c_out, "keyPath": k_out, "message": msg})
             return
 
         if path == "/api/host/quick-code/refresh":
             new_code = self.store.refresh_quick_code()
             lan_ips = get_lan_ipv4_addresses()
-            primary_url = f"http://{lan_ips[0]}:{self.store.port}" if lan_ips else f"http://127.0.0.1:{self.store.port}"
+            scheme = self.store.active_scheme()
+            primary_url = f"{scheme}://{lan_ips[0]}:{self.store.port}" if lan_ips else f"{scheme}://127.0.0.1:{self.store.port}"
             with self.store.lock:
                 quick_pair_uri = (
                     f"lootstream://pair?url={quote(primary_url, safe='')}"
@@ -2672,6 +2913,12 @@ def pick_native_linux_folder() -> Optional[str]:
 class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, BrokenPipeError, ConnectionResetError, OSError)):
+            return
+        super().handle_error(request, client_address)
+
 
 def start_udp_discovery_responder(
     store: LinuxHostStore,
@@ -2701,10 +2948,13 @@ def start_udp_discovery_responder(
             except OSError:
                 break
             try:
+                if not store.udp_discovery_enabled:
+                    continue
                 msg = data.decode("utf-8", errors="ignore").strip()
                 if not msg.startswith("LOOTSTREAM_DISCOVER"):
                     continue
                 lan_ips = get_lan_ipv4_addresses()
+                scheme = store.active_scheme()
                 with store.lock:
                     resp = json.dumps(
                         {
@@ -2713,7 +2963,8 @@ def start_udp_discovery_responder(
                             "serverName": store.server_name,
                             "hostPlatform": "Linux",
                             "port": store.port,
-                            "urls": [f"http://{ip}:{store.port}" for ip in lan_ips],
+                            "https": store.https_active,
+                            "urls": [f"{scheme}://{ip}:{store.port}" for ip in lan_ips],
                             "requiresPin": bool(store.pin),
                             "quickCodeActive": True,
                         }
@@ -2729,7 +2980,7 @@ def start_udp_discovery_responder(
 def start_linux_host(
     folders: List[str],
     host: str = "0.0.0.0",
-    port: int = 8765,
+    port: Optional[int] = 8765,
     pin: str = "",
     server_name: Optional[str] = None,
     state_path: Optional[str] = None,
@@ -2741,13 +2992,44 @@ def start_linux_host(
         folders=folders,
         server_name=server_name or f"{socket.gethostname()} Linux Host",
         pin=pin,
-        port=port,
+        port=port if port is not None else 8765,
         state_path=state_path,
         enable_ffprobe=enable_ffprobe,
     )
-    httpd = ThreadingHttpServer((host, port), LootStreamLinuxHandler)
+    if port is not None:
+        store.port = int(port)
+    bind_port = store.port
+
+    httpd = ThreadingHttpServer((host, bind_port), LootStreamLinuxHandler)
     actual_port = httpd.server_address[1]
     store.port = actual_port
+
+    if store.use_https:
+        ok_cert, cert_f, key_f, cert_msg = ensure_self_signed_tls_cert(
+            store.state_path,
+            store.https_cert_path,
+            store.https_key_path,
+            force_regenerate=False,
+        )
+        if ok_cert and os.path.isfile(cert_f) and os.path.isfile(key_f):
+            try:
+                ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ssl_ctx.load_cert_chain(certfile=cert_f, keyfile=key_f)
+                httpd.socket = ssl_ctx.wrap_socket(httpd.socket, server_side=True)
+                store.https_active = True
+                store.https_last_error = ""
+                store.log_event(f"HTTPS/TLS active using {cert_f}")
+            except Exception as exc:
+                store.https_active = False
+                store.https_last_error = f"SSL wrap failed ({exc}); fell back to HTTP"
+                store.log_event(store.https_last_error)
+        else:
+            store.https_active = False
+            store.https_last_error = cert_msg
+            store.log_event(f"HTTPS disabled ({cert_msg}); using HTTP")
+    else:
+        store.https_active = False
+
     httpd.store = store  # type: ignore[attr-defined]
     stop_event = threading.Event()
     udp_sock = start_udp_discovery_responder(store, stop_event, discovery_port=discovery_port)
@@ -2822,7 +3104,7 @@ def default_media_folders() -> List[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="LootStream Linux Desktop App & Media Host")
     parser.add_argument("--folders", nargs="*", default=None, help="Initial media directories to scan")
-    parser.add_argument("--port", type=int, default=8765, help="HTTP server port (default: 8765)")
+    parser.add_argument("--port", type=int, default=None, help="HTTP/HTTPS server port (default: saved or 8765)")
     parser.add_argument("--pin", default="", help="Optional pairing PIN")
     parser.add_argument("--name", default=f"{socket.gethostname()} Linux Host", help="Display name for this host")
     parser.add_argument("--no-open", action="store_true", help="Run headless server without opening desktop app window")
@@ -2844,9 +3126,11 @@ def main() -> None:
         server_name=args.name,
         state_path=state_file,
     )
+    actual_port = srv.store.port  # type: ignore[attr-defined]
+    scheme = srv.store.active_scheme()  # type: ignore[attr-defined]
     lan_ips = get_lan_ipv4_addresses()
-    lan_urls = [f"http://{ip}:{args.port}" for ip in lan_ips]
-    local_url = f"http://127.0.0.1:{args.port}/"
+    lan_urls = [f"{scheme}://{ip}:{actual_port}" for ip in lan_ips]
+    local_url = f"{scheme}://127.0.0.1:{actual_port}/"
     print(f"LootStream Linux Host running at {local_url}")
     for u in lan_urls:
         print(f"  Android LAN URL: {u}")
