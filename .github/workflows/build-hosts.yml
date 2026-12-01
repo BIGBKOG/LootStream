@@ -48,6 +48,7 @@ jobs:
 
           $required = @(
             "windows-host\LootStreamHost.cs",
+            "windows-host\lootstream-host.ico",
             "linux-host\web\index.html",
             "linux-host\web\styles.css",
             "linux-host\web\app.js"
@@ -57,6 +58,7 @@ jobs:
           }
 
           $outExe = Join-Path $PWD "windows-host\LootStreamHost-Setup.exe"
+          $winIcon = Join-Path $PWD "windows-host\lootstream-host.ico"
           if (Test-Path $outExe) { Remove-Item $outExe -Force }
 
           $wpfDir = Join-Path $fxDir "WPF"
@@ -97,6 +99,7 @@ jobs:
             "/optimize+",
             "/utf8output",
             "/codepage:65001",
+            "/win32icon:$winIcon",
             "/lib:$fxDir",
             "/lib:$wpfDir",
             "/out:$outExe",

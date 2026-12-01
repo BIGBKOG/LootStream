@@ -20,6 +20,9 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+
 namespace LootStreamHost
 {
     public class PairedDeviceInfo
@@ -141,7 +144,7 @@ namespace LootStreamHost
 
     public static class SelfInstaller
     {
-        public const string AppVersion = "1.0.0";
+        public const string AppVersion = "1.1.0";
         public const string AppDisplayName = "LootStream Host";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LootStreamHost";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -399,8 +402,11 @@ namespace LootStreamHost
                 if (options.CreateShortcuts)
                 {
                     report(62, "Creating Desktop & Start Menu shortcuts...");
+                    string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                    string legacyDesktopShortcut = Path.Combine(desktopDir, "LootStream Host.lnk");
+                    try { if (File.Exists(legacyDesktopShortcut)) File.Delete(legacyDesktopShortcut); } catch { }
                     CreateShortcut(
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "LootStream Host.lnk"),
+                        Path.Combine(desktopDir, "LootStream.lnk"),
                         targetExe,
                         installDir,
                         "LootStream Personal Media Host & Media Center"
@@ -412,7 +418,7 @@ namespace LootStreamHost
                     );
                     Directory.CreateDirectory(startMenuDir);
                     CreateShortcut(
-                        Path.Combine(startMenuDir, "LootStream Host.lnk"),
+                        Path.Combine(startMenuDir, "LootStream.lnk"),
                         targetExe,
                         installDir,
                         "LootStream Personal Media Host & Media Center"
@@ -489,11 +495,11 @@ namespace LootStreamHost
             {
                 StopOtherRunningInstances();
 
-                string desktopShortcut = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                    "LootStream Host.lnk"
-                );
+                string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string desktopShortcut = Path.Combine(desktopDir, "LootStream.lnk");
                 if (File.Exists(desktopShortcut)) File.Delete(desktopShortcut);
+                string legacyDesktopShortcut = Path.Combine(desktopDir, "LootStream Host.lnk");
+                if (File.Exists(legacyDesktopShortcut)) File.Delete(legacyDesktopShortcut);
 
                 string startMenuDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.Programs),
@@ -708,14 +714,14 @@ namespace LootStreamHost
 
         private void BuildUi()
         {
-            Color bg = Color.FromArgb(11, 15, 25);
-            Color surface = Color.FromArgb(19, 25, 38);
-            Color surfaceVar = Color.FromArgb(28, 37, 56);
+            Color bg = Color.FromArgb(19, 36, 82);
+            Color surface = Color.FromArgb(24, 42, 90);
+            Color surfaceVar = Color.FromArgb(34, 58, 116);
             Color cyan = Color.FromArgb(0, 229, 255);
             Color green = Color.FromArgb(0, 255, 135);
             Color purple = Color.FromArgb(176, 102, 255);
-            Color textPrimary = Color.FromArgb(241, 245, 249);
-            Color textSecondary = Color.FromArgb(148, 163, 184);
+            Color textPrimary = Color.FromArgb(248, 250, 252);
+            Color textSecondary = Color.FromArgb(175, 192, 220);
 
             bool isUpdate = SelfInstaller.IsAlreadyInstalled();
 
@@ -728,36 +734,33 @@ namespace LootStreamHost
             this.BackColor = bg;
             this.ForeColor = textPrimary;
             this.Font = new Font("Segoe UI", 9.5f);
+            this.DoubleBuffered = true;
+            this.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                CyberUiAssets.PaintAuroraBackground(pe.Graphics, this.ClientRectangle);
+            };
             Icon setupIcon = CyberUiAssets.CreateLootStreamIcon();
             if (setupIcon != null) try { this.Icon = setupIcon; } catch { }
 
-            Panel header = new Panel();
+            Panel header = new DoubleBufferedPanel();
             header.Dock = DockStyle.Top;
             header.Height = 82;
             header.BackColor = surface;
 
-            Panel logoBadge = new Panel();
+            Panel logoBadge = new DoubleBufferedPanel();
             logoBadge.Size = new Size(46, 46);
             logoBadge.Location = new Point(18, 18);
-            logoBadge.BackColor = Color.FromArgb(16, 40, 62);
+            logoBadge.BackColor = surface;
             logoBadge.Paint += delegate(object s, PaintEventArgs e)
             {
-                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (Pen pen = new Pen(cyan, 2.2f))
-                {
-                    e.Graphics.DrawRectangle(pen, 2, 2, 41, 41);
-                }
-                Point[] tri = new Point[] { new Point(17, 12), new Point(35, 23), new Point(17, 34) };
-                using (SolidBrush br = new SolidBrush(green))
-                {
-                    e.Graphics.FillPolygon(br, tri);
-                }
+                CyberUiAssets.DrawLootStreamMark(e.Graphics, new RectangleF(0f, 0f, logoBadge.Width, logoBadge.Height));
             };
 
             Label lblTitle = new Label();
             lblTitle.Text = isUpdate ? "UPDATE LOOTSTREAM HOST" : "LOOTSTREAM HOST SETUP";
             lblTitle.Font = new Font("Segoe UI", 14.5f, FontStyle.Bold);
             lblTitle.ForeColor = cyan;
+            lblTitle.BackColor = Color.Transparent;
             lblTitle.Location = new Point(76, 15);
             lblTitle.AutoSize = true;
 
@@ -765,6 +768,7 @@ namespace LootStreamHost
             lblSub.Text = "1-Click Personal Media Center (Movies, TV, Music) + Android Wi-Fi / QR Host";
             lblSub.Font = new Font("Segoe UI", 9f);
             lblSub.ForeColor = textSecondary;
+            lblSub.BackColor = Color.Transparent;
             lblSub.Location = new Point(77, 44);
             lblSub.AutoSize = true;
 
@@ -779,6 +783,7 @@ namespace LootStreamHost
             lblPath.Text = "Install Folder";
             lblPath.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblPath.ForeColor = textPrimary;
+            lblPath.BackColor = Color.Transparent;
             lblPath.Location = new Point(22, y);
             lblPath.AutoSize = true;
             this.Controls.Add(lblPath);
@@ -820,6 +825,7 @@ namespace LootStreamHost
             lblFolders.Text = "Media Folders to Share (pre-selected automatically - change anytime)";
             lblFolders.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblFolders.ForeColor = textPrimary;
+            lblFolders.BackColor = Color.Transparent;
             lblFolders.Location = new Point(22, y);
             lblFolders.AutoSize = true;
             this.Controls.Add(lblFolders);
@@ -917,6 +923,7 @@ namespace LootStreamHost
             _lblProgress.Text = "Ready - click " + (isUpdate ? "Update & Launch" : "Install & Launch") + " to finish setup in seconds.";
             _lblProgress.Font = new Font("Segoe UI", 9f);
             _lblProgress.ForeColor = textSecondary;
+            _lblProgress.BackColor = Color.Transparent;
             _lblProgress.Location = new Point(22, y);
             _lblProgress.Size = new Size(534, 20);
             this.Controls.Add(_lblProgress);
@@ -1079,11 +1086,10 @@ namespace LootStreamHost
 
         public UninstallForm()
         {
-            Color bg = Color.FromArgb(11, 15, 25);
-            Color surface = Color.FromArgb(19, 25, 38);
-            Color surfaceVar = Color.FromArgb(28, 37, 56);
-            Color textPrimary = Color.FromArgb(241, 245, 249);
-            Color textSecondary = Color.FromArgb(148, 163, 184);
+            Color bg = Color.FromArgb(19, 36, 82);
+            Color surfaceVar = Color.FromArgb(34, 58, 116);
+            Color textPrimary = Color.FromArgb(248, 250, 252);
+            Color textSecondary = Color.FromArgb(175, 192, 220);
 
             this.Text = "Uninstall LootStream Host";
             this.Size = new Size(440, 230);
@@ -1094,6 +1100,11 @@ namespace LootStreamHost
             this.BackColor = bg;
             this.ForeColor = textPrimary;
             this.Font = new Font("Segoe UI", 9.5f);
+            this.DoubleBuffered = true;
+            this.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                CyberUiAssets.PaintAuroraBackground(pe.Graphics, this.ClientRectangle);
+            };
             Icon uninstIcon = CyberUiAssets.CreateLootStreamIcon();
             if (uninstIcon != null) try { this.Icon = uninstIcon; } catch { }
 
@@ -1101,6 +1112,7 @@ namespace LootStreamHost
             lblTitle.Text = "Uninstall LootStream Host?";
             lblTitle.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
             lblTitle.ForeColor = Color.FromArgb(0, 229, 255);
+            lblTitle.BackColor = Color.Transparent;
             lblTitle.Location = new Point(22, 18);
             lblTitle.AutoSize = true;
             this.Controls.Add(lblTitle);
@@ -1108,6 +1120,7 @@ namespace LootStreamHost
             Label lblBody = new Label();
             lblBody.Text = "Removes LootStream Host application files, shortcuts, and startup registration.\nYour movie, show, and music files are never modified.";
             lblBody.ForeColor = textSecondary;
+            lblBody.BackColor = Color.Transparent;
             lblBody.Location = new Point(22, 50);
             lblBody.Size = new Size(384, 38);
             this.Controls.Add(lblBody);
@@ -1117,6 +1130,7 @@ namespace LootStreamHost
             _chkPurge.Location = new Point(22, 98);
             _chkPurge.AutoSize = true;
             _chkPurge.ForeColor = textPrimary;
+            _chkPurge.BackColor = Color.Transparent;
             this.Controls.Add(_chkPurge);
 
             Button btnConfirm = new Button();
@@ -1146,12 +1160,41 @@ namespace LootStreamHost
         }
     }
 
-    internal sealed class DoubleBufferedPanel : Panel
+    internal class DoubleBufferedPanel : Panel
     {
         public DoubleBufferedPanel()
         {
             this.DoubleBuffered = true;
             this.ResizeRedraw = true;
+        }
+    }
+
+    internal sealed class AuroraPanel : DoubleBufferedPanel
+    {
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            CyberUiAssets.PaintAuroraBackground(e.Graphics, this.ClientRectangle);
+        }
+    }
+
+    internal sealed class AuroraFlowLayoutPanel : FlowLayoutPanel
+    {
+        public AuroraFlowLayoutPanel()
+        {
+            this.DoubleBuffered = true;
+            this.ResizeRedraw = true;
+            this.Scroll += delegate { this.Invalidate(); };
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            this.Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            CyberUiAssets.PaintAuroraBackground(e.Graphics, this.ClientRectangle);
         }
     }
 
@@ -1226,11 +1269,21 @@ namespace LootStreamHost
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(7, 11, 20);
-            if (parentBg == Color.Transparent) parentBg = Color.FromArgb(17, 25, 43);
-            using (SolidBrush outerBrush = new SolidBrush(parentBg))
+            if (this.Parent is AuroraPanel || this.Parent is AuroraFlowLayoutPanel)
             {
-                e.Graphics.FillRectangle(outerBrush, this.ClientRectangle);
+                GraphicsState bgState = e.Graphics.Save();
+                e.Graphics.TranslateTransform(-this.Left, -this.Top);
+                CyberUiAssets.PaintAuroraBackground(e.Graphics, this.Parent.ClientRectangle);
+                e.Graphics.Restore(bgState);
+            }
+            else
+            {
+                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(13, 21, 42);
+                if (parentBg == Color.Transparent) parentBg = Color.FromArgb(19, 28, 50);
+                using (SolidBrush outerBrush = new SolidBrush(parentBg))
+                {
+                    e.Graphics.FillRectangle(outerBrush, this.ClientRectangle);
+                }
             }
             if (this.Width < 4 || this.Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1336,11 +1389,21 @@ namespace LootStreamHost
         protected override void OnPaint(PaintEventArgs pevent)
         {
             Graphics g = pevent.Graphics;
-            Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(17, 25, 43);
-            if (parentBg == Color.Transparent) parentBg = Color.FromArgb(17, 25, 43);
-            using (SolidBrush parentBr = new SolidBrush(parentBg))
+            if (this.Parent is AuroraPanel || this.Parent is AuroraFlowLayoutPanel)
             {
-                g.FillRectangle(parentBr, this.ClientRectangle);
+                GraphicsState bgState = g.Save();
+                g.TranslateTransform(-this.Left, -this.Top);
+                CyberUiAssets.PaintAuroraBackground(g, this.Parent.ClientRectangle);
+                g.Restore(bgState);
+            }
+            else
+            {
+                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(19, 28, 50);
+                if (parentBg == Color.Transparent) parentBg = Color.FromArgb(19, 28, 50);
+                using (SolidBrush parentBr = new SolidBrush(parentBg))
+                {
+                    g.FillRectangle(parentBr, this.ClientRectangle);
+                }
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
@@ -1411,25 +1474,153 @@ namespace LootStreamHost
 
     internal static class CyberUiAssets
     {
+        public static void PaintAuroraBackground(Graphics g, Rectangle bounds)
+        {
+            if (g == null || bounds.Width < 4 || bounds.Height < 4) return;
+            SmoothingMode prevMode = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.HighSpeed;
+
+            using (LinearGradientBrush baseGrad = new LinearGradientBrush(
+                bounds,
+                Color.FromArgb(18, 38, 86),
+                Color.FromArgb(42, 24, 86),
+                LinearGradientMode.ForwardDiagonal))
+            {
+                ColorBlend cb = new ColorBlend(3);
+                cb.Colors = new Color[]
+                {
+                    Color.FromArgb(17, 38, 88),
+                    Color.FromArgb(21, 34, 82),
+                    Color.FromArgb(44, 24, 88)
+                };
+                cb.Positions = new float[] { 0.0f, 0.50f, 1.0f };
+                baseGrad.InterpolationColors = cb;
+                g.FillRectangle(baseGrad, bounds);
+            }
+
+            PaintRadialGlow(g, bounds.X + bounds.Width * 0.86f, bounds.Y + bounds.Height * 0.08f, Math.Max(bounds.Width, bounds.Height) * 0.54f, Color.FromArgb(92, 0, 229, 255));
+            PaintRadialGlow(g, bounds.X + bounds.Width * 0.12f, bounds.Y + bounds.Height * 0.88f, Math.Max(bounds.Width, bounds.Height) * 0.58f, Color.FromArgb(90, 176, 102, 255));
+            PaintRadialGlow(g, bounds.X + bounds.Width * 0.44f, bounds.Y + bounds.Height * 0.38f, Math.Max(bounds.Width, bounds.Height) * 0.48f, Color.FromArgb(48, 0, 255, 135));
+            PaintRadialGlow(g, bounds.X + bounds.Width * 0.78f, bounds.Y + bounds.Height * 0.84f, Math.Max(bounds.Width, bounds.Height) * 0.46f, Color.FromArgb(52, 251, 113, 133));
+
+            g.SmoothingMode = prevMode;
+        }
+
+        private static void PaintRadialGlow(Graphics g, float cx, float cy, float radius, Color centerColor)
+        {
+            if (radius < 12f) return;
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(cx - radius, cy - radius, radius * 2f, radius * 2f);
+                using (PathGradientBrush pgb = new PathGradientBrush(gp))
+                {
+                    pgb.CenterPoint = new PointF(cx, cy);
+                    pgb.CenterColor = centerColor;
+                    pgb.SurroundColors = new Color[] { Color.Transparent };
+                    g.FillEllipse(pgb, cx - radius, cy - radius, radius * 2f, radius * 2f);
+                }
+            }
+        }
+
+        public static void DrawLootStreamMark(Graphics g, RectangleF bounds)
+        {
+            if (g == null || bounds.Width < 8f || bounds.Height < 8f) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float sx = bounds.Width / 108f;
+            float sy = bounds.Height / 108f;
+            float ox = bounds.X;
+            float oy = bounds.Y;
+
+            RectangleF shieldRect = new RectangleF(ox + 6f * sx, oy + 6f * sy, 96f * sx, 96f * sy);
+            using (GraphicsPath shieldPath = CreateScaledRoundedRect(shieldRect, 12f * sx))
+            using (LinearGradientBrush shieldBr = new LinearGradientBrush(
+                new PointF(ox + 6f * sx, oy + 6f * sy),
+                new PointF(ox + 102f * sx, oy + 102f * sy),
+                Color.FromArgb(9, 15, 29),
+                Color.FromArgb(21, 37, 66)))
+            {
+                g.FillPath(shieldBr, shieldPath);
+            }
+
+            RectangleF ringRect = new RectangleF(ox + 9f * sx, oy + 9f * sy, 90f * sx, 90f * sy);
+            using (GraphicsPath ringPath = CreateScaledRoundedRect(ringRect, 11f * sx))
+            using (Pen ringPen = new Pen(Color.FromArgb(77, 0, 229, 255), Math.Max(1.0f, 2.5f * sx)))
+            {
+                g.DrawPath(ringPen, ringPath);
+            }
+
+            using (GraphicsPath arcPath = new GraphicsPath())
+            {
+                arcPath.AddBezier(
+                    ox + 73f * sx, oy + 30f * sy,
+                    ox + 83f * sx, oy + 42f * sy,
+                    ox + 83f * sx, oy + 66f * sy,
+                    ox + 73f * sx, oy + 78f * sy
+                );
+                using (Pen arcPen = new Pen(Color.FromArgb(0, 255, 135), Math.Max(1.6f, 5f * sx)))
+                {
+                    arcPen.StartCap = LineCap.Round;
+                    arcPen.EndCap = LineCap.Round;
+                    g.DrawPath(arcPen, arcPath);
+                }
+            }
+
+            using (GraphicsPath prismPath = new GraphicsPath())
+            {
+                prismPath.AddBezier(
+                    ox + 34f * sx, oy + 27f * sy,
+                    ox + 34f * sx, oy + 23.8f * sy,
+                    ox + 37.5f * sx, oy + 21.8f * sy,
+                    ox + 40.2f * sx, oy + 23.5f * sy
+                );
+                prismPath.AddLine(ox + 40.2f * sx, oy + 23.5f * sy, ox + 73.5f * sx, oy + 48.5f * sy);
+                prismPath.AddBezier(
+                    ox + 73.5f * sx, oy + 48.5f * sy,
+                    ox + 76.1f * sx, oy + 50.4f * sy,
+                    ox + 76.1f * sx, oy + 57.6f * sy,
+                    ox + 73.5f * sx, oy + 59.5f * sy
+                );
+                prismPath.AddLine(ox + 73.5f * sx, oy + 59.5f * sy, ox + 40.2f * sx, oy + 84.5f * sy);
+                prismPath.AddBezier(
+                    ox + 40.2f * sx, oy + 84.5f * sy,
+                    ox + 37.5f * sx, oy + 86.2f * sy,
+                    ox + 34f * sx, oy + 84.2f * sy,
+                    ox + 34f * sx, oy + 81f * sy
+                );
+                prismPath.CloseFigure();
+
+                using (LinearGradientBrush prismBr = new LinearGradientBrush(
+                    new PointF(ox + 34f * sx, oy + 24f * sy),
+                    new PointF(ox + 75f * sx, oy + 84f * sy),
+                    Color.FromArgb(0, 229, 255),
+                    Color.FromArgb(0, 255, 135)))
+                {
+                    g.FillPath(prismBr, prismPath);
+                }
+            }
+        }
+
+        private static GraphicsPath CreateScaledRoundedRect(RectangleF bounds, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float d = Math.Max(2f, Math.Min(radius * 2f, Math.Min(bounds.Width, bounds.Height)));
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
         public static Icon CreateLootStreamIcon()
         {
             try
             {
-                using (Bitmap bmp = new Bitmap(32, 32))
+                using (Bitmap bmp = new Bitmap(64, 64))
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.Clear(Color.FromArgb(8, 12, 21));
-                    using (GraphicsPath p = CyberShape.CreateRoundedRect(new Rectangle(2, 2, 27, 27), 8))
-                    using (Pen pen = new Pen(Color.FromArgb(0, 229, 255), 2.5f))
-                    {
-                        g.DrawPath(pen, p);
-                    }
-                    Point[] tri = new Point[] { new Point(11, 8), new Point(23, 16), new Point(11, 24) };
-                    using (SolidBrush br = new SolidBrush(Color.FromArgb(0, 255, 135)))
-                    {
-                        g.FillPolygon(br, tri);
-                    }
+                    g.Clear(Color.Transparent);
+                    DrawLootStreamMark(g, new RectangleF(0f, 0f, 64f, 64f));
                     IntPtr hIcon = bmp.GetHicon();
                     return Icon.FromHandle(hIcon);
                 }
@@ -1923,10 +2114,10 @@ namespace LootStreamHost
             Folders
         }
 
-        private readonly Color _bg = Color.FromArgb(7, 11, 20);
-        private readonly Color _surface = Color.FromArgb(17, 25, 43);
-        private readonly Color _surfaceAlt = Color.FromArgb(27, 38, 64);
-        private readonly Color _border = Color.FromArgb(44, 62, 98);
+        private readonly Color _bg = Color.FromArgb(19, 36, 82);
+        private readonly Color _surface = Color.FromArgb(24, 42, 90);
+        private readonly Color _surfaceAlt = Color.FromArgb(34, 58, 116);
+        private readonly Color _border = Color.FromArgb(62, 96, 166);
         private readonly Color _cyan = Color.FromArgb(0, 229, 255);
         private readonly Color _sky = Color.FromArgb(56, 189, 248);
         private readonly Color _green = Color.FromArgb(0, 255, 135);
@@ -1934,13 +2125,13 @@ namespace LootStreamHost
         private readonly Color _indigo = Color.FromArgb(129, 140, 248);
         private readonly Color _gold = Color.FromArgb(251, 191, 36);
         private readonly Color _coral = Color.FromArgb(251, 113, 133);
-        private readonly Color _tintCyan = Color.FromArgb(16, 36, 62);
-        private readonly Color _tintPurple = Color.FromArgb(30, 22, 56);
-        private readonly Color _tintGold = Color.FromArgb(38, 30, 17);
-        private readonly Color _tintGreen = Color.FromArgb(14, 42, 36);
-        private readonly Color _tintCoral = Color.FromArgb(42, 22, 42);
+        private readonly Color _tintCyan = Color.FromArgb(18, 48, 86);
+        private readonly Color _tintPurple = Color.FromArgb(38, 28, 76);
+        private readonly Color _tintGold = Color.FromArgb(48, 38, 22);
+        private readonly Color _tintGreen = Color.FromArgb(16, 54, 48);
+        private readonly Color _tintCoral = Color.FromArgb(54, 26, 54);
         private readonly Color _textPrimary = Color.FromArgb(248, 250, 252);
-        private readonly Color _textSecondary = Color.FromArgb(165, 180, 207);
+        private readonly Color _textSecondary = Color.FromArgb(178, 195, 224);
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
         private readonly object _syncLock = new object();
@@ -2211,7 +2402,7 @@ namespace LootStreamHost
             BuildSidebar();
             BuildMiniPlayerBar();
 
-            _mainContentHost = new DoubleBufferedPanel();
+            _mainContentHost = new AuroraPanel();
             _mainContentHost.Dock = DockStyle.Fill;
             _mainContentHost.BackColor = _bg;
             _mainContentHost.Padding = new Padding(0);
@@ -2254,7 +2445,7 @@ namespace LootStreamHost
 
         private void BuildTopBar()
         {
-            _topBar = new DoubleBufferedPanel();
+            _topBar = new AuroraPanel();
             _topBar.Dock = DockStyle.Top;
             _topBar.Height = 72;
             _topBar.BackColor = _bg;
@@ -2270,19 +2461,13 @@ namespace LootStreamHost
             topInner.CornerRadius = 18;
             topInner.BorderColor = Color.FromArgb(30, 86, 122);
 
-            RoundedPanel logoBox = new RoundedPanel();
-            logoBox.Size = new Size(38, 38);
-            logoBox.Location = new Point(14, 10);
-            logoBox.BackColor = _cyan;
-            logoBox.GradientTopColor = _cyan;
-            logoBox.GradientBottomColor = _purple;
-            logoBox.CornerRadius = 12;
-            logoBox.BorderColor = Color.FromArgb(190, 240, 255);
+            Panel logoBox = new DoubleBufferedPanel();
+            logoBox.Size = new Size(40, 40);
+            logoBox.Location = new Point(14, 9);
+            logoBox.BackColor = _surface;
             logoBox.Paint += delegate(object s, PaintEventArgs e)
             {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                Point[] tri = new Point[] { new Point(14, 10), new Point(28, 19), new Point(14, 28) };
-                using (SolidBrush br = new SolidBrush(Color.White)) e.Graphics.FillPolygon(br, tri);
+                CyberUiAssets.DrawLootStreamMark(e.Graphics, new RectangleF(0f, 0f, logoBox.Width, logoBox.Height));
             };
 
             Label lblBrand = new Label();
@@ -2409,7 +2594,7 @@ namespace LootStreamHost
 
         private void BuildUpdateBanner()
         {
-            _updateBannerHost = new DoubleBufferedPanel();
+            _updateBannerHost = new AuroraPanel();
             _updateBannerHost.Dock = DockStyle.Top;
             _updateBannerHost.Height = 58;
             _updateBannerHost.BackColor = _bg;
@@ -2470,7 +2655,7 @@ namespace LootStreamHost
 
         private void BuildSidebar()
         {
-            _sidebar = new DoubleBufferedPanel();
+            _sidebar = new AuroraPanel();
             _sidebar.Dock = DockStyle.Left;
             _sidebar.Width = 232;
             _sidebar.BackColor = _bg;
@@ -2588,7 +2773,7 @@ namespace LootStreamHost
 
         private void BuildMiniPlayerBar()
         {
-            _miniPlayerBar = new DoubleBufferedPanel();
+            _miniPlayerBar = new AuroraPanel();
             _miniPlayerBar.Dock = DockStyle.Bottom;
             _miniPlayerBar.Height = 64;
             _miniPlayerBar.BackColor = _bg;
@@ -2639,12 +2824,12 @@ namespace LootStreamHost
 
         private void BuildLibraryPage()
         {
-            _libraryPage = new DoubleBufferedPanel();
+            _libraryPage = new AuroraPanel();
             _libraryPage.Dock = DockStyle.Fill;
             _libraryPage.BackColor = _bg;
             _libraryPage.AutoScroll = true;
 
-            Panel headerArea = new Panel();
+            Panel headerArea = new AuroraPanel();
             headerArea.Dock = DockStyle.Top;
             headerArea.Height = 68;
             headerArea.BackColor = _bg;
@@ -2654,6 +2839,7 @@ namespace LootStreamHost
             _lblPageHeading.Text = "Home";
             _lblPageHeading.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
             _lblPageHeading.ForeColor = _cyan;
+            _lblPageHeading.BackColor = Color.Transparent;
             _lblPageHeading.Location = new Point(14, 10);
             _lblPageHeading.AutoSize = true;
 
@@ -2661,10 +2847,11 @@ namespace LootStreamHost
             _lblPageSubheading.Text = "";
             _lblPageSubheading.Font = new Font("Segoe UI", 9f);
             _lblPageSubheading.ForeColor = _textSecondary;
+            _lblPageSubheading.BackColor = Color.Transparent;
             _lblPageSubheading.Location = new Point(16, 40);
             _lblPageSubheading.AutoSize = true;
 
-            _filterBar = new Panel();
+            _filterBar = new AuroraPanel();
             _filterBar.Size = new Size(444, 36);
             _filterBar.Location = new Point(500, 16);
             _filterBar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -2695,7 +2882,7 @@ namespace LootStreamHost
             headerArea.Controls.Add(_lblPageSubheading);
             headerArea.Controls.Add(_filterBar);
 
-            _mediaGrid = new FlowLayoutPanel();
+            _mediaGrid = new AuroraFlowLayoutPanel();
             _mediaGrid.Dock = DockStyle.Fill;
             _mediaGrid.AutoScroll = true;
             _mediaGrid.BackColor = _bg;
@@ -2708,9 +2895,9 @@ namespace LootStreamHost
 
         private void BuildTheaterPage()
         {
-            _theaterPage = new DoubleBufferedPanel();
+            _theaterPage = new AuroraPanel();
             _theaterPage.Dock = DockStyle.Fill;
-            _theaterPage.BackColor = Color.FromArgb(5, 8, 17);
+            _theaterPage.BackColor = _bg;
             _theaterPage.Visible = false;
 
             // Theater Top Overlay Bar
@@ -2906,9 +3093,9 @@ namespace LootStreamHost
             _theaterVideoFrame.Controls.Add(_wmpHost);
 
             // Music Cover Stage overlay (shown during AUDIO playback cleanly above hidden video frame)
-            _audioStagePanel = new DoubleBufferedPanel();
+            _audioStagePanel = new AuroraPanel();
             _audioStagePanel.Dock = DockStyle.Fill;
-            _audioStagePanel.BackColor = Color.FromArgb(9, 13, 24);
+            _audioStagePanel.BackColor = Color.FromArgb(13, 21, 42);
             _audioStagePanel.Visible = false;
 
             _picAudioArt = new PictureBox();
@@ -2921,6 +3108,7 @@ namespace LootStreamHost
             _lblAudioStageTitle = new Label();
             _lblAudioStageTitle.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
             _lblAudioStageTitle.ForeColor = _textPrimary;
+            _lblAudioStageTitle.BackColor = Color.Transparent;
             _lblAudioStageTitle.TextAlign = ContentAlignment.MiddleCenter;
             _lblAudioStageTitle.Location = new Point(140, 368);
             _lblAudioStageTitle.Size = new Size(700, 34);
@@ -2929,6 +3117,7 @@ namespace LootStreamHost
             _lblAudioStageSub = new Label();
             _lblAudioStageSub.Font = new Font("Segoe UI", 10.5f);
             _lblAudioStageSub.ForeColor = _green;
+            _lblAudioStageSub.BackColor = Color.Transparent;
             _lblAudioStageSub.TextAlign = ContentAlignment.MiddleCenter;
             _lblAudioStageSub.Location = new Point(140, 404);
             _lblAudioStageSub.Size = new Size(700, 24);
@@ -2940,7 +3129,7 @@ namespace LootStreamHost
             _theaterVideoFrame.Controls.Add(_audioStagePanel);
 
             // External / Web Player Fallback Panel (shown if a codec/container cannot be decoded natively)
-            _wmpFallbackPanel = new DoubleBufferedPanel();
+            _wmpFallbackPanel = new AuroraPanel();
             _wmpFallbackPanel.Dock = DockStyle.Fill;
             _wmpFallbackPanel.BackColor = _bg;
             _wmpFallbackPanel.Visible = false;
@@ -3005,7 +3194,7 @@ namespace LootStreamHost
 
         private void BuildFoldersPage()
         {
-            _foldersPage = new DoubleBufferedPanel();
+            _foldersPage = new AuroraPanel();
             _foldersPage.Dock = DockStyle.Fill;
             _foldersPage.BackColor = _bg;
             _foldersPage.AutoScroll = true;
@@ -3016,6 +3205,7 @@ namespace LootStreamHost
             lblHdr.Text = "Shared Folders, Pairing & Private Metadata Settings";
             lblHdr.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
             lblHdr.ForeColor = _coral;
+            lblHdr.BackColor = Color.Transparent;
             lblHdr.Location = new Point(16, 12);
             lblHdr.AutoSize = true;
 
@@ -3024,7 +3214,7 @@ namespace LootStreamHost
             cfgCard.Size = new Size(920, 142);
             cfgCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             cfgCard.BackColor = _surface;
-            cfgCard.GradientTopColor = Color.FromArgb(20, 32, 56);
+            cfgCard.GradientTopColor = _tintCyan;
             cfgCard.GradientBottomColor = _surface;
             cfgCard.TopAccentColor = _cyan;
             cfgCard.CornerRadius = 20;
@@ -3335,6 +3525,7 @@ namespace LootStreamHost
             pairedCard.Controls.Add(_lstPairedDevices);
 
             Label lblLog = MakeLabel("Server & Metadata Activity Log:", 16, 624, _textSecondary);
+            lblLog.BackColor = Color.Transparent;
             _txtLog = new TextBox();
             _txtLog.Location = new Point(16, 646);
             _txtLog.Size = new Size(920, 128);
@@ -4170,7 +4361,7 @@ namespace LootStreamHost
                 else movies++;
             }
 
-            Panel topBand = new Panel();
+            AuroraPanel topBand = new AuroraPanel();
             topBand.Size = new Size(Math.Max(680, _mediaGrid.ClientSize.Width - 38), 278);
             topBand.Margin = new Padding(4, 4, 4, 14);
             topBand.BackColor = _bg;
@@ -4328,6 +4519,7 @@ namespace LootStreamHost
             lblRecentHdr.Text = string.IsNullOrEmpty(q) ? "Continue Watching & Recently Added" : "Search Results";
             lblRecentHdr.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
             lblRecentHdr.ForeColor = _textPrimary;
+            lblRecentHdr.BackColor = Color.Transparent;
             lblRecentHdr.Size = new Size(Math.Max(400, _mediaGrid.ClientSize.Width - 60), 28);
             lblRecentHdr.Margin = new Padding(6, 4, 6, 8);
             _mediaGrid.Controls.Add(lblRecentHdr);
@@ -6812,7 +7004,7 @@ namespace LootStreamHost
                     ? chosenAsset["updated_at"].ToString()
                     : publishedAt;
 
-                int[] localSem = ParseSemverTuple(SelfInstaller.AppVersion) ?? new int[] { 1, 0, 0 };
+                int[] localSem = ParseSemverTuple(SelfInstaller.AppVersion) ?? new int[] { 1, 1, 0 };
                 int[] remoteSem = ParseSemverTuple(tag);
                 string installedStamp;
                 lock (_syncLock)

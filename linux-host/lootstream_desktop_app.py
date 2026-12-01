@@ -302,9 +302,25 @@ def build_qr_matrix(text: str) -> List[List[bool]]:
 def _find_icon_path() -> Optional[str]:
     here = Path(__file__).resolve().parent
     candidates = [
+        here / "lootstream-host.png",
         here / "lootstream-host.svg",
+        Path("/usr/share/icons/hicolor/256x256/apps/lootstream-host.png"),
         Path("/usr/share/icons/hicolor/scalable/apps/lootstream-host.svg"),
+        Path.home() / ".local/share/icons/hicolor/256x256/apps/lootstream-host.png",
         Path.home() / ".local/share/icons/hicolor/scalable/apps/lootstream-host.svg",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return str(p)
+    return None
+
+
+def _find_png_icon_path() -> Optional[str]:
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "lootstream-host.png",
+        Path("/usr/share/icons/hicolor/256x256/apps/lootstream-host.png"),
+        Path.home() / ".local/share/icons/hicolor/256x256/apps/lootstream-host.png",
     ]
     for p in candidates:
         if p.is_file():
@@ -353,7 +369,7 @@ def _try_launch_gtk_webkit(url: str, app_title: str = "LootStream", store=None) 
             pass
 
     bg_rgba = Gdk.RGBA()
-    bg_rgba.parse("#0b0f19")
+    bg_rgba.parse("#0f1d3a")
     try:
         window.override_background_color(Gtk.StateFlags.NORMAL, bg_rgba)
     except Exception:
@@ -411,7 +427,7 @@ def _try_launch_pywebview(url: str, app_title: str = "LootStream") -> Optional[b
             width=1280,
             height=820,
             min_size=(920, 620),
-            background_color="#0b0f19",
+            background_color="#0f1d3a",
         )
         webview.start()
         return True
@@ -481,10 +497,10 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     from lootstream_linux_host import save_private_api_keys
 
-    BG = "#070B14"
-    SURFACE = "#11192B"
-    SURFACE_ALT = "#1B2640"
-    SURFACE_HOVER = "#26365B"
+    BG = "#111F42"
+    SURFACE = "#172A56"
+    SURFACE_ALT = "#213970"
+    SURFACE_HOVER = "#2B4A8E"
     CYAN = "#00E5FF"
     SKY = "#38BDF8"
     GREEN = "#00FF87"
@@ -493,20 +509,29 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     GOLD = "#FBBF24"
     CORAL = "#FB7185"
     TEXT = "#F8FAFC"
-    MUTED = "#A5B4CF"
-    BORDER = "#2B3C61"
+    MUTED = "#B6C6E3"
+    BORDER = "#3B5EA6"
 
-    SURFACE_TINT_CYAN = "#0F223A"
-    SURFACE_TINT_PURPLE = "#1C1736"
-    SURFACE_TINT_GOLD = "#261E12"
-    SURFACE_TINT_GREEN = "#0E2924"
-    SURFACE_TINT_CORAL = "#291627"
+    SURFACE_TINT_CYAN = "#12345C"
+    SURFACE_TINT_PURPLE = "#271F52"
+    SURFACE_TINT_GOLD = "#352A18"
+    SURFACE_TINT_GREEN = "#103B36"
+    SURFACE_TINT_CORAL = "#3B1D3B"
 
     root = tk.Tk()
     root.title("LootStream — Desktop Media Center & Host")
     root.geometry("1240x780")
     root.minsize(960, 640)
     root.configure(bg=BG)
+
+    png_icon = _find_png_icon_path()
+    if png_icon:
+        try:
+            _tk_icon_img = tk.PhotoImage(file=png_icon)
+            root.iconphoto(True, _tk_icon_img)
+            root._app_icon_img = _tk_icon_img  # keep reference
+        except Exception:
+            pass
 
     def add_accent_strip(parent, color: str, height: int = 3) -> tk.Frame:
         bar = tk.Frame(parent, bg=color, height=height)
@@ -659,10 +684,11 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     header.pack(fill=tk.X)
     header.pack_propagate(False)
 
-    logo_badge = tk.Canvas(header, width=38, height=38, bg=SURFACE, highlightthickness=0)
-    logo_badge.pack(side=tk.LEFT, padx=(14, 10), pady=11)
-    draw_round_rect(logo_badge, 1, 1, 36, 36, 11, fill=CYAN, outline=PURPLE, width=2)
-    logo_badge.create_text(19, 19, text="LS", fill=BG, font=("Sans", 11, "bold"))
+    logo_badge = tk.Canvas(header, width=40, height=40, bg=SURFACE, highlightthickness=0)
+    logo_badge.pack(side=tk.LEFT, padx=(14, 10), pady=10)
+    draw_round_rect(logo_badge, 2, 2, 38, 38, 9, fill="#0D1932", outline="#196D8F", width=2)
+    logo_badge.create_arc(17, 10, 32, 30, start=-42, extent=84, style=tk.ARC, outline=GREEN, width=2.4)
+    logo_badge.create_polygon(13, 10, 27, 20, 13, 30, fill=CYAN, outline=GREEN, width=1)
 
     tk.Label(
         header,

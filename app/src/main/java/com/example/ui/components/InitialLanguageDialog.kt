@@ -80,24 +80,20 @@ fun InitialLanguageDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("initial_language_dialog"),
-            color = MaterialTheme.colorScheme.background
+            color = Color.Transparent
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                MaterialTheme.colorScheme.background,
-                                NeonGreen.copy(alpha = 0.06f)
-                            )
-                        )
-                    )
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
+                com.example.ui.theme.LootStreamAuroraBackground(modifier = Modifier.fillMaxSize())
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center
+                ) {
                 Column(
                     modifier = Modifier
                         .widthIn(max = densityInfo.maxDialogWidth.coerceAtMost(540.dp))
@@ -230,6 +226,7 @@ fun InitialLanguageDialog(
             }
         }
     }
+}
 }
 
 @Composable

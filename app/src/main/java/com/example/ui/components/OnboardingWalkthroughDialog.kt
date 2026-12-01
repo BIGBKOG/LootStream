@@ -146,22 +146,13 @@ fun OnboardingWalkthroughDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("onboarding_walkthrough_dialog"),
-            color = MaterialTheme.colorScheme.background
+            color = Color.Transparent
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                MaterialTheme.colorScheme.background,
-                                MaterialTheme.colorScheme.background
-                            )
-                        )
-                    ),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
+                com.example.ui.theme.LootStreamAuroraBackground(modifier = Modifier.fillMaxSize())
                 Scaffold(
                     modifier = Modifier
                         .fillMaxHeight()

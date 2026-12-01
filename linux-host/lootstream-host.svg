@@ -1,17 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
   <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b0f19"/>
-      <stop offset="100%" stop-color="#172036"/>
+    <linearGradient id="shieldBg" x1="6" y1="6" x2="102" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090F1D"/>
+      <stop offset="100%" stop-color="#152542"/>
     </linearGradient>
-    <linearGradient id="neonGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00e5ff"/>
-      <stop offset="55%" stop-color="#00ff87"/>
-      <stop offset="100%" stop-color="#b066ff"/>
+    <linearGradient id="prismGrad" x1="34" y1="24" x2="75" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00E5FF"/>
+      <stop offset="100%" stop-color="#00FF87"/>
     </linearGradient>
   </defs>
-  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bgGrad)" stroke="url(#neonGrad)" stroke-width="4"/>
-  <circle cx="64" cy="64" r="36" fill="none" stroke="#00e5ff" stroke-opacity="0.28" stroke-width="3"/>
-  <path d="M51 42 L91 64 L51 86 Z" fill="url(#neonGrad)"/>
-  <circle cx="96" cy="34" r="7" fill="#00ff87"/>
+  <!-- Rounded dark cyber shield (matches Android ic_lootstream_logo.xml) -->
+  <path d="M18,6 L90,6 C96.6,6 102,11.4 102,18 L102,90 C102,96.6 96.6,102 90,102 L18,102 C11.4,102 6,96.6 6,90 L6,18 C6,11.4 11.4,6 18,6 Z" fill="url(#shieldBg)"/>
+  <!-- Subtle inner cyan border -->
+  <path d="M20,9 L88,9 C94.1,9 99,13.9 99,20 L99,88 C99,94.1 94.1,99 88,99 L20,99 C13.9,99 9,94.1 9,88 L9,20 C9,13.9 13.9,9 20,9 Z" fill="none" stroke="#00E5FF" stroke-opacity="0.30" stroke-width="2.5"/>
+  <!-- Outer stream wave arc -->
+  <path d="M73,30 C83,42 83,66 73,78" fill="none" stroke="#00FF87" stroke-width="5" stroke-linecap="round"/>
+  <!-- Bold central play prism -->
+  <path d="M34,27 C34,23.8 37.5,21.8 40.2,23.5 L73.5,48.5 C76.1,50.4 76.1,57.6 73.5,59.5 L40.2,84.5 C37.5,86.2 34,84.2 34,81 Z" fill="url(#prismGrad)"/>
 </svg>

@@ -12,6 +12,7 @@ cp "$SCRIPT_DIR/start-lootstream-host.sh" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/LootStreamHost.desktop" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/lootstream-host.service" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/lootstream-host.svg" "$TMP_STAGE/"
+cp "$SCRIPT_DIR/lootstream-host.png" "$TMP_STAGE/"
 mkdir -p "$TMP_STAGE/web"
 cp "$SCRIPT_DIR/web/index.html" "$TMP_STAGE/web/"
 cp "$SCRIPT_DIR/web/styles.css" "$TMP_STAGE/web/"
@@ -27,6 +28,7 @@ tar -czf "$PAYLOAD_TAR" -C "$TMP_STAGE" \
   LootStreamHost.desktop \
   lootstream-host.service \
   lootstream-host.svg \
+  lootstream-host.png \
   web
 
 PAYLOAD_SHA256="$(sha256sum "$PAYLOAD_TAR" | awk '{print $1}')"
@@ -39,13 +41,14 @@ set -euo pipefail
 # Double-click in file manager OR run from terminal: ./LootStreamHost-Linux.run
 
 APP_ID="lootstream-host"
-APP_VERSION="1.0.0"
+APP_VERSION="1.1.0"
 PAYLOAD_SHA256="__PAYLOAD_SHA256__"
 
 PREFIX_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$APP_ID"
 BIN_DIR="$HOME/.local/bin"
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+ICONS_PNG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/$APP_ID"
 
@@ -334,6 +337,7 @@ do_uninstall() {
   rm -f "$BIN_DIR/lootstream-host"
   rm -f "$APPS_DIR/lootstream-host.desktop"
   rm -f "$ICONS_DIR/lootstream-host.svg"
+  rm -f "$ICONS_PNG_DIR/lootstream-host.png"
   rm -f "$SYSTEMD_USER_DIR/lootstream-host.service"
   rm -f "$HOME/Desktop/LootStream.desktop"
   rm -f "$HOME/Desktop/LootStream Linux Host.desktop"
@@ -365,10 +369,11 @@ extract_and_install() {
     fi
   fi
 
-  mkdir -p "$PREFIX_DIR" "$BIN_DIR" "$APPS_DIR" "$ICONS_DIR" "$SYSTEMD_USER_DIR"
+  mkdir -p "$PREFIX_DIR" "$BIN_DIR" "$APPS_DIR" "$ICONS_DIR" "$ICONS_PNG_DIR" "$SYSTEMD_USER_DIR"
   tar -xzf "$tmp_tar" -C "$PREFIX_DIR"
   chmod +x "$PREFIX_DIR/lootstream_linux_host.py" "$PREFIX_DIR/lootstream_desktop_app.py" "$PREFIX_DIR/start-lootstream-host.sh"
   cp "$PREFIX_DIR/lootstream-host.svg" "$ICONS_DIR/lootstream-host.svg"
+  cp "$PREFIX_DIR/lootstream-host.png" "$ICONS_PNG_DIR/lootstream-host.png"
 
   cat > "$BIN_DIR/lootstream-host" <<EOF
 #!/usr/bin/env bash
@@ -384,7 +389,7 @@ Name=LootStream
 GenericName=Personal Media Center & Streaming Host
 Comment=Watch Movies, TV Shows & Music and stream over Wi-Fi to LootStream Android
 Exec=\"$PREFIX_DIR/start-lootstream-host.sh\"
-Icon=$ICONS_DIR/lootstream-host.svg
+Icon=$ICONS_PNG_DIR/lootstream-host.png
 Terminal=false
 StartupWMClass=lootstream-host
 Categories=AudioVideo;Video;Audio;Network;

@@ -35,7 +35,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
 UPDATE_CHECK_INTERVAL_SEC = 60
 DISCOVERY_PORT = 8766
@@ -1831,7 +1831,7 @@ class LinuxHostStore:
             install_kind = _detect_linux_install_kind()
             preferred_asset = "LootStreamHost-Linux.deb" if install_kind == "deb" else "LootStreamHost-Linux.run"
             fallback_asset = "LootStreamHost-Linux.run" if install_kind == "deb" else "LootStreamHost-Linux.deb"
-            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 0, 0)
+            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 1, 0)
             local_epoch = _local_host_build_epoch()
 
             chosen_rel = None
@@ -2161,6 +2161,12 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/app.js":
             self._send_static_file(WEB_DIR / "app.js")
+            return
+        if path in ("/lootstream-host.svg", "/favicon.ico"):
+            self._send_static_file(APP_DIR / "lootstream-host.svg")
+            return
+        if path == "/lootstream-host.png":
+            self._send_static_file(APP_DIR / "lootstream-host.png")
             return
 
         # Android + Host Shared API

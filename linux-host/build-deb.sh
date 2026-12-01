@@ -7,7 +7,7 @@ TMP_PKG="$(mktemp -d)"
 trap 'rm -rf "$TMP_PKG"' EXIT
 
 PKG_NAME="lootstream-host"
-PKG_VERSION="1.0.0"
+PKG_VERSION="1.1.0"
 
 chmod 0755 "$TMP_PKG"
 mkdir -p \
@@ -16,6 +16,7 @@ mkdir -p \
   "$TMP_PKG/usr/bin" \
   "$TMP_PKG/usr/share/applications" \
   "$TMP_PKG/usr/share/icons/hicolor/scalable/apps" \
+  "$TMP_PKG/usr/share/icons/hicolor/256x256/apps" \
   "$TMP_PKG/usr/lib/systemd/user"
 
 cp "$SCRIPT_DIR/lootstream_linux_host.py" "$TMP_PKG/opt/lootstream-host/"
@@ -24,7 +25,10 @@ cp "$SCRIPT_DIR/start-lootstream-host.sh" "$TMP_PKG/opt/lootstream-host/"
 cp "$SCRIPT_DIR/web/index.html" "$TMP_PKG/opt/lootstream-host/web/"
 cp "$SCRIPT_DIR/web/styles.css" "$TMP_PKG/opt/lootstream-host/web/"
 cp "$SCRIPT_DIR/web/app.js" "$TMP_PKG/opt/lootstream-host/web/"
+cp "$SCRIPT_DIR/lootstream-host.svg" "$TMP_PKG/opt/lootstream-host/lootstream-host.svg"
+cp "$SCRIPT_DIR/lootstream-host.png" "$TMP_PKG/opt/lootstream-host/lootstream-host.png"
 cp "$SCRIPT_DIR/lootstream-host.svg" "$TMP_PKG/usr/share/icons/hicolor/scalable/apps/lootstream-host.svg"
+cp "$SCRIPT_DIR/lootstream-host.png" "$TMP_PKG/usr/share/icons/hicolor/256x256/apps/lootstream-host.png"
 
 chmod 0755 \
   "$TMP_PKG/opt/lootstream-host/lootstream_linux_host.py" \
@@ -95,7 +99,16 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-  gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || true
+  gtk-update-icon-cache -f -q /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+TARGET_USER="${SUDO_USER:-}"
+if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
+  USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6 || true)"
+  if [[ -n "$USER_HOME" && -d "$USER_HOME/Desktop" ]]; then
+    cp /usr/share/applications/lootstream-host.desktop "$USER_HOME/Desktop/LootStream.desktop" 2>/dev/null || true
+    chown "$TARGET_USER:$TARGET_USER" "$USER_HOME/Desktop/LootStream.desktop" 2>/dev/null || true
+    chmod +x "$USER_HOME/Desktop/LootStream.desktop" 2>/dev/null || true
+  fi
 fi
 if command -v ufw >/dev/null 2>&1; then
   if ufw status 2>/dev/null | grep -qi "Status: active"; then

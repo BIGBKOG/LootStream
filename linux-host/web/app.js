@@ -513,7 +513,7 @@
         btnUpdatesTop.innerHTML = "&#8679; Update Ready";
       } else {
         btnUpdatesTop.classList.remove("has-update");
-        btnUpdatesTop.innerHTML = `&#8679; Updates v${escapeHtml((state.host && state.host.version) || "1.0.0")}`;
+        btnUpdatesTop.innerHTML = `&#8679; Updates v${escapeHtml((state.host && state.host.version) || "1.1.0")}`;
       }
     }
     if (!updateBanner) return;
@@ -1273,7 +1273,7 @@
       <div class="section-header" style="margin-bottom:0">
         <h3>App Version &amp; GitHub Auto-Updater</h3>
         <div class="version-pill-row">
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.0.0")} (${escapeHtml(upd.installKind || "run")})</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.1.0")} (${escapeHtml(upd.installKind || "run")})</span>
           ${upd.updateAvailable ? `<span class="version-pill ready">Update Ready</span>` : ""}
         </div>
       </div>

@@ -65,6 +65,7 @@ import com.example.ui.components.ExpressiveFloatingNavBar
 import com.example.ui.density.LocalScreenDensityInfo
 import com.example.ui.home.HomeTabContent
 import com.example.ui.theme.ExpressiveMotion
+import com.example.ui.theme.LootStreamAuroraBackground
 import com.example.ui.theme.rememberCollapsibleHeaderNestedScrollConnection
 import com.example.ui.theme.rememberCollapsibleHeaderState
 import kotlinx.coroutines.delay
@@ -261,11 +262,10 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        LootStreamAuroraBackground(modifier = Modifier.fillMaxSize())
         Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
             bottomBar = {
                 Column(
                     modifier = Modifier
@@ -274,8 +274,8 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             Brush.verticalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
                                 )
                             )
                         )

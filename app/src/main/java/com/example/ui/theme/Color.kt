@@ -2,10 +2,10 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val GamingDarkBackground = Color(0xFF0B0F19)
-val GamingDarkSurface = Color(0xFF131926)
-val GamingDarkSurfaceVariant = Color(0xFF1C2538)
-val GamingCardBorder = Color(0xFF26334D)
+val GamingDarkBackground = Color(0xFF0C1429)
+val GamingDarkSurface = Color(0xFF14203C)
+val GamingDarkSurfaceVariant = Color(0xFF1E2E52)
+val GamingCardBorder = Color(0xFF2D4473)
 
 // Neon & Brand Palette
 val NeonCyan = Color(0xFF00E5FF)
