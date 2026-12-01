@@ -115,9 +115,54 @@ jobs:
             "windows-host\LootStreamHost.cs"
           )
 
-          & $csc @cscArgs
-          if ($LASTEXITCODE -ne 0) {
-            throw "csc.exe failed with exit code $LASTEXITCODE"
+          $ErrorActionPreference = 'Continue'
+          $compileOutput = & $csc @cscArgs 2>&1
+          $exitCode = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($compileOutput) {
+            $compileOutput | ForEach-Object { Write-Host $_ }
+          }
+
+          if ($exitCode -ne 0) {
+            $roslynFallback = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\MSBuild\*\Bin\Roslyn\csc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($roslynFallback -and ($roslynFallback.FullName -ne $csc)) {
+              Write-Warning "Primary csc.exe failed (exit code $exitCode). Retrying with Roslyn: $($roslynFallback.FullName)"
+              $roslynArgs = @(
+                "/nologo",
+                "/noconfig",
+                "/langversion:5",
+                "/target:winexe",
+                "/optimize+",
+                "/utf8output",
+                "/codepage:65001",
+                "/win32icon:$winIcon",
+                "/lib:$fxDir",
+                "/lib:$wpfDir",
+                "/out:$outExe",
+                "/reference:$fxDir\mscorlib.dll",
+                "/reference:$fxDir\System.dll",
+                "/reference:$fxDir\System.Core.dll",
+                "/reference:$fxDir\System.Web.Extensions.dll",
+                "/reference:$fxDir\System.Windows.Forms.dll",
+                "/reference:$fxDir\System.Drawing.dll"
+              ) + $wpfRefs + @(
+                "/resource:linux-host\web\index.html,index.html",
+                "/resource:linux-host\web\styles.css,styles.css",
+                "/resource:linux-host\web\app.js,app.js",
+                "windows-host\LootStreamHost.cs"
+              )
+              $ErrorActionPreference = 'Continue'
+              $roslynOut = & $roslynFallback.FullName @roslynArgs 2>&1
+              $exitCode = $LASTEXITCODE
+              $ErrorActionPreference = 'Stop'
+              if ($roslynOut) {
+                $roslynOut | ForEach-Object { Write-Host $_ }
+              }
+            }
+          }
+
+          if ($exitCode -ne 0) {
+            throw "csc.exe failed with exit code $exitCode"
           }
           if (-not (Test-Path $outExe)) {
             throw "LootStreamHost-Setup.exe was not generated."

@@ -16,7 +16,10 @@ if not exist "%CSC%" (
 set "FXDIR=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
 if not exist "%FXDIR%\System.Windows.Forms.dll" set "FXDIR=%WINDIR%\Microsoft.NET\Framework\v4.0.30319"
 
-"%CSC%" /nologo /target:winexe /optimize+ /utf8output /codepage:65001 /win32icon:"%~dp0lootstream-host.ico" /out:"%~dp0LootStreamHost-Setup.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:"%FXDIR%\WPF\System.Xaml.dll" /reference:"%FXDIR%\WPF\WindowsBase.dll" /reference:"%FXDIR%\WPF\PresentationCore.dll" /reference:"%FXDIR%\WPF\PresentationFramework.dll" /reference:"%FXDIR%\WPF\WindowsFormsIntegration.dll" /resource:"%~dp0..\linux-host\web\index.html,index.html" /resource:"%~dp0..\linux-host\web\styles.css,styles.css" /resource:"%~dp0..\linux-host\web\app.js,app.js" "%~dp0LootStreamHost.cs"
+set "XAML_DLL=%FXDIR%\System.Xaml.dll"
+if not exist "%XAML_DLL%" set "XAML_DLL=%FXDIR%\WPF\System.Xaml.dll"
+
+"%CSC%" /nologo /target:winexe /optimize+ /utf8output /codepage:65001 /win32icon:"%~dp0lootstream-host.ico" /out:"%~dp0LootStreamHost-Setup.exe" /reference:System.dll /reference:System.Core.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:"%XAML_DLL%" /reference:"%FXDIR%\WPF\WindowsBase.dll" /reference:"%FXDIR%\WPF\PresentationCore.dll" /reference:"%FXDIR%\WPF\PresentationFramework.dll" /reference:"%FXDIR%\WPF\WindowsFormsIntegration.dll" /resource:"%~dp0..\linux-host\web\index.html,index.html" /resource:"%~dp0..\linux-host\web\styles.css,styles.css" /resource:"%~dp0..\linux-host\web\app.js,app.js" "%~dp0LootStreamHost.cs"
 
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Compilation failed.
