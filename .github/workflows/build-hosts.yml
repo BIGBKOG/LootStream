@@ -142,6 +142,7 @@ jobs:
                 "/reference:$fxDir\mscorlib.dll",
                 "/reference:$fxDir\System.dll",
                 "/reference:$fxDir\System.Core.dll",
+                "/reference:$fxDir\System.Xml.dll",
                 "/reference:$fxDir\System.Web.Extensions.dll",
                 "/reference:$fxDir\System.Windows.Forms.dll",
                 "/reference:$fxDir\System.Drawing.dll"

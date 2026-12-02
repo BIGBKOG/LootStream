@@ -3064,7 +3064,7 @@ namespace LootStreamHost
         private Button _btnTheaterFav;
         private Button _btnTheaterWatched;
         private Button _btnTheaterMute;
-        private Button _btnTheaterFullscreen;
+        private CyberPillButton _btnTheaterFullscreen;
         private CinemaSlider _seekBar;
         private CinemaSlider _volumeBar;
         private bool _isSeekingDrag;
