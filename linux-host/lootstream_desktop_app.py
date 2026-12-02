@@ -675,6 +675,9 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         "udp_discovery": tk.BooleanVar(value=bool(getattr(store, "udp_discovery_enabled", True))),
         "auto_web_fallback": tk.BooleanVar(value=bool(getattr(store, "auto_web_fallback", True))),
         "prefer_web_player": tk.BooleanVar(value=bool(getattr(store, "prefer_web_player", True))),
+        "retroarch_path": tk.StringVar(value=str(getattr(store, "retroarch_path", "") or "")),
+        "retroarch_cores_dir": tk.StringVar(value=str(getattr(store, "retroarch_cores_dir", "") or "")),
+        "prefer_native_retroarch": tk.BooleanVar(value=bool(getattr(store, "prefer_native_retroarch", False))),
         "tmdb_key": tk.StringVar(value=""),
         "omdb_key": tk.StringVar(value=""),
         "now_playing_proc": None,
@@ -996,9 +999,20 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 raw = store.by_id.get(item.get("id", ""))
                 if raw:
                     file_path = raw.get("filePath", "")
-        if getattr(store, "prefer_web_player", False):
+        is_rom = bool(item.get("romSystem")) or str(item.get("codecBadge") or "").upper() in ("NES", "SNES") or (
+            Path(file_path).suffix.lower() in (".nes", ".sfc", ".smc", ".zip") if file_path else False
+        )
+        if is_rom and getattr(store, "prefer_native_retroarch", False):
+            ok_ra, ra_msg = store.launch_native_retroarch(item["id"])
+            if ok_ra:
+                lbl_now_playing.configure(text=ra_msg, fg=GOLD)
+                return
+        if is_rom or getattr(store, "prefer_web_player", False):
             open_browser_theater(f"{scheme_hdr}://127.0.0.1:{store.port}/#play={item['id']}")
-            lbl_now_playing.configure(text=f"Launched Web Theater: {item['title']}", fg=GREEN)
+            lbl_now_playing.configure(
+                text=f"Launched {'Web Arcade Emulator (RetroArch Libretro)' if is_rom else 'Web Theater'}: {item['title']}",
+                fg=GREEN,
+            )
             return
         stop_local_player()
         proc, info = _launch_native_media_player(file_path)
@@ -1800,6 +1814,9 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 use_https=bool(state_ui["use_https"].get()),
                 https_cert_path=state_ui["https_cert_path"].get().strip(),
                 https_key_path=state_ui["https_key_path"].get().strip(),
+                retroarch_path=state_ui["retroarch_path"].get().strip(),
+                retroarch_cores_dir=state_ui["retroarch_cores_dir"].get().strip(),
+                prefer_native_retroarch=bool(state_ui["prefer_native_retroarch"].get()),
                 udp_discovery_enabled=bool(state_ui["udp_discovery"].get()),
                 auto_web_fallback=bool(state_ui["auto_web_fallback"].get()),
                 prefer_web_player=bool(state_ui["prefer_web_player"].get()),
@@ -1885,6 +1902,55 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             activebackground=SURFACE,
             activeforeground=TEXT,
         ).pack(anchor="w")
+
+        # Card 3.5: RetroArch Libretro Core Loader
+        ra_info = store.discover_retroarch_setup()
+        ra_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        ra_shell.pack(fill=tk.X, pady=(0, 12))
+        ra_cfg = tk.Frame(ra_shell, bg=SURFACE, padx=18, pady=14)
+        ra_cfg.pack(fill=tk.X)
+        ra_cores_cnt = len(ra_info.get("cores") or [])
+        ra_hdr_txt = (
+            f"RetroArch Libretro Core Loader   ·   Native RetroArch Detected ({ra_cores_cnt} NES/SNES cores)"
+            if ra_info.get("installed")
+            else "RetroArch Libretro Core Loader   ·   Web Libretro Active (Nestopia / FCEUmm / Snes9x)"
+        )
+        tk.Label(
+            ra_cfg,
+            text=ra_hdr_txt,
+            bg=SURFACE,
+            fg=GOLD,
+            font=("Sans", 10.5, "bold"),
+        ).grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 6))
+
+        tk.Checkbutton(
+            ra_cfg,
+            text="Launch .nes/.sfc/.smc/.zip games in Desktop Native RetroArch (when cores found) instead of Web Arcade",
+            variable=state_ui["prefer_native_retroarch"],
+            command=lambda: store.update_config(prefer_native_retroarch=bool(state_ui["prefer_native_retroarch"].get())),
+            bg=SURFACE,
+            fg=TEXT,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(0, 6))
+
+        tk.Label(ra_cfg, text="RetroArch Bin:", bg=SURFACE, fg=MUTED).grid(row=2, column=0, sticky="w", padx=(0, 6))
+        tk.Entry(ra_cfg, textvariable=state_ui["retroarch_path"], bg=SURFACE_ALT, fg=TEXT, width=28, relief=tk.FLAT).grid(row=2, column=1, padx=(0, 12), ipady=4)
+        tk.Label(ra_cfg, text="Cores Dir:", bg=SURFACE, fg=MUTED).grid(row=2, column=2, sticky="w", padx=(0, 6))
+        tk.Entry(ra_cfg, textvariable=state_ui["retroarch_cores_dir"], bg=SURFACE_ALT, fg=TEXT, width=28, relief=tk.FLAT).grid(row=2, column=3, padx=(0, 10), ipady=4)
+        PillButton(
+            ra_cfg,
+            text="Save RetroArch",
+            command=lambda: save_all_settings_action(False),
+            bg_color=SURFACE_ALT,
+            fg_color=GOLD,
+            parent_bg=SURFACE,
+            border_color=BORDER,
+            width=126,
+            height=30,
+            radius=15,
+        ).grid(row=2, column=4, sticky="w")
 
         # Card 4: Private TMDb & OMDb Keys
         tmdb_set, omdb_set = store.get_metadata_provider_status()

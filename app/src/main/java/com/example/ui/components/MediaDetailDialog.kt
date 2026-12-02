@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
@@ -80,6 +81,7 @@ fun MediaDetailDialog(
     onBrowseSeasons: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayClick: (Boolean) -> Unit,
+    onOpenRetroArch: (() -> Unit)? = null,
     onToggleFavorite: () -> Unit,
     onToggleWatchlist: () -> Unit,
     onUpdateWatchStatus: (WatchStatus) -> Unit,
@@ -335,6 +337,28 @@ fun MediaDetailDialog(
                             ) {
                                 Icon(Icons.Default.Replay, contentDescription = s.actionReplay, modifier = Modifier.size(18.dp))
                             }
+                        }
+                    }
+
+                    if (item.isEmulatedGame && onOpenRetroArch != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onOpenRetroArch,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_retroarch_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Memory,
+                                contentDescription = "RetroArch Core Loader",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("RetroArch Core Loader (Cores, Shaders & Cheats)", fontWeight = FontWeight.Bold)
                         }
                     }
 

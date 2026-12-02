@@ -297,6 +297,39 @@ class MediaRepository(private val context: Context) {
                 .replace('_', ' ')
                 .ifBlank { uri.lastPathSegment?.substringAfterLast('/') ?: "Local Media" }
 
+            val extLower = displayName.substringAfterLast('.', "").lowercase()
+            if (extLower in setOf("nes", "sfc", "smc", "zip")) {
+                val inspectedRom = com.example.emulator.RomStreamLoader.inspectLocalRomFromUri(
+                    context = context,
+                    uri = uri,
+                    displayName = displayName,
+                    sizeBytes = sizeBytes
+                )
+                if (inspectedRom != null) {
+                    val stableId = "local_${uri.toString().hashCode().toUInt()}"
+                    imported.add(
+                        MediaItemEntity.fromDomain(
+                            MediaItem(
+                                id = stableId,
+                                title = inspectedRom.cleanTitle,
+                                subtitle = "${inspectedRom.system.label} ROM • Device Storage",
+                                overview = "Playable ${inspectedRom.system.label} cartridge (${inspectedRom.entryName})",
+                                mediaType = MediaType.GAME,
+                                sourceType = MediaSourceType.LOCAL,
+                                streamUrl = uri.toString(),
+                                posterUrl = "",
+                                codecBadge = inspectedRom.system.label,
+                                addedAt = System.currentTimeMillis(),
+                                fileSizeBytes = inspectedRom.fileSizeBytes
+                            )
+                        )
+                    )
+                    continue
+                } else if (extLower == "zip") {
+                    continue
+                }
+            }
+
             var durationMs = 0L
             var metaTitle = ""
             var artist = ""

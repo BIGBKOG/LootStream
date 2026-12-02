@@ -26,6 +26,11 @@ import com.example.data.remote.LootStreamHostClient
 import com.example.data.repository.MediaRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocaleSyncHelper
+import com.example.emulator.EmulationEngineMode
+import com.example.emulator.LibretroCore
+import com.example.emulator.RetroArchConfig
+import com.example.emulator.RetroArchShader
+import com.example.emulator.RomSystem
 import com.example.player.MediaPlaybackController
 import com.example.player.PlaybackUiState
 import com.example.preferences.AccentTheme
@@ -219,6 +224,33 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _selectedMediaDetail = MutableStateFlow<MediaItem?>(null)
     val selectedMediaDetail: StateFlow<MediaItem?> = _selectedMediaDetail.asStateFlow()
+
+    private val _activeEmulatorItem = MutableStateFlow<MediaItem?>(null)
+    val activeEmulatorItem: StateFlow<MediaItem?> = _activeEmulatorItem.asStateFlow()
+
+    private val _activeEmulatorEngineOverride = MutableStateFlow<EmulationEngineMode?>(null)
+    val activeEmulatorEngineOverride: StateFlow<EmulationEngineMode?> = _activeEmulatorEngineOverride.asStateFlow()
+
+    private val _showRetroArchDialog = MutableStateFlow(false)
+    val showRetroArchDialog: StateFlow<Boolean> = _showRetroArchDialog.asStateFlow()
+
+    private val _retroArchDialogTarget = MutableStateFlow<MediaItem?>(null)
+    val retroArchDialogTarget: StateFlow<MediaItem?> = _retroArchDialogTarget.asStateFlow()
+
+    private fun readRetroArchConfigFromPrefs(): RetroArchConfig {
+        return RetroArchConfig(
+            engineMode = EmulationEngineMode.fromId(preferences.emulatorEngineMode),
+            nesCore = LibretroCore.fromId(preferences.emulatorNesCore, RomSystem.NES),
+            snesCore = LibretroCore.fromId(preferences.emulatorSnesCore, RomSystem.SNES),
+            shader = RetroArchShader.fromId(preferences.emulatorShader),
+            fastForwardRatio = preferences.emulatorFastForwardRatio,
+            rewindEnabled = preferences.emulatorRewindEnabled,
+            saveSlot = preferences.emulatorSaveSlot
+        )
+    }
+
+    private val _retroArchConfig = MutableStateFlow(readRetroArchConfigFromPrefs())
+    val retroArchConfig: StateFlow<RetroArchConfig> = _retroArchConfig.asStateFlow()
 
     private val _showAddMediaSheet = MutableStateFlow(false)
     val showAddMediaSheet: StateFlow<Boolean> = _showAddMediaSheet.asStateFlow()
@@ -464,7 +496,67 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _showOnboardingDialog.value = true
     }
 
+    fun openRetroArchCoreLoader(targetItem: MediaItem? = null) {
+        _retroArchDialogTarget.value = targetItem
+        _showRetroArchDialog.value = true
+    }
+
+    fun dismissRetroArchCoreLoader() {
+        _showRetroArchDialog.value = false
+        _retroArchDialogTarget.value = null
+    }
+
+    fun setEmulatorEngineMode(mode: EmulationEngineMode) {
+        preferences.emulatorEngineMode = mode.id
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun setEmulatorNesCore(core: LibretroCore) {
+        preferences.emulatorNesCore = core.id
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun setEmulatorSnesCore(core: LibretroCore) {
+        preferences.emulatorSnesCore = core.id
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun setEmulatorShader(shader: RetroArchShader) {
+        preferences.emulatorShader = shader.id
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun setEmulatorFastForwardRatio(ratio: String) {
+        preferences.emulatorFastForwardRatio = ratio
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun setEmulatorRewindEnabled(enabled: Boolean) {
+        preferences.emulatorRewindEnabled = enabled
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun setEmulatorSaveSlot(slot: Int) {
+        preferences.emulatorSaveSlot = slot
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
+    }
+
+    fun closeEmulator() {
+        _activeEmulatorItem.value = null
+        _activeEmulatorEngineOverride.value = null
+    }
+
+    fun playGameWithEngine(item: MediaItem, engineOverride: EmulationEngineMode? = null) {
+        playbackController.stopAndClose()
+        _activeEmulatorEngineOverride.value = engineOverride
+        _activeEmulatorItem.value = item
+    }
+
     fun playMedia(item: MediaItem, queue: List<MediaItem>? = null, startFromBeginning: Boolean = false) {
+        if (item.isEmulatedGame) {
+            playGameWithEngine(item, null)
+            return
+        }
         val effectiveQueue = queue ?: filteredLibraryItems.value.ifEmpty { listOf(item) }
         playbackController.playMedia(
             item = item,
@@ -726,6 +818,9 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             if (playbackState.value.currentItem?.id == item.id) {
                 playbackController.stopAndClose()
+            }
+            if (_activeEmulatorItem.value?.id == item.id) {
+                _activeEmulatorItem.value = null
             }
             repository.deleteMediaItem(item.id)
             if (_selectedMediaDetail.value?.id == item.id) {
@@ -1104,6 +1199,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _lastUpdateCheckMs.value = preferences.lastUpdateCheckMs
         _dismissedUpdateVersion.value = preferences.dismissedUpdateVersion
         _userProfile.value = UserProfileManager.getProfile(preferences)
+        _retroArchConfig.value = readRetroArchConfigFromPrefs()
     }
 
     override fun onCleared() {

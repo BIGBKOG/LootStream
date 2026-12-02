@@ -59,6 +59,7 @@ import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.i18n.LocalAppStrings
+import com.example.emulator.GameEmulatorOverlay
 import com.example.player.LootStreamPlayerOverlay
 import com.example.player.MiniPlayerBar
 import com.example.ui.components.ExpressiveFloatingNavBar
@@ -98,6 +99,9 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val servers by viewModel.servers.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val playbackState by viewModel.playbackState.collectAsState()
+    val activeEmulatorItem by viewModel.activeEmulatorItem.collectAsState()
+    val activeEmulatorEngineOverride by viewModel.activeEmulatorEngineOverride.collectAsState()
+    val retroArchConfig by viewModel.retroArchConfig.collectAsState()
 
     val isSyncing by viewModel.isSyncing.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
@@ -164,7 +168,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     }
 
     val launchDocumentPicker: () -> Unit = {
-        documentPickerLauncher.launch(arrayOf("video/*", "audio/*"))
+        documentPickerLauncher.launch(arrayOf("*/*"))
     }
 
     val activeFilterCount = remember(sourceFilter, mediaTypeFilter, watchStatusFilter, sortOption) {
@@ -251,7 +255,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     )
 
     BackHandler(
-        enabled = !playbackState.isPlayerExpanded &&
+        enabled = !playbackState.isPlayerExpanded && activeEmulatorItem == null &&
             (isSearchVisible || (selectedTab == MainTab.LIBRARY && selectedShowKey != null) || selectedTab != MainTab.HOME)
     ) {
         when {
@@ -499,7 +503,10 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                     viewModel.playMedia(item = item, queue = queue)
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                onToggleWatchlist = { viewModel.toggleWatchlist(it) }
+                                onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                                retroArchConfig = retroArchConfig,
+                                onSelectEngineMode = { viewModel.setEmulatorEngineMode(it) },
+                                onOpenRetroArchLoader = { viewModel.openRetroArchCoreLoader(it) }
                             )
 
                             MainTab.UP_NEXT -> UpNextTimelineTabContent(
@@ -598,6 +605,24 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                 onCycleResizeMode = { viewModel.playbackController.cycleResizeMode() },
                 onRetry = { viewModel.playbackController.retryCurrent() }
             )
+        }
+
+        AnimatedVisibility(
+            visible = activeEmulatorItem != null,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 }
+        ) {
+            val gameItem = activeEmulatorItem
+            if (gameItem != null) {
+                val hostServer = servers.firstOrNull { it.id == gameItem.serverId }
+                GameEmulatorOverlay(
+                    item = gameItem,
+                    server = hostServer,
+                    preferences = viewModel.preferences,
+                    initialEngineOverride = activeEmulatorEngineOverride,
+                    onClose = { viewModel.closeEmulator() }
+                )
+            }
         }
     }
 }

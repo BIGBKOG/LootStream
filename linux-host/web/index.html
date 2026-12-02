@@ -222,6 +222,106 @@
     </div>
   </div>
 
+  <!-- Fullscreen NES / SNES Arcade Emulator Modal (Basic + RetroArch Libretro) -->
+  <div class="theater-modal arcade-modal hidden" id="arcade-modal">
+    <div class="theater-header arcade-header">
+      <div class="theater-title-wrap">
+        <div class="theater-title">
+          <span class="arcade-sys-badge" id="arcade-sys-badge">NES</span>
+          <span class="arcade-engine-badge" id="arcade-engine-badge">RETROARCH</span>
+          <span id="arcade-title">Retro Arcade</span>
+        </div>
+        <div class="theater-subtitle" id="arcade-subtitle">Streamed from host · Keyboard + Controller ready</div>
+      </div>
+      <div class="arcade-gamepad-pill" id="arcade-gamepad-pill">No external controller detected (Keyboard ready)</div>
+      <div class="theater-actions arcade-actions-wrap">
+        <select id="arcade-core-select" class="speed-select arcade-select" title="Libretro Core"></select>
+        <select id="arcade-shader-select" class="speed-select arcade-select" title="RetroArch GLSL Shader">
+          <option value="">Shader: None</option>
+          <option value="crt-easymode.glslp">CRT Easymode</option>
+          <option value="crt-aperture.glslp">CRT Aperture</option>
+          <option value="crt-geom.glslp">CRT Geom</option>
+          <option value="crt-mattias.glslp">CRT Mattias</option>
+          <option value="2xScaleHQ.glslp">2xScaleHQ</option>
+          <option value="4xScaleHQ.glslp">4xScaleHQ</option>
+        </select>
+        <select id="arcade-slot-select" class="speed-select arcade-select" title="Save State Slot">
+          <option value="0">Slot 1</option>
+          <option value="1">Slot 2</option>
+          <option value="2">Slot 3</option>
+          <option value="3">Slot 4</option>
+        </select>
+        <button class="btn-glass btn-pill btn-sm" id="arcade-ff-btn" title="Toggle Fast Forward">FF</button>
+        <button class="btn-glass btn-pill btn-sm" id="arcade-rewind-btn" title="Hold / Toggle Rewind">Rewind</button>
+        <button class="btn-glass btn-pill btn-sm" id="arcade-cheats-btn" title="Game Genie / Pro Action Replay Cheats">Cheats</button>
+        <button class="btn-glass btn-pill btn-sm" id="arcade-menu-btn" title="Toggle RetroArch Quick Menu">Quick Menu</button>
+        <button class="btn-glass btn-pill btn-sm hidden" id="arcade-native-ra-btn" title="Launch on Desktop RetroArch">Native RA</button>
+        <button class="btn-glass btn-pill btn-sm" id="arcade-keybinds-btn">Key Binds</button>
+        <button class="btn-ghost btn-pill btn-sm" id="arcade-save-btn">Save</button>
+        <button class="btn-ghost btn-pill btn-sm" id="arcade-load-btn">Load</button>
+        <button class="btn-ghost btn-pill btn-sm" id="arcade-reset-btn">Reset</button>
+        <button class="btn-ghost btn-pill btn-sm" id="arcade-mute-btn">Mute</button>
+        <button class="btn-ghost btn-pill btn-sm" id="arcade-fullscreen-btn">Fullscreen</button>
+        <button class="btn-danger btn-pill btn-sm" id="arcade-close-btn">Exit</button>
+      </div>
+    </div>
+    <div class="theater-stage arcade-stage" id="arcade-stage">
+      <div class="arcade-mount" id="arcade-mount"></div>
+    </div>
+    <div class="theater-footer arcade-footer">
+      <span id="arcade-binds-hint">D-Pad: Arrows | A: Z | B: X | X: A | Y: S | L/R: Q/E | Start: Enter | Select: Shift</span>
+      <span class="theater-sync-status" id="arcade-status-text">Plug in USB or Bluetooth controller anytime</span>
+    </div>
+  </div>
+
+  <!-- RetroArch Cheats Manager Modal -->
+  <div class="modal-backdrop hidden" id="cheats-modal">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div>
+          <h3>RetroArch Cheats Manager</h3>
+          <div class="modal-sub">Add Game Genie, Pro Action Replay, or raw codes for the active ROM</div>
+        </div>
+        <button class="icon-btn" id="cheats-modal-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="cheats-add-row">
+          <input type="text" id="cheat-desc-input" class="input-dark" placeholder="Description (e.g. Infinite Lives)" />
+          <input type="text" id="cheat-code-input" class="input-dark" placeholder="Code (e.g. SXIOPO or 7E0DBE09)" />
+          <button class="btn-primary btn-pill btn-sm" id="cheat-add-btn">Add Code</button>
+        </div>
+        <div class="cheats-list" id="cheats-list"></div>
+        <div class="meta-search-actions" style="justify-content:flex-end;margin-top:10px;">
+          <button class="btn-primary btn-pill btn-sm" id="cheats-done-btn">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Binds Editor Modal -->
+  <div class="modal-backdrop hidden" id="keybinds-modal">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div>
+          <h3>Arcade Keyboard Binds</h3>
+          <div class="modal-sub">Click any button, then press a key. Saved automatically for NES &amp; SNES. USB &amp; Bluetooth gamepads also work automatically.</div>
+        </div>
+        <button class="icon-btn" id="keybinds-modal-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="keybinds-preset-row">
+          <button class="btn-ghost btn-pill btn-sm" id="kb-preset-arrows">Preset: Arrows + Z/X</button>
+          <button class="btn-ghost btn-pill btn-sm" id="kb-preset-wasd">Preset: WASD + J/K/U/I</button>
+          <button class="btn-ghost btn-pill btn-sm" id="kb-reset-default">Reset Default</button>
+        </div>
+        <div class="keybinds-grid" id="keybinds-grid"></div>
+        <div class="meta-search-actions" style="justify-content:flex-end;margin-top:8px;">
+          <button class="btn-primary btn-pill btn-sm" id="keybinds-done-btn">Done &amp; Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Pair Android QR Modal -->
   <div class="modal-backdrop hidden" id="qr-modal">
     <div class="modal-card modal-compact">

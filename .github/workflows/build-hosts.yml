@@ -51,7 +51,18 @@ jobs:
             "windows-host\lootstream-host.ico",
             "linux-host\web\index.html",
             "linux-host\web\styles.css",
-            "linux-host\web\app.js"
+            "linux-host\web\app.js",
+            "linux-host\web\emulator\emulator.min.js",
+            "linux-host\web\emulator\emulator.min.css",
+            "linux-host\web\emulator\version.json",
+            "linux-host\web\emulator\compression\extract7z.js",
+            "linux-host\web\emulator\compression\extractzip.js",
+            "linux-host\web\emulator\cores\reports\fceumm.json",
+            "linux-host\web\emulator\cores\reports\nestopia.json",
+            "linux-host\web\emulator\cores\reports\snes9x.json",
+            "linux-host\web\emulator\cores\fceumm-legacy-wasm.data",
+            "linux-host\web\emulator\cores\nestopia-legacy-wasm.data",
+            "linux-host\web\emulator\cores\snes9x-legacy-wasm.data"
           )
           foreach ($f in $required) {
             if (-not (Test-Path $f)) { throw "Missing required input file: $f" }
@@ -112,6 +123,17 @@ jobs:
             "/resource:linux-host\web\index.html,index.html",
             "/resource:linux-host\web\styles.css,styles.css",
             "/resource:linux-host\web\app.js,app.js",
+            "/resource:linux-host\web\emulator\emulator.min.js,emulator.min.js",
+            "/resource:linux-host\web\emulator\emulator.min.css,emulator.min.css",
+            "/resource:linux-host\web\emulator\version.json,emulator.version.json",
+            "/resource:linux-host\web\emulator\compression\extract7z.js,emulator.extract7z.js",
+            "/resource:linux-host\web\emulator\compression\extractzip.js,emulator.extractzip.js",
+            "/resource:linux-host\web\emulator\cores\reports\fceumm.json,emulator.fceumm.json",
+            "/resource:linux-host\web\emulator\cores\reports\nestopia.json,emulator.nestopia.json",
+            "/resource:linux-host\web\emulator\cores\reports\snes9x.json,emulator.snes9x.json",
+            "/resource:linux-host\web\emulator\cores\fceumm-legacy-wasm.data,emulator.fceumm-legacy-wasm.data",
+            "/resource:linux-host\web\emulator\cores\nestopia-legacy-wasm.data,emulator.nestopia-legacy-wasm.data",
+            "/resource:linux-host\web\emulator\cores\snes9x-legacy-wasm.data,emulator.snes9x-legacy-wasm.data",
             "windows-host\LootStreamHost.cs"
           )
 
@@ -150,6 +172,17 @@ jobs:
                 "/resource:linux-host\web\index.html,index.html",
                 "/resource:linux-host\web\styles.css,styles.css",
                 "/resource:linux-host\web\app.js,app.js",
+                "/resource:linux-host\web\emulator\emulator.min.js,emulator.min.js",
+                "/resource:linux-host\web\emulator\emulator.min.css,emulator.min.css",
+                "/resource:linux-host\web\emulator\version.json,emulator.version.json",
+                "/resource:linux-host\web\emulator\compression\extract7z.js,emulator.extract7z.js",
+                "/resource:linux-host\web\emulator\compression\extractzip.js,emulator.extractzip.js",
+                "/resource:linux-host\web\emulator\cores\reports\fceumm.json,emulator.fceumm.json",
+                "/resource:linux-host\web\emulator\cores\reports\nestopia.json,emulator.nestopia.json",
+                "/resource:linux-host\web\emulator\cores\reports\snes9x.json,emulator.snes9x.json",
+                "/resource:linux-host\web\emulator\cores\fceumm-legacy-wasm.data,emulator.fceumm-legacy-wasm.data",
+                "/resource:linux-host\web\emulator\cores\nestopia-legacy-wasm.data,emulator.nestopia-legacy-wasm.data",
+                "/resource:linux-host\web\emulator\cores\snes9x-legacy-wasm.data,emulator.snes9x-legacy-wasm.data",
                 "windows-host\LootStreamHost.cs"
               )
               $ErrorActionPreference = 'Continue'

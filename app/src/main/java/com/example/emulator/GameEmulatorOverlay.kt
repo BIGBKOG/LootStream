@@ -1,0 +1,745 @@
+package com.example.emulator
+
+import android.util.Base64
+import android.webkit.WebView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.HostServerConfig
+import com.example.data.model.MediaItem
+import com.example.preferences.AppPreferences
+import kotlinx.coroutines.delay
+
+@Composable
+fun GameEmulatorOverlay(
+    item: MediaItem,
+    server: HostServerConfig?,
+    preferences: AppPreferences,
+    initialEngineOverride: EmulationEngineMode? = null,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    BackHandler { onClose() }
+
+    var loadedRom by remember(item.id) { mutableStateOf<LoadedRomData?>(null) }
+    var loadError by remember(item.id) { mutableStateOf<String?>(null) }
+    var isCoreReady by remember(item.id) { mutableStateOf(false) }
+    var isMuted by remember { mutableStateOf(false) }
+    var toastBanner by remember { mutableStateOf<String?>(null) }
+
+    // Engine & RetroArch Core Loader state
+    var engineMode by remember(item.id) {
+        mutableStateOf(initialEngineOverride ?: EmulationEngineMode.fromId(preferences.emulatorEngineMode))
+    }
+    var activeShader by remember(item.id) {
+        mutableStateOf(RetroArchShader.fromId(preferences.emulatorShader))
+    }
+    var fastForwardRatio by remember(item.id) {
+        mutableStateOf(preferences.emulatorFastForwardRatio)
+    }
+    var rewindEnabled by remember(item.id) {
+        mutableStateOf(preferences.emulatorRewindEnabled)
+    }
+    var activeSlot by remember(item.id) {
+        mutableIntStateOf(preferences.emulatorSaveSlot)
+    }
+    var selectedCoreOverride by remember(item.id) {
+        mutableStateOf<LibretroCore?>(null)
+    }
+    var occupiedSlots by remember(item.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    var hasSramFile by remember(item.id) { mutableStateOf(false) }
+    var initialSramBase64 by remember(item.id) { mutableStateOf("") }
+    var cheats by remember(item.id) { mutableStateOf(EmulatorSaveStore.loadCheats(context, item.id)) }
+    var isFastForwardActive by remember(item.id) { mutableStateOf(false) }
+    var isRewindActive by remember(item.id) { mutableStateOf(false) }
+    var showRetroArchMenu by remember { mutableStateOf(false) }
+
+    // Controller / Input state
+    var showControlsDialog by remember { mutableStateOf(false) }
+    var capturingButton by remember { mutableStateOf<EmuButton?>(null) }
+    var showTouchControls by remember { mutableStateOf(preferences.emulatorShowTouchControls) }
+    var hapticsEnabled by remember { mutableStateOf(preferences.emulatorHapticsEnabled) }
+    var swapNintendoAB by remember { mutableStateOf(preferences.emulatorSwapNintendoAB) }
+    var touchOpacity by remember { mutableFloatStateOf(preferences.emulatorTouchOpacity) }
+    var keyBinds by remember {
+        mutableStateOf(EmuButton.parseKeyBindsJson(preferences.emulatorKeyBindsJson))
+    }
+
+    val connectedControllers by ControllerInputDispatcher.connectedControllers.collectAsState()
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(keyBinds, swapNintendoAB, capturingButton) {
+        ControllerInputDispatcher.keyBinds = keyBinds
+        ControllerInputDispatcher.swapNintendoAB = swapNintendoAB
+        ControllerInputDispatcher.isCapturingBind = capturingButton != null
+    }
+
+    LaunchedEffect(item.id, server?.serverUrl) {
+        loadedRom = null
+        loadError = null
+        isCoreReady = false
+        val res = RomStreamLoader.loadRomForPlay(context, item, server)
+        res.onSuccess { rom ->
+            loadedRom = rom
+            occupiedSlots = EmulatorSaveStore.getOccupiedSlots(context, item.id, rom.system)
+            val sramBytes = EmulatorSaveStore.loadSramBytes(context, item.id, rom.system)
+            hasSramFile = sramBytes != null && sramBytes.isNotEmpty()
+            initialSramBase64 = if (sramBytes != null && sramBytes.isNotEmpty()) {
+                Base64.encodeToString(sramBytes, Base64.NO_WRAP)
+            } else {
+                ""
+            }
+        }.onFailure { err ->
+            loadError = err.message ?: "Unable to stream ROM cartridge"
+        }
+    }
+
+    LaunchedEffect(toastBanner) {
+        if (toastBanner != null) {
+            delay(2600L)
+            toastBanner = null
+        }
+    }
+
+    DisposableEffect(item.id) {
+        ControllerInputDispatcher.startMonitoring(context)
+        val target = object : ControllerInputDispatcher.Target {
+            override fun onEmulatorButtonState(button: EmuButton, pressed: Boolean) {
+                val wv = webViewRef ?: return
+                val valInt = if (pressed) 1 else 0
+                wv.post {
+                    wv.evaluateJavascript("window.__lsSim && window.__lsSim(${button.retroId}, $valInt);", null)
+                }
+            }
+
+            override fun onCaptureKeyBind(keyCode: Int): Boolean {
+                val targetBtn = capturingButton ?: return false
+                val updated = keyBinds.toMutableMap()
+                updated[targetBtn] = keyCode
+                keyBinds = updated
+                preferences.emulatorKeyBindsJson = EmuButton.serializeKeyBindsJson(updated)
+                capturingButton = null
+                return true
+            }
+        }
+        ControllerInputDispatcher.attachTarget(target)
+        onDispose {
+            ControllerInputDispatcher.detachTarget(target)
+        }
+    }
+
+    fun sendButtonInput(button: EmuButton, pressed: Boolean) {
+        val wv = webViewRef ?: return
+        val valInt = if (pressed) 1 else 0
+        wv.evaluateJavascript("window.__lsSim && window.__lsSim(${button.retroId}, $valInt);", null)
+    }
+
+    val activeRom = loadedRom
+    val effectiveSystem = activeRom?.system ?: RomSystem.fromString(item.detectedRomSystem)
+    val resolvedCore = remember(effectiveSystem, engineMode, selectedCoreOverride) {
+        val forced = selectedCoreOverride
+        if (forced != null && forced.system == effectiveSystem) {
+            forced
+        } else if (engineMode == EmulationEngineMode.BASIC) {
+            if (effectiveSystem == RomSystem.SNES) LibretroCore.SNES9X else LibretroCore.FCEUMM
+        } else {
+            val savedId = if (effectiveSystem == RomSystem.SNES) preferences.emulatorSnesCore else preferences.emulatorNesCore
+            LibretroCore.fromId(savedId, effectiveSystem)
+        }
+    }
+
+    val isRetroArch = engineMode == EmulationEngineMode.RETROARCH
+
+    Surface(
+        color = Color(0xFF050811),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("game_emulator_overlay")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xFF0A1022), Color(0xFF050811))))
+                .statusBarsPadding()
+        ) {
+            EmulatorTopHudBar(
+                title = item.title,
+                system = effectiveSystem,
+                activeCore = resolvedCore,
+                isRetroArch = isRetroArch,
+                connectedControllers = connectedControllers,
+                showTouchControls = showTouchControls,
+                isMuted = isMuted,
+                isCoreReady = isCoreReady,
+                hasSaveFile = occupiedSlots.contains(activeSlot),
+                isFastForwardActive = isFastForwardActive,
+                isRewindActive = isRewindActive,
+                onBack = onClose,
+                onToggleTouch = {
+                    val next = !showTouchControls
+                    showTouchControls = next
+                    preferences.emulatorShowTouchControls = next
+                },
+                onOpenControls = { showControlsDialog = true },
+                onOpenRetroArchMenu = { showRetroArchMenu = true },
+                onToggleFastForward = {
+                    isFastForwardActive = !isFastForwardActive
+                    webViewRef?.evaluateJavascript(
+                        "window.__lsToggleFastForward && window.__lsToggleFastForward($isFastForwardActive, $fastForwardRatio);",
+                        null
+                    )
+                    toastBanner = if (isFastForwardActive) "Fast-Forward ${fastForwardRatio}x" else "Normal speed"
+                },
+                onToggleRewind = {
+                    isRewindActive = !isRewindActive
+                    webViewRef?.evaluateJavascript(
+                        "window.__lsToggleRewind && window.__lsToggleRewind($isRewindActive);",
+                        null
+                    )
+                    toastBanner = if (isRewindActive) "Rewinding..." else "Rewind released"
+                },
+                onToggleMute = {
+                    isMuted = !isMuted
+                    webViewRef?.evaluateJavascript("window.__lsSetMuted && window.__lsSetMuted($isMuted);", null)
+                },
+                onSaveState = {
+                    webViewRef?.evaluateJavascript("window.__lsSaveState && window.__lsSaveState($activeSlot);", null)
+                },
+                onLoadState = {
+                    val rom = activeRom ?: return@EmulatorTopHudBar
+                    val bytes = EmulatorSaveStore.loadStateBytes(context, item.id, rom.system, activeSlot)
+                    if (bytes == null) {
+                        toastBanner = "Slot ${activeSlot + 1} is empty"
+                    } else {
+                        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        webViewRef?.evaluateJavascript("window.__lsLoadState && window.__lsLoadState('$b64');", null)
+                        toastBanner = "Loaded Slot ${activeSlot + 1}"
+                    }
+                },
+                onReset = {
+                    webViewRef?.evaluateJavascript("window.__lsReset && window.__lsReset();", null)
+                    toastBanner = "Console reset"
+                }
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f)
+            ) {
+                val isLandscape = maxWidth > maxHeight
+
+                if (loadError != null) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(24.dp)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Could Not Load ROM", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF87171))
+                            Text(loadError.orEmpty(), fontSize = 13.sp, color = Color(0xFFCBD5E1))
+                            Button(onClick = onClose, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF))) {
+                                Text("Back to Library", color = Color(0xFF04101C), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (activeRom == null) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator(color = Color(0xFF00E5FF))
+                            Text(
+                                text = if (item.sourceType == com.example.data.model.MediaSourceType.PC_HOST) {
+                                    "Streaming ${effectiveSystem.label} ROM for ${resolvedCore.shortName}..."
+                                } else {
+                                    "Unpacking ${effectiveSystem.label} ROM for ${resolvedCore.shortName}..."
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFCBD5E1)
+                            )
+                        }
+                    }
+                } else {
+                    val stageModifier = if (isLandscape) {
+                        Modifier
+                            .align(Alignment.Center)
+                            .fillMaxHeight()
+                            .aspectRatio(4f / 3f, matchHeightConstraintsFirst = true)
+                            .background(Color.Black)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(4f / 3f)
+                            .background(Color.Black)
+                    }
+
+                    val canvasContent: @Composable () -> Unit = {
+                        Box(contentAlignment = Alignment.Center, modifier = stageModifier) {
+                            key(resolvedCore.id, engineMode.id) {
+                                RetroArchWebViewCanvas(
+                                    itemId = item.id,
+                                    rom = activeRom,
+                                    activeCore = resolvedCore,
+                                    engineMode = engineMode,
+                                    shader = activeShader,
+                                    fastForwardRatio = fastForwardRatio,
+                                    rewindEnabled = rewindEnabled,
+                                    initialSramBase64 = initialSramBase64,
+                                    initialCheats = cheats,
+                                    onWebViewCreated = { webViewRef = it },
+                                    onCoreReady = { isCoreReady = true },
+                                    onBootError = { msg -> toastBanner = msg },
+                                    onSaveStateReceived = { slot, bytes ->
+                                        val ok = EmulatorSaveStore.saveStateBytes(context, item.id, activeRom.system, bytes, slot)
+                                        if (ok) occupiedSlots = EmulatorSaveStore.getOccupiedSlots(context, item.id, activeRom.system)
+                                        toastBanner = if (ok) "Saved to Slot ${slot + 1}" else "Save failed"
+                                    },
+                                    onSramReceived = { bytes ->
+                                        if (EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, bytes)) {
+                                            hasSramFile = true
+                                        }
+                                    }
+                                )
+                            }
+                            if (!isCoreReady) {
+                                BootingOverlay(resolvedCore)
+                            }
+                        }
+                    }
+
+                    if (isLandscape) {
+                        Box(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+                            canvasContent()
+                            if (showTouchControls) {
+                                VirtualGamepadDeck(
+                                    system = activeRom.system,
+                                    compactLandscape = true,
+                                    opacity = touchOpacity,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onButtonStateChange = ::sendButtonInput,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .navigationBarsPadding()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            canvasContent()
+                            if (showTouchControls) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    VirtualGamepadDeck(
+                                        system = activeRom.system,
+                                        compactLandscape = false,
+                                        opacity = touchOpacity,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onButtonStateChange = ::sendButtonInput
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFF131D35),
+                                        border = BorderStroke(1.dp, Color(0x4438BDF8)),
+                                        modifier = Modifier.clickable {
+                                            showTouchControls = true
+                                            preferences.emulatorShowTouchControls = true
+                                        }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(Icons.Default.TouchApp, contentDescription = null, tint = Color(0xFF00E5FF))
+                                            Text(
+                                                text = if (connectedControllers.isNotEmpty()) {
+                                                    "Playing with ${connectedControllers.first()} • Tap to show on-screen pad"
+                                                } else {
+                                                    "Tap to show On-Screen Controller"
+                                                },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (toastBanner != null) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xEE0F172A),
+                        border = BorderStroke(1.dp, Color(0x8800E5FF)),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                    ) {
+                        Text(
+                            text = toastBanner.orEmpty(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00E5FF),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showControlsDialog) {
+        EmulatorControlsConfigDialog(
+            system = effectiveSystem,
+            connectedControllers = connectedControllers,
+            keyBinds = keyBinds,
+            capturingButton = capturingButton,
+            showTouchControls = showTouchControls,
+            hapticsEnabled = hapticsEnabled,
+            swapNintendoAB = swapNintendoAB,
+            touchOpacity = touchOpacity,
+            onStartCapture = { capturingButton = it },
+            onResetDefaultBinds = {
+                keyBinds = EmuButton.defaultKeyBinds()
+                preferences.emulatorKeyBindsJson = EmuButton.serializeKeyBindsJson(keyBinds)
+                capturingButton = null
+            },
+            onApplyWasdPreset = {
+                keyBinds = EmuButton.wasdKeyBinds()
+                preferences.emulatorKeyBindsJson = EmuButton.serializeKeyBindsJson(keyBinds)
+                capturingButton = null
+            },
+            onToggleShowTouch = {
+                showTouchControls = it
+                preferences.emulatorShowTouchControls = it
+            },
+            onToggleHaptics = {
+                hapticsEnabled = it
+                preferences.emulatorHapticsEnabled = it
+            },
+            onToggleSwapAB = {
+                swapNintendoAB = it
+                preferences.emulatorSwapNintendoAB = it
+            },
+            onChangeTouchOpacity = {
+                touchOpacity = it
+                preferences.emulatorTouchOpacity = it
+            },
+            onDismiss = {
+                capturingButton = null
+                showControlsDialog = false
+            }
+        )
+    }
+
+    if (showRetroArchMenu) {
+        RetroArchInGameQuickMenuDialog(
+            system = effectiveSystem,
+            activeCore = resolvedCore,
+            activeShader = activeShader,
+            activeSlot = activeSlot,
+            occupiedSlots = occupiedSlots,
+            hasSram = hasSramFile,
+            fastForwardRatio = fastForwardRatio,
+            isFastForwardActive = isFastForwardActive,
+            isRewindActive = isRewindActive,
+            cheats = cheats,
+            onSelectCore = { core ->
+                selectedCoreOverride = core
+                if (core.system == RomSystem.NES) preferences.emulatorNesCore = core.id
+                else preferences.emulatorSnesCore = core.id
+                isCoreReady = false
+                showRetroArchMenu = false
+                toastBanner = "Reloading with ${core.shortName}..."
+            },
+            onSelectShader = { shader ->
+                activeShader = shader
+                preferences.emulatorShader = shader.id
+                webViewRef?.evaluateJavascript("window.__lsSetShader && window.__lsSetShader('${shader.id}');", null)
+                toastBanner = "Shader: ${shader.label}"
+            },
+            onSelectSlot = { slot ->
+                activeSlot = slot
+                preferences.emulatorSaveSlot = slot
+            },
+            onSaveToSlot = { slot ->
+                activeSlot = slot
+                preferences.emulatorSaveSlot = slot
+                webViewRef?.evaluateJavascript("window.__lsSaveState && window.__lsSaveState($slot);", null)
+                showRetroArchMenu = false
+            },
+            onLoadFromSlot = { slot ->
+                val rom = activeRom ?: return@RetroArchInGameQuickMenuDialog
+                val bytes = EmulatorSaveStore.loadStateBytes(context, item.id, rom.system, slot)
+                if (bytes != null) {
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    webViewRef?.evaluateJavascript("window.__lsLoadState && window.__lsLoadState('$b64');", null)
+                    toastBanner = "Loaded Slot ${slot + 1}"
+                    showRetroArchMenu = false
+                }
+            },
+            onToggleFastForward = {
+                isFastForwardActive = !isFastForwardActive
+                webViewRef?.evaluateJavascript(
+                    "window.__lsToggleFastForward && window.__lsToggleFastForward($isFastForwardActive, $fastForwardRatio);",
+                    null
+                )
+            },
+            onChangeFfRatio = { ratio ->
+                fastForwardRatio = ratio
+                preferences.emulatorFastForwardRatio = ratio
+                webViewRef?.evaluateJavascript(
+                    "window.__lsToggleFastForward && window.__lsToggleFastForward($isFastForwardActive, $ratio);",
+                    null
+                )
+            },
+            onToggleRewind = {
+                isRewindActive = !isRewindActive
+                webViewRef?.evaluateJavascript("window.__lsToggleRewind && window.__lsToggleRewind($isRewindActive);", null)
+            },
+            onOpenNativeQuickMenu = {
+                webViewRef?.evaluateJavascript("window.__lsToggleMenu && window.__lsToggleMenu(true);", null)
+            },
+            onUpdateCheats = { updated ->
+                cheats = updated
+                EmulatorSaveStore.saveCheats(context, item.id, updated)
+                val literal = cheatsToJsArrayLiteral(updated)
+                webViewRef?.evaluateJavascript("window.__lsApplyCheats && window.__lsApplyCheats($literal);", null)
+            },
+            onDismiss = { showRetroArchMenu = false }
+        )
+    }
+}
+
+@Composable
+private fun BootingOverlay(core: LibretroCore) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xBB050811))
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(color = Color(0xFF00E5FF), modifier = Modifier.size(30.dp))
+            Text(
+                text = "Booting ${core.displayName}...",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmulatorTopHudBar(
+    title: String,
+    system: RomSystem,
+    activeCore: LibretroCore,
+    isRetroArch: Boolean,
+    connectedControllers: List<String>,
+    showTouchControls: Boolean,
+    isMuted: Boolean,
+    isCoreReady: Boolean,
+    hasSaveFile: Boolean,
+    isFastForwardActive: Boolean,
+    isRewindActive: Boolean,
+    onBack: () -> Unit,
+    onToggleTouch: () -> Unit,
+    onOpenControls: () -> Unit,
+    onOpenRetroArchMenu: () -> Unit,
+    onToggleFastForward: () -> Unit,
+    onToggleRewind: () -> Unit,
+    onToggleMute: () -> Unit,
+    onSaveState: () -> Unit,
+    onLoadState: () -> Unit,
+    onReset: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xDD0B1120))
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("emu_close_button")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close emulator", tint = Color.White)
+        }
+
+        Surface(
+            shape = RoundedCornerShape(7.dp),
+            color = if (system == RomSystem.NES) Color(0xFFDC2626) else Color(0xFF6D28D9)
+        ) {
+            Text(
+                text = system.label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = buildString {
+                    append(if (isRetroArch) activeCore.shortName else "Basic (${activeCore.shortName})")
+                    if (connectedControllers.isNotEmpty()) append(" • ${connectedControllers.first()}")
+                },
+                fontSize = 10.sp,
+                color = if (isRetroArch) Color(0xFF00E5FF) else Color(0xFF94A3B8),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isRetroArch) {
+            IconButton(onClick = onToggleFastForward, enabled = isCoreReady, modifier = Modifier.testTag("emu_ff_button")) {
+                Icon(
+                    Icons.Default.FastForward,
+                    contentDescription = "Fast forward",
+                    tint = if (isFastForwardActive) Color(0xFFF59E0B) else if (isCoreReady) Color.White else Color(0xFF475569),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            IconButton(onClick = onToggleRewind, enabled = isCoreReady, modifier = Modifier.testTag("emu_rewind_button")) {
+                Icon(
+                    Icons.Default.FastRewind,
+                    contentDescription = "Rewind",
+                    tint = if (isRewindActive) Color(0xFF00E5FF) else if (isCoreReady) Color.White else Color(0xFF475569),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            IconButton(onClick = onOpenRetroArchMenu, modifier = Modifier.testTag("emu_retroarch_menu_button")) {
+                Icon(
+                    Icons.Default.Memory,
+                    contentDescription = "RetroArch Quick Menu",
+                    tint = Color(0xFF00E5FF),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+
+        IconButton(onClick = onToggleTouch, modifier = Modifier.testTag("emu_toggle_touch")) {
+            Icon(
+                if (showTouchControls) Icons.Default.TouchApp else Icons.Default.Gamepad,
+                contentDescription = "Toggle on-screen controller",
+                tint = if (showTouchControls) Color(0xFF00E5FF) else Color(0xFF94A3B8),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        IconButton(onClick = onOpenControls, modifier = Modifier.testTag("emu_open_controls")) {
+            Icon(Icons.Default.Tune, contentDescription = "Key binds & controller settings", tint = Color.White, modifier = Modifier.size(19.dp))
+        }
+
+        IconButton(onClick = onToggleMute, modifier = Modifier.testTag("emu_mute_button")) {
+            Icon(
+                if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = if (isMuted) "Unmute" else "Mute",
+                tint = if (isMuted) Color(0xFFF87171) else Color.White,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        IconButton(onClick = onSaveState, enabled = isCoreReady, modifier = Modifier.testTag("emu_save_state")) {
+            Icon(Icons.Default.Save, contentDescription = "Save state", tint = if (isCoreReady) Color(0xFF00FF87) else Color(0xFF475569), modifier = Modifier.size(19.dp))
+        }
+
+        IconButton(onClick = onLoadState, enabled = isCoreReady && hasSaveFile, modifier = Modifier.testTag("emu_load_state")) {
+            Icon(
+                Icons.Default.Download,
+                contentDescription = "Load state",
+                tint = if (isCoreReady && hasSaveFile) Color(0xFF38BDF8) else Color(0xFF475569),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        IconButton(onClick = onReset, enabled = isCoreReady, modifier = Modifier.testTag("emu_reset_button")) {
+            Icon(Icons.Default.Refresh, contentDescription = "Reset console", tint = if (isCoreReady) Color.White else Color(0xFF475569), modifier = Modifier.size(19.dp))
+        }
+    }
+}

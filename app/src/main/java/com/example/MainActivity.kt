@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.example.data.model.MainTab
+import com.example.emulator.ControllerInputDispatcher
 import com.example.i18n.LocaleSyncHelper
 import com.example.i18n.ProvideAppStrings
 import com.example.preferences.TargetFrameRate
@@ -36,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val dm = resources.displayMetrics
         viewModel.setDetectedScreenDpi(dm.densityDpi)
 
+        ControllerInputDispatcher.startMonitoring(this)
         runCatching { handleIntent(intent) }
         runCatching { AppShortcutHelper.registerDynamicShortcuts(this) }
 
@@ -132,6 +136,20 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
             // Safe fallback if display mode adjustment is not supported by device/emulator
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (ControllerInputDispatcher.handleKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (ControllerInputDispatcher.handleGenericMotionEvent(event)) {
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {

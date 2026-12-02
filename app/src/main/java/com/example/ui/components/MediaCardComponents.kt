@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -97,6 +98,7 @@ fun RichMediaCard(
     onPlayClick: (MediaItem) -> Unit,
     onToggleFavorite: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    onOpenRetroArch: ((MediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -426,6 +428,24 @@ fun RichMediaCard(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
+                    }
+
+                    if (item.isEmulatedGame && onOpenRetroArch != null) {
+                        IconButton(
+                            onClick = { onOpenRetroArch(item) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(NeonCyan.copy(alpha = 0.14f))
+                                .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .testTag("media_retroarch_btn_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Memory,
+                                contentDescription = "RetroArch Core Loader",
+                                tint = NeonCyan
+                            )
+                        }
                     }
 
                     IconButton(

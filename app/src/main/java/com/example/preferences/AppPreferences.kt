@@ -405,6 +405,18 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_CHECK_UPDATES = "key_auto_check_updates"
         private const val KEY_LAST_UPDATE_CHECK_MS = "key_last_update_check_ms"
         private const val KEY_DISMISSED_UPDATE_VERSION = "key_dismissed_update_version"
+        private const val KEY_EMULATOR_KEY_BINDS = "key_emulator_key_binds"
+        private const val KEY_EMULATOR_SHOW_TOUCH = "key_emulator_show_touch"
+        private const val KEY_EMULATOR_HAPTICS = "key_emulator_haptics"
+        private const val KEY_EMULATOR_SWAP_AB = "key_emulator_swap_ab"
+        private const val KEY_EMULATOR_TOUCH_OPACITY = "key_emulator_touch_opacity"
+        private const val KEY_EMULATOR_ENGINE_MODE = "key_emulator_engine_mode"
+        private const val KEY_EMULATOR_NES_CORE = "key_emulator_nes_core"
+        private const val KEY_EMULATOR_SNES_CORE = "key_emulator_snes_core"
+        private const val KEY_EMULATOR_SHADER = "key_emulator_shader"
+        private const val KEY_EMULATOR_FF_RATIO = "key_emulator_ff_ratio"
+        private const val KEY_EMULATOR_REWIND_ENABLED = "key_emulator_rewind_enabled"
+        private const val KEY_EMULATOR_SAVE_SLOT = "key_emulator_save_slot"
     }
 
     var themeMode: ThemeMode
@@ -573,4 +585,52 @@ class AppPreferences(context: Context) {
     var dismissedUpdateVersion: String
         get() = prefs.getString(KEY_DISMISSED_UPDATE_VERSION, "") ?: ""
         set(value) = prefs.edit().putString(KEY_DISMISSED_UPDATE_VERSION, value).apply()
+
+    var emulatorKeyBindsJson: String
+        get() = prefs.getString(KEY_EMULATOR_KEY_BINDS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_EMULATOR_KEY_BINDS, value).apply()
+
+    var emulatorShowTouchControls: Boolean
+        get() = prefs.getBoolean(KEY_EMULATOR_SHOW_TOUCH, true)
+        set(value) = prefs.edit().putBoolean(KEY_EMULATOR_SHOW_TOUCH, value).apply()
+
+    var emulatorHapticsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EMULATOR_HAPTICS, true)
+        set(value) = prefs.edit().putBoolean(KEY_EMULATOR_HAPTICS, value).apply()
+
+    var emulatorSwapNintendoAB: Boolean
+        get() = prefs.getBoolean(KEY_EMULATOR_SWAP_AB, false)
+        set(value) = prefs.edit().putBoolean(KEY_EMULATOR_SWAP_AB, value).apply()
+
+    var emulatorTouchOpacity: Float
+        get() = prefs.getFloat(KEY_EMULATOR_TOUCH_OPACITY, 0.88f).coerceIn(0.35f, 1.0f)
+        set(value) = prefs.edit().putFloat(KEY_EMULATOR_TOUCH_OPACITY, value.coerceIn(0.35f, 1.0f)).apply()
+
+    var emulatorEngineMode: String
+        get() = prefs.getString(KEY_EMULATOR_ENGINE_MODE, "RETROARCH") ?: "RETROARCH"
+        set(value) = prefs.edit().putString(KEY_EMULATOR_ENGINE_MODE, value).apply()
+
+    var emulatorNesCore: String
+        get() = prefs.getString(KEY_EMULATOR_NES_CORE, "nestopia") ?: "nestopia"
+        set(value) = prefs.edit().putString(KEY_EMULATOR_NES_CORE, value).apply()
+
+    var emulatorSnesCore: String
+        get() = prefs.getString(KEY_EMULATOR_SNES_CORE, "snes9x") ?: "snes9x"
+        set(value) = prefs.edit().putString(KEY_EMULATOR_SNES_CORE, value).apply()
+
+    var emulatorShader: String
+        get() = prefs.getString(KEY_EMULATOR_SHADER, "crt-easymode.glslp") ?: "crt-easymode.glslp"
+        set(value) = prefs.edit().putString(KEY_EMULATOR_SHADER, value).apply()
+
+    var emulatorFastForwardRatio: String
+        get() = prefs.getString(KEY_EMULATOR_FF_RATIO, "3.0") ?: "3.0"
+        set(value) = prefs.edit().putString(KEY_EMULATOR_FF_RATIO, value).apply()
+
+    var emulatorRewindEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EMULATOR_REWIND_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_EMULATOR_REWIND_ENABLED, value).apply()
+
+    var emulatorSaveSlot: Int
+        get() = prefs.getInt(KEY_EMULATOR_SAVE_SLOT, 0).coerceIn(0, 3)
+        set(value) = prefs.edit().putInt(KEY_EMULATOR_SAVE_SLOT, value.coerceIn(0, 3)).apply()
 }

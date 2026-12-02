@@ -77,6 +77,9 @@ import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.WatchStatus
+import com.example.emulator.EmulationEngineMode
+import com.example.emulator.GamesRetroArchLoaderBanner
+import com.example.emulator.RetroArchConfig
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
@@ -123,6 +126,9 @@ fun MediaLibraryTabContent(
     onPlayQueue: (MediaItem, List<MediaItem>) -> Unit = { item, _ -> onPlayClick(item) },
     onToggleFavorite: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    retroArchConfig: RetroArchConfig = RetroArchConfig(),
+    onSelectEngineMode: (EmulationEngineMode) -> Unit = {},
+    onOpenRetroArchLoader: (MediaItem?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -246,6 +252,14 @@ fun MediaLibraryTabContent(
             )
         }
 
+        if (mediaTypeFilter == MediaType.GAME) {
+            GamesRetroArchLoaderBanner(
+                config = retroArchConfig,
+                onSelectEngine = onSelectEngineMode,
+                onOpenCoreLoader = { onOpenRetroArchLoader(null) }
+            )
+        }
+
         PullToRefreshBox(
             isRefreshing = isSyncing,
             onRefresh = onRefresh,
@@ -365,7 +379,8 @@ fun MediaLibraryTabContent(
                             onCardClick = onItemClick,
                             onPlayClick = onPlayClick,
                             onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist
+                            onToggleWatchlist = onToggleWatchlist,
+                            onOpenRetroArch = if (item.isEmulatedGame) onOpenRetroArchLoader else null
                         )
                     }
                 }
@@ -388,7 +403,8 @@ fun MediaLibraryTabContent(
                                 onCardClick = onItemClick,
                                 onPlayClick = onPlayClick,
                                 onToggleFavorite = onToggleFavorite,
-                                onToggleWatchlist = onToggleWatchlist
+                                onToggleWatchlist = onToggleWatchlist,
+                                onOpenRetroArch = if (item.isEmulatedGame) onOpenRetroArchLoader else null
                             )
                             CardDensity.COMPACT_CARDS -> CompactMediaCard(
                                 item = item,

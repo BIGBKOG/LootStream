@@ -17,6 +17,7 @@ mkdir -p "$TMP_STAGE/web"
 cp "$SCRIPT_DIR/web/index.html" "$TMP_STAGE/web/"
 cp "$SCRIPT_DIR/web/styles.css" "$TMP_STAGE/web/"
 cp "$SCRIPT_DIR/web/app.js" "$TMP_STAGE/web/"
+cp -r "$SCRIPT_DIR/web/emulator" "$TMP_STAGE/web/"
 
 chmod +x "$TMP_STAGE/start-lootstream-host.sh" "$TMP_STAGE/lootstream_linux_host.py" "$TMP_STAGE/lootstream_desktop_app.py"
 

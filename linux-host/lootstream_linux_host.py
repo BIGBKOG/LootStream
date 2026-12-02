@@ -30,6 +30,7 @@ import threading
 import time
 import uuid
 import webbrowser
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -44,6 +45,9 @@ DISCOVERY_MULTICAST_GROUP = "239.255.87.66"
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".ogv"}
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus"}
+ROM_DIRECT_EXTS = {".nes", ".sfc", ".smc"}
+ROM_ARCHIVE_EXTS = {".zip"}
+ROM_EXTS = ROM_DIRECT_EXTS | ROM_ARCHIVE_EXTS
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 MIME_MAP = {
@@ -62,11 +66,70 @@ MIME_MAP = {
     ".aac": "audio/aac",
     ".ogg": "audio/ogg",
     ".opus": "audio/opus",
+    ".nes": "application/octet-stream",
+    ".sfc": "application/octet-stream",
+    ".smc": "application/octet-stream",
+    ".zip": "application/zip",
+    ".js": "application/javascript",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".wasm": "application/wasm",
+    ".data": "application/octet-stream",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
     ".webp": "image/webp",
 }
+
+def inspect_rom_file(full_path: str) -> Optional[Tuple[str, str, str]]:
+    """Return (romSystem, codecBadge, innerRomName) if file is a NES/SNES ROM or ZIP containing one."""
+    ext = Path(full_path).suffix.lower()
+    if ext == ".nes":
+        return ("nes", "NES", Path(full_path).name)
+    if ext in (".sfc", ".smc"):
+        return ("snes", "SNES", Path(full_path).name)
+    if ext == ".zip":
+        try:
+            with zipfile.ZipFile(full_path, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    name = info.filename or ""
+                    if "__MACOSX/" in name or Path(name).name.startswith("."):
+                        continue
+                    inner_ext = Path(name).suffix.lower()
+                    if inner_ext == ".nes":
+                        return ("nes", "NES", Path(name).name)
+                    if inner_ext in (".sfc", ".smc"):
+                        return ("snes", "SNES", Path(name).name)
+        except Exception:
+            return None
+    return None
+
+def extract_rom_bytes(full_path: str) -> Optional[Tuple[bytes, str, str]]:
+    """Return (romBytes, innerRomName, romSystem) for .nes/.sfc/.smc or .zip containing a ROM."""
+    info = inspect_rom_file(full_path)
+    if not info:
+        return None
+    rom_sys, _badge, inner_name = info
+    ext = Path(full_path).suffix.lower()
+    if ext in ROM_DIRECT_EXTS:
+        return (Path(full_path).read_bytes(), inner_name, rom_sys)
+    if ext == ".zip":
+        try:
+            with zipfile.ZipFile(full_path, "r") as zf:
+                for zinfo in zf.infolist():
+                    if zinfo.is_dir():
+                        continue
+                    zname = zinfo.filename or ""
+                    if "__MACOSX/" in zname or Path(zname).name.startswith("."):
+                        continue
+                    zext = Path(zname).suffix.lower()
+                    if zext in ROM_DIRECT_EXTS:
+                        return (zf.read(zinfo), Path(zname).name, "nes" if zext == ".nes" else "snes")
+        except Exception:
+            return None
+    return None
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -653,6 +716,9 @@ class LinuxHostStore:
         self.udp_discovery_enabled: bool = True
         self.auto_web_fallback: bool = True
         self.prefer_web_player: bool = True
+        self.retroarch_path: str = ""
+        self.retroarch_cores_dir: str = ""
+        self.prefer_native_retroarch: bool = False
 
         self.auto_check_updates: bool = True
         self.last_update_check_at: int = 0
@@ -755,6 +821,10 @@ class LinuxHostStore:
                 self.auto_web_fallback = bool(data.get("autoWebFallback", True))
             if "preferWebPlayer" in data:
                 self.prefer_web_player = bool(data.get("preferWebPlayer", True))
+            self.retroarch_path = str(data.get("retroarchPath") or "").strip()
+            self.retroarch_cores_dir = str(data.get("retroarchCoresDir") or "").strip()
+            if "preferNativeRetroArch" in data:
+                self.prefer_native_retroarch = bool(data.get("preferNativeRetroArch", False))
         except Exception:
             pass
 
@@ -779,6 +849,9 @@ class LinuxHostStore:
                         "udpDiscoveryEnabled": self.udp_discovery_enabled,
                         "autoWebFallback": self.auto_web_fallback,
                         "preferWebPlayer": self.prefer_web_player,
+                        "retroarchPath": self.retroarch_path,
+                        "retroarchCoresDir": self.retroarch_cores_dir,
+                        "preferNativeRetroArch": self.prefer_native_retroarch,
                         "folders": self.folders,
                         "tokens": sorted(self.tokens),
                         "progress": self.progress,
@@ -830,6 +903,9 @@ class LinuxHostStore:
         auto_web_fallback: Optional[bool] = None,
         prefer_web_player: Optional[bool] = None,
         auto_check_updates: Optional[bool] = None,
+        retroarch_path: Optional[str] = None,
+        retroarch_cores_dir: Optional[str] = None,
+        prefer_native_retroarch: Optional[bool] = None,
     ) -> dict:
         restart_needed = False
         cert_msg = ""
@@ -867,6 +943,12 @@ class LinuxHostStore:
             if auto_check_updates is not None:
                 self.auto_check_updates = bool(auto_check_updates)
                 self.update_state["autoCheckUpdates"] = self.auto_check_updates
+            if retroarch_path is not None:
+                self.retroarch_path = str(retroarch_path).strip()
+            if retroarch_cores_dir is not None:
+                self.retroarch_cores_dir = str(retroarch_cores_dir).strip()
+            if prefer_native_retroarch is not None:
+                self.prefer_native_retroarch = bool(prefer_native_retroarch)
             self._save_state()
 
         if self.use_https:
@@ -894,6 +976,178 @@ class LinuxHostStore:
             "port": self.port,
             "message": cert_msg or "Saved host settings.",
         }
+
+    def discover_retroarch_setup(self) -> dict:
+        exe_cmd: List[str] = []
+        exe_display = ""
+        custom_exe = os.path.expanduser(self.retroarch_path.strip()) if self.retroarch_path else ""
+        if custom_exe and os.path.isfile(custom_exe):
+            exe_cmd = [custom_exe]
+            exe_display = custom_exe
+        else:
+            which_ra = shutil.which("retroarch")
+            if which_ra:
+                exe_cmd = [which_ra]
+                exe_display = which_ra
+            else:
+                for cand in ("/usr/bin/retroarch", "/usr/local/bin/retroarch", "/snap/bin/retroarch"):
+                    if os.path.isfile(cand):
+                        exe_cmd = [cand]
+                        exe_display = cand
+                        break
+            if not exe_cmd and shutil.which("flatpak"):
+                try:
+                    fp = subprocess.run(
+                        ["flatpak", "info", "org.libretro.RetroArch"],
+                        capture_output=True,
+                        timeout=2,
+                    )
+                    if fp.returncode == 0:
+                        exe_cmd = ["flatpak", "run", "org.libretro.RetroArch"]
+                        exe_display = "flatpak:org.libretro.RetroArch"
+                except Exception:
+                    pass
+
+        core_dirs: List[str] = []
+        if self.retroarch_cores_dir:
+            expanded_c = os.path.abspath(os.path.expanduser(self.retroarch_cores_dir))
+            if os.path.isdir(expanded_c):
+                core_dirs.append(expanded_c)
+        for cand_dir in (
+            os.path.expanduser("~/.config/retroarch/cores"),
+            os.path.expanduser("~/.var/app/org.libretro.RetroArch/config/retroarch/cores"),
+            "/usr/lib/libretro",
+            "/usr/lib64/libretro",
+            "/usr/lib/x86_64-linux-gnu/libretro",
+            "/usr/lib/aarch64-linux-gnu/libretro",
+            "/usr/local/lib/libretro",
+        ):
+            if os.path.isdir(cand_dir) and cand_dir not in core_dirs:
+                core_dirs.append(cand_dir)
+
+        cores_found: List[dict] = []
+        seen_ids = set()
+        nes_tags = ("fceumm", "nestopia", "mesen", "quicknes", "bnes")
+        snes_tags = ("snes9x", "bsnes", "mednafen_snes", "higan", "faust")
+        friendly = {
+            "fceumm": "FCEUmm Libretro",
+            "nestopia": "Nestopia UE Libretro",
+            "mesen": "Mesen Libretro",
+            "quicknes": "QuickNES Libretro",
+            "snes9x": "Snes9x Libretro",
+            "snes9x2010": "Snes9x 2010 Libretro",
+            "snes9x2005": "Snes9x 2005 Libretro",
+            "bsnes": "bsnes Libretro",
+            "bsnes_hd_beta": "bsnes-hd Libretro",
+            "bsnes_mercury_balanced": "bsnes Mercury Balanced",
+            "mednafen_snes": "Beetle SNES Libretro",
+        }
+
+        for cdir in core_dirs:
+            try:
+                for fname in sorted(os.listdir(cdir)):
+                    if not fname.lower().endswith("_libretro.so"):
+                        continue
+                    core_id = fname[:-len("_libretro.so")].lower()
+                    full_c = os.path.join(cdir, fname)
+                    if not os.path.isfile(full_c) or core_id in seen_ids:
+                        continue
+                    sys_kind = "other"
+                    if any(tag in core_id for tag in nes_tags):
+                        sys_kind = "nes"
+                    elif any(tag in core_id for tag in snes_tags):
+                        sys_kind = "snes"
+                    else:
+                        continue
+                    seen_ids.add(core_id)
+                    cores_found.append({
+                        "id": core_id,
+                        "name": friendly.get(core_id, f"{core_id} Libretro"),
+                        "system": sys_kind,
+                        "path": full_c,
+                    })
+            except OSError:
+                continue
+
+        return {
+            "installed": bool(exe_cmd),
+            "exeCommand": exe_cmd,
+            "exePath": exe_display,
+            "coresDir": core_dirs[0] if core_dirs else "",
+            "searchDirs": core_dirs,
+            "cores": cores_found,
+            "preferNative": bool(self.prefer_native_retroarch),
+        }
+
+    def launch_native_retroarch(self, item_id: str, core_id: str = "", core_path: str = "") -> Tuple[bool, str]:
+        setup = self.discover_retroarch_setup()
+        if not setup["installed"]:
+            return False, "RetroArch desktop app was not found. Install RetroArch or set its executable path in Settings."
+        with self.lock:
+            entry = self.by_id.get(item_id)
+        if not entry or not os.path.isfile(entry.get("filePath") or ""):
+            return False, "ROM file was not found on disk."
+        file_path = entry["filePath"]
+        rom_sys = (entry.get("romSystem") or "").lower()
+        if not rom_sys:
+            info = inspect_rom_file(file_path)
+            if info:
+                rom_sys = info[0]
+        if rom_sys not in ("nes", "snes"):
+            return False, "Selected item is not a NES/SNES ROM."
+
+        chosen_core = ""
+        chosen_name = ""
+        if core_path and os.path.isfile(core_path):
+            chosen_core = core_path
+            chosen_name = os.path.basename(core_path)
+        else:
+            req_id = (core_id or "").strip().lower()
+            matching = [c for c in setup["cores"] if c["system"] == rom_sys]
+            if req_id:
+                for c in setup["cores"]:
+                    if c["id"] == req_id:
+                        chosen_core = c["path"]
+                        chosen_name = c["name"]
+                        break
+            if not chosen_core and matching:
+                preferred_order = ("nestopia", "fceumm", "mesen", "quicknes") if rom_sys == "nes" else ("snes9x", "bsnes", "snes9x2010", "mednafen_snes")
+                for pref in preferred_order:
+                    for c in matching:
+                        if c["id"] == pref:
+                            chosen_core = c["path"]
+                            chosen_name = c["name"]
+                            break
+                    if chosen_core:
+                        break
+                if not chosen_core:
+                    chosen_core = matching[0]["path"]
+                    chosen_name = matching[0]["name"]
+
+        if not chosen_core:
+            return False, f"RetroArch is installed, but no {rom_sys.upper()} Libretro core (*_libretro.so) was found in {', '.join(setup['searchDirs']) or 'cores directory'}."
+
+        launch_rom = file_path
+        if Path(file_path).suffix.lower() == ".zip":
+            extracted = extract_rom_bytes(file_path)
+            if not extracted:
+                return False, "Failed to extract NES/SNES ROM from ZIP archive."
+            rom_bytes, inner_name, _sys = extracted
+            tmp_dir = os.path.join(tempfile.gettempdir(), "lootstream_retroarch")
+            os.makedirs(tmp_dir, exist_ok=True)
+            safe_inner = re.sub(r"[^A-Za-z0-9._-]+", "_", inner_name or f"game.{rom_sys}")
+            tmp_rom = os.path.join(tmp_dir, f"{item_id[:8]}_{safe_inner}")
+            with open(tmp_rom, "wb") as rf:
+                rf.write(rom_bytes)
+            launch_rom = tmp_rom
+
+        try:
+            cmd = list(setup["exeCommand"]) + ["-L", chosen_core, launch_rom]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self.log_event(f"Launched RetroArch ({chosen_name}): {entry.get('title') or os.path.basename(file_path)}")
+            return True, f"Launched {entry.get('title')} via {chosen_name}"
+        except Exception as exc:
+            return False, f"Failed to launch RetroArch: {exc}"
 
     def refresh_quick_code(self) -> str:
         with self.lock:
@@ -923,10 +1177,15 @@ class LinuxHostStore:
                     ext = Path(fname).suffix.lower()
                     is_video = ext in VIDEO_EXTS
                     is_audio = ext in AUDIO_EXTS
-                    if not (is_video or is_audio):
+                    is_rom = ext in ROM_EXTS
+                    if not (is_video or is_audio or is_rom):
                         continue
 
                     full_path = os.path.join(root, fname)
+                    rom_info = inspect_rom_file(full_path) if is_rom else None
+                    if is_rom and rom_info is None:
+                        continue
+
                     item_id = hashlib.sha256(full_path.encode("utf-8")).hexdigest()[:16]
                     if item_id in by_id:
                         continue
@@ -937,19 +1196,35 @@ class LinuxHostStore:
                         continue
 
                     stem = Path(fname).stem
-                    parsed_info = _parse_episode_path_info(full_path, folder, stem, is_audio)
-                    release_year = parsed_info["releaseYear"]
-                    series_name = parsed_info["seriesName"]
-                    season_num = parsed_info["seasonNumber"]
-                    episode_num = parsed_info["episodeNumber"]
-                    media_type = parsed_info["mediaType"]
-                    clean_title = parsed_info["cleanTitle"]
+                    if rom_info is not None:
+                        rom_sys, rom_badge, _rom_entry = rom_info
+                        clean_title = _clean_media_fragment(stem) or re.sub(r"[._]+", " ", stem).strip()
+                        year_match = _YEAR_RE.search(stem)
+                        release_year = int(year_match.group(1)) if year_match else None
+                        series_name = None
+                        season_num = None
+                        episode_num = None
+                        media_type = "GAME"
+                        subtitle_val = "Nintendo NES" if rom_sys == "nes" else "Super Nintendo SNES"
+                        codec_badge = rom_badge
+                    else:
+                        parsed_info = _parse_episode_path_info(full_path, folder, stem, is_audio)
+                        release_year = parsed_info["releaseYear"]
+                        series_name = parsed_info["seriesName"]
+                        season_num = parsed_info["seasonNumber"]
+                        episode_num = parsed_info["episodeNumber"]
+                        media_type = parsed_info["mediaType"]
+                        clean_title = parsed_info["cleanTitle"]
+                        rom_sys = ""
+                        subtitle_val = ""
+                        codec_badge = ext.lstrip(".").upper()
+
                     parent_name = Path(root).name or "Linux Host"
                     poster_path, backdrop_path = find_local_artwork(full_path)
 
                     cache_key = f"{item_id}:{int(stat.st_mtime)}"
-                    dur_ms = duration_cache.get(cache_key, 0)
-                    if dur_ms == 0 and self.enable_ffprobe:
+                    dur_ms = 0 if rom_info is not None else duration_cache.get(cache_key, 0)
+                    if dur_ms == 0 and self.enable_ffprobe and rom_info is None:
                         dur_ms = probe_duration_ms(full_path)
                         if dur_ms > 0:
                             new_durations[cache_key] = dur_ms
@@ -961,16 +1236,21 @@ class LinuxHostStore:
                         "posterPath": poster_path or "",
                         "backdropPath": backdrop_path or "",
                         "title": clean_title,
-                        "subtitle": series_name or parent_name,
-                        "overview": f"Hosted from {server_name} ({Path(full_path).parent.name})",
+                        "subtitle": subtitle_val or series_name or parent_name,
+                        "overview": (
+                            f"{'Nintendo Entertainment System (NES)' if rom_sys == 'nes' else 'Super Nintendo (SNES)'} ROM · Playable on Desktop & Android"
+                            if rom_info is not None
+                            else f"Hosted from {server_name} ({Path(full_path).parent.name})"
+                        ),
                         "mediaType": media_type,
+                        "romSystem": rom_sys,
                         "streamUrl": f"/api/stream/{item_id}",
                         "posterUrl": f"/api/artwork/{item_id}?kind=poster" if poster_path else "",
                         "backdropUrl": f"/api/artwork/{item_id}?kind=backdrop" if backdrop_path else "",
                         "durationMs": dur_ms,
                         "releaseYear": release_year,
-                        "genres": [series_name or parent_name],
-                        "codecBadge": ext.lstrip(".").upper(),
+                        "genres": [subtitle_val or series_name or parent_name],
+                        "codecBadge": codec_badge,
                         "seriesName": series_name,
                         "seasonNumber": season_num,
                         "episodeNumber": episode_num,
@@ -2421,10 +2701,13 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        mime, _ = mimetypes.guess_type(str(file_path))
+        ext = file_path.suffix.lower()
+        mime = MIME_MAP.get(ext) or mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+        content_type = f"{mime}; charset=utf-8" if mime.startswith("text/") or ext in (".js", ".json") else mime
         data = file_path.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Type", content_type)
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -2442,7 +2725,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/stream/"):
-            self._serve_stream(parsed.path, head_only=True)
+            qs = parse_qs(parsed.query)
+            extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
+            self._serve_stream(parsed.path, head_only=True, extract_rom=extract_rom)
         else:
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -2461,6 +2746,19 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/app.js":
             self._send_static_file(WEB_DIR / "app.js")
+            return
+        if path.startswith("/emulator/"):
+            rel_sub = unquote(path[len("/emulator/") :]).lstrip("/")
+            emu_root = (WEB_DIR / "emulator").resolve()
+            try:
+                candidate = (emu_root / rel_sub).resolve()
+                candidate.relative_to(emu_root)
+            except Exception:
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._send_static_file(candidate)
             return
         if path in ("/lootstream-host.svg", "/favicon.ico"):
             self._send_static_file(APP_DIR / "lootstream-host.svg")
@@ -2503,7 +2801,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/stream/"):
-            self._serve_stream(path, head_only=False)
+            qs = parse_qs(parsed.query)
+            extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
+            self._serve_stream(path, head_only=False, extract_rom=extract_rom)
             return
 
         if path.startswith("/api/artwork/"):
@@ -2639,6 +2939,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "udpDiscoveryEnabled": self.store.udp_discovery_enabled,
                         "autoWebFallback": self.store.auto_web_fallback,
                         "preferWebPlayer": self.store.prefer_web_player,
+                        "retroarchPath": self.store.retroarch_path,
+                        "retroarchCoresDir": self.store.retroarch_cores_dir,
+                        "preferNativeRetroArch": self.store.prefer_native_retroarch,
                         "requiresPin": bool(self.store.pin),
                         "metadataProvidersConfigured": True,
                         "imdbEnabled": True,
@@ -2655,6 +2958,13 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "items": items,
                     },
                 )
+            return
+
+        if path == "/api/retroarch/cores":
+            if not self._is_local_loopback():
+                self._send_json(403, {"error": "RetroArch native inspection is restricted to localhost"})
+                return
+            self._send_json(200, self.store.discover_retroarch_setup())
             return
 
         if path == "/api/host/updates":
@@ -2801,6 +3111,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 auto_web_fallback=payload.get("autoWebFallback") if "autoWebFallback" in payload else None,
                 prefer_web_player=payload.get("preferWebPlayer") if "preferWebPlayer" in payload else None,
                 auto_check_updates=payload.get("autoCheckUpdates") if "autoCheckUpdates" in payload else None,
+                retroarch_path=payload.get("retroarchPath") if "retroarchPath" in payload else None,
+                retroarch_cores_dir=payload.get("retroarchCoresDir") if "retroarchCoresDir" in payload else None,
+                prefer_native_retroarch=payload.get("preferNativeRetroArch") if "preferNativeRetroArch" in payload else None,
             )
             apply_restart = bool(payload.get("applyRestart", False)) and bool(res.get("restartRequired"))
             if apply_restart and self.store._relaunch_callback is not None:
@@ -2809,6 +3122,19 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             else:
                 res["restarting"] = False
             self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if path == "/api/retroarch/launch":
+            if not self._is_local_loopback():
+                self._send_json(403, {"error": "Native RetroArch launcher is restricted to localhost"})
+                return
+            payload = self._read_json_body()
+            ok, msg = self.store.launch_native_retroarch(
+                str(payload.get("itemId") or "").strip(),
+                core_id=str(payload.get("coreId") or "").strip(),
+                core_path=str(payload.get("corePath") or "").strip(),
+            )
+            self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
             return
 
         if path == "/api/host/https/generate-cert":
@@ -2922,7 +3248,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
 
         self._send_json(404, {"error": "Not found"})
 
-    def _serve_stream(self, path: str, head_only: bool) -> None:
+    def _serve_stream(self, path: str, head_only: bool, extract_rom: bool = False) -> None:
         item_id = unquote(path[len("/api/stream/") :])
         with self.store.lock:
             entry = self.store.by_id.get(item_id)
@@ -2933,6 +3259,22 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         file_path = entry["filePath"]
+        if extract_rom:
+            extracted = extract_rom_bytes(file_path)
+            if extracted is not None:
+                rom_bytes, rom_name, rom_sys = extracted
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Expose-Headers", "X-LootStream-Rom-Name, X-LootStream-Rom-System")
+                self.send_header("X-LootStream-Rom-Name", rom_name)
+                self.send_header("X-LootStream-Rom-System", rom_sys)
+                self.send_header("Content-Length", str(len(rom_bytes)))
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(rom_bytes)
+                return
+
         total_len = os.path.getsize(file_path)
         ext = Path(file_path).suffix.lower()
         mime = MIME_MAP.get(ext, "application/octet-stream")
@@ -2965,6 +3307,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         content_len = (end - start) + 1
         self.send_response(206 if partial else 200)
         self.send_header("Content-Type", mime)
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(content_len))
         if partial:

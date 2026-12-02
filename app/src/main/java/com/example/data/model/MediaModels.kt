@@ -133,6 +133,30 @@ data class MediaItem(
     val genresText: String
         get() = genres.joinToString(" • ")
 
+    val detectedRomSystem: String?
+        get() {
+            val badge = codecBadge.trim().uppercase(Locale.US)
+            if (badge == "NES" || badge == "FC" || badge == "FAMICOM") return "nes"
+            if (badge == "SNES" || badge == "SFC" || badge == "SMC") return "snes"
+            val path = streamUrl.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+            return when {
+                path.endsWith(".nes") -> "nes"
+                path.endsWith(".sfc") || path.endsWith(".smc") -> "snes"
+                mediaType == MediaType.GAME && path.endsWith(".zip") -> "nes"
+                else -> null
+            }
+        }
+
+    val isEmulatedGame: Boolean
+        get() = detectedRomSystem != null && (
+            mediaType == MediaType.GAME ||
+                codecBadge.equals("NES", ignoreCase = true) ||
+                codecBadge.equals("SNES", ignoreCase = true) ||
+                streamUrl.substringBefore('?').lowercase(Locale.US).let {
+                    it.endsWith(".nes") || it.endsWith(".sfc") || it.endsWith(".smc")
+                }
+            )
+
     val formattedFileSize: String
         get() {
             if (fileSizeBytes <= 0L) return ""

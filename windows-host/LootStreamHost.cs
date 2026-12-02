@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -78,6 +79,9 @@ namespace LootStreamHost
         public bool? UdpDiscoveryEnabled { get; set; }
         public bool? AutoWebFallbackOnDecodeFail { get; set; }
         public bool? PreferWebTheaterPlayer { get; set; }
+        public string RetroArchPath { get; set; }
+        public string RetroArchCoresDir { get; set; }
+        public bool? PreferNativeRetroArch { get; set; }
 
         public HostState()
         {
@@ -99,6 +103,9 @@ namespace LootStreamHost
             UdpDiscoveryEnabled = true;
             AutoWebFallbackOnDecodeFail = true;
             PreferWebTheaterPlayer = false;
+            RetroArchPath = "";
+            RetroArchCoresDir = "";
+            PreferNativeRetroArch = false;
         }
     }
 
@@ -121,6 +128,7 @@ namespace LootStreamHost
         public string Title { get; set; }
         public string Subtitle { get; set; }
         public string MediaType { get; set; }
+        public string RomSystem { get; set; }
         public string CodecBadge { get; set; }
         public int? ReleaseYear { get; set; }
         public string SeriesName { get; set; }
@@ -2925,6 +2933,11 @@ namespace LootStreamHost
             ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus"
         };
 
+        private static readonly HashSet<string> RomExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".nes", ".sfc", ".smc", ".zip"
+        };
+
         private enum AppTab
         {
             Home,
@@ -3021,6 +3034,10 @@ namespace LootStreamHost
         private CheckBox _chkAutoWebFallback;
         private CheckBox _chkPreferWebPlayer;
         private CheckBox _chkLaunchOnStartup;
+        private TextBox _txtRetroArchPath;
+        private TextBox _txtRetroArchCoresDir;
+        private CheckBox _chkPreferNativeRetroArch;
+        private Label _lblRetroArchStatus;
         private volatile bool _httpsActive;
         private bool _autoWebFallbackTriggeredForCurrent;
         private ListBox _lstFolders;
@@ -4666,12 +4683,78 @@ namespace LootStreamHost
             updatesCard.Controls.Add(_btnInstallUpdateCard);
             updatesCard.Controls.Add(btnViewReleasesCard);
 
+            // Card 6: RetroArch Libretro Core Loader (Desktop & Web Arcade)
+            RoundedPanel retroCard = new RoundedPanel();
+            retroCard.Location = new Point(18, 696);
+            retroCard.Size = new Size(918, 134);
+            retroCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            retroCard.BackColor = _surface;
+            retroCard.CornerRadius = 14;
+            retroCard.BorderColor = _border;
+
+            _lblRetroArchStatus = new Label();
+            _lblRetroArchStatus.Text = "RetroArch Libretro Core Loader: Checking desktop cores...";
+            _lblRetroArchStatus.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            _lblRetroArchStatus.ForeColor = _gold;
+            _lblRetroArchStatus.BackColor = Color.Transparent;
+            _lblRetroArchStatus.Location = new Point(18, 12);
+            _lblRetroArchStatus.Size = new Size(880, 22);
+            _lblRetroArchStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _chkPreferNativeRetroArch = new CheckBox();
+            _chkPreferNativeRetroArch.Text = "Launch .nes/.sfc/.smc/.zip games in Desktop Native RetroArch when installed (otherwise Web Libretro)";
+            _chkPreferNativeRetroArch.Checked = (_state.PreferNativeRetroArch.HasValue && _state.PreferNativeRetroArch.Value);
+            _chkPreferNativeRetroArch.ForeColor = _textPrimary;
+            _chkPreferNativeRetroArch.BackColor = Color.Transparent;
+            _chkPreferNativeRetroArch.Location = new Point(18, 38);
+            _chkPreferNativeRetroArch.Size = new Size(860, 24);
+            _chkPreferNativeRetroArch.CheckedChanged += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.PreferNativeRetroArch = _chkPreferNativeRetroArch.Checked;
+                    SaveState();
+                }
+            };
+
+            Label lblRaExe = MakeLabel("retroarch.exe Path (optional)", 18, 68, _textSecondary);
+            lblRaExe.BackColor = Color.Transparent;
+            _txtRetroArchPath = MakeTextBox(_state.RetroArchPath ?? "", 18, 88, 300, _surfaceAlt, _textPrimary);
+
+            Label lblRaCores = MakeLabel("Cores Directory (optional)", 334, 68, _textSecondary);
+            lblRaCores.BackColor = Color.Transparent;
+            _txtRetroArchCoresDir = MakeTextBox(_state.RetroArchCoresDir ?? "", 334, 88, 280, _surfaceAlt, _textPrimary);
+
+            CyberPillButton btnSaveRetroArch = CreatePillButton("Save && Scan Cores", _gold, _bg, 160, 32, 16, Color.Transparent);
+            btnSaveRetroArch.Location = new Point(628, 84);
+            btnSaveRetroArch.Click += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.RetroArchPath = _txtRetroArchPath != null ? _txtRetroArchPath.Text.Trim() : "";
+                    _state.RetroArchCoresDir = _txtRetroArchCoresDir != null ? _txtRetroArchCoresDir.Text.Trim() : "";
+                    if (_chkPreferNativeRetroArch != null) _state.PreferNativeRetroArch = _chkPreferNativeRetroArch.Checked;
+                    SaveState();
+                }
+                RefreshSettingsUi();
+                AppendLog("Updated RetroArch Core Loader settings.");
+            };
+
+            retroCard.Controls.Add(_lblRetroArchStatus);
+            retroCard.Controls.Add(_chkPreferNativeRetroArch);
+            retroCard.Controls.Add(lblRaExe);
+            retroCard.Controls.Add(_txtRetroArchPath);
+            retroCard.Controls.Add(lblRaCores);
+            retroCard.Controls.Add(_txtRetroArchCoresDir);
+            retroCard.Controls.Add(btnSaveRetroArch);
+
             _settingsPage.Controls.Add(lblHdr);
             _settingsPage.Controls.Add(httpsCard);
             _settingsPage.Controls.Add(cfgCard);
             _settingsPage.Controls.Add(playbackCard);
             _settingsPage.Controls.Add(metaKeysCard);
             _settingsPage.Controls.Add(updatesCard);
+            _settingsPage.Controls.Add(retroCard);
 
             RefreshUpdateUi();
             RefreshSettingsUi();
@@ -4706,6 +4789,20 @@ namespace LootStreamHost
                 if (_chkPreferWebPlayer != null) _chkPreferWebPlayer.Checked = (_state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value);
                 if (_txtServerName != null && !string.IsNullOrEmpty(_state.ServerName)) _txtServerName.Text = _state.ServerName;
                 if (_txtPort != null) _txtPort.Text = _state.Port.ToString();
+                if (_chkPreferNativeRetroArch != null) _chkPreferNativeRetroArch.Checked = (_state.PreferNativeRetroArch.HasValue && _state.PreferNativeRetroArch.Value);
+                if (_txtRetroArchPath != null) _txtRetroArchPath.Text = _state.RetroArchPath ?? "";
+                if (_txtRetroArchCoresDir != null) _txtRetroArchCoresDir.Text = _state.RetroArchCoresDir ?? "";
+                if (_lblRetroArchStatus != null)
+                {
+                    Dictionary<string, object> raInfo = DiscoverRetroArchSetup();
+                    bool raInstalled = raInfo.ContainsKey("installed") && Convert.ToBoolean(raInfo["installed"]);
+                    List<Dictionary<string, object>> raCores = raInfo["cores"] as List<Dictionary<string, object>>;
+                    int coreCnt = raCores != null ? raCores.Count : 0;
+                    _lblRetroArchStatus.Text = raInstalled
+                        ? string.Format("RetroArch Libretro Core Loader: Desktop RetroArch Ready ({0} NES/SNES cores) + Web Libretro Ready", coreCnt)
+                        : "RetroArch Libretro Core Loader: Web Libretro Active (Nestopia / FCEUmm / Snes9x) - Optional Desktop RetroArch not detected";
+                    _lblRetroArchStatus.ForeColor = raInstalled ? _green : _gold;
+                }
             });
         }
 
@@ -4745,6 +4842,9 @@ namespace LootStreamHost
                 if (_chkUdpDiscovery != null) _state.UdpDiscoveryEnabled = _chkUdpDiscovery.Checked;
                 if (_chkAutoWebFallback != null) _state.AutoWebFallbackOnDecodeFail = _chkAutoWebFallback.Checked;
                 if (_chkPreferWebPlayer != null) _state.PreferWebTheaterPlayer = _chkPreferWebPlayer.Checked;
+                if (_chkPreferNativeRetroArch != null) _state.PreferNativeRetroArch = _chkPreferNativeRetroArch.Checked;
+                if (_txtRetroArchPath != null) _state.RetroArchPath = _txtRetroArchPath.Text.Trim();
+                if (_txtRetroArchCoresDir != null) _state.RetroArchCoresDir = _txtRetroArchCoresDir.Text.Trim();
                 SaveState();
             }
 
@@ -4771,6 +4871,7 @@ namespace LootStreamHost
             else
             {
                 AppendLog("Saved host configuration.");
+                RefreshSettingsUi();
             }
             RefreshSettingsUi();
         }
@@ -6126,6 +6227,19 @@ namespace LootStreamHost
             };
             ctx.Items.Add(miPlay);
             ctx.Items.Add(miWeb);
+            if (string.Equals(item.MediaType, "GAME", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(item.RomSystem))
+            {
+                ToolStripMenuItem miRetroArch = new ToolStripMenuItem("Launch in Native RetroArch");
+                miRetroArch.Click += delegate
+                {
+                    string raErr;
+                    if (!LaunchNativeRetroArch(item, "", "", out raErr))
+                    {
+                        MessageBox.Show(this, raErr, "RetroArch Core Loader", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                };
+                ctx.Items.Add(miRetroArch);
+            }
             ctx.Items.Add(new ToolStripSeparator());
             ctx.Items.Add(miDetails);
             ctx.Items.Add(miFix);
@@ -6471,6 +6585,13 @@ namespace LootStreamHost
             _btnMiniPlayPause.Text = "Pause";
 
             bool isAudio = item.MediaType == "AUDIO";
+            string itemExt = Path.GetExtension(item.FilePath) ?? "";
+            bool isRomGame = !string.IsNullOrEmpty(item.RomSystem) ||
+                string.Equals(itemExt, ".nes", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(itemExt, ".sfc", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(itemExt, ".smc", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(itemExt, ".zip", StringComparison.OrdinalIgnoreCase);
+
             _audioStagePanel.Visible = isAudio;
             if (isAudio)
             {
@@ -6493,10 +6614,35 @@ namespace LootStreamHost
             if (_wmpHost != null) _wmpHost.StopPlayback();
             if (_wpfHost != null) _wpfHost.StopPlayback();
 
-            if (!isAudio && _state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value)
+            if (isRomGame)
+            {
+                bool preferNativeRa = _state.PreferNativeRetroArch.HasValue && _state.PreferNativeRetroArch.Value;
+                if (preferNativeRa)
+                {
+                    string raErr;
+                    if (LaunchNativeRetroArch(item, "", "", out raErr))
+                    {
+                        if (_lblFallbackReason != null)
+                        {
+                            _lblFallbackReason.Text = "Playing " + (item.CodecBadge ?? "ROM") + " in Desktop Native RetroArch.";
+                        }
+                        _wmpFallbackPanel.Visible = true;
+                        _wmpFallbackPanel.BringToFront();
+                        return;
+                    }
+                    AppendLog("Native RetroArch unavailable (" + raErr + "); falling back to Web Arcade.");
+                }
+            }
+
+            if (isRomGame || (!isAudio && _state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value))
             {
                 _autoWebFallbackTriggeredForCurrent = true;
-                if (_lblFallbackReason != null) _lblFallbackReason.Text = "Website Player preference active - launched in browser.";
+                if (_lblFallbackReason != null)
+                {
+                    _lblFallbackReason.Text = isRomGame
+                        ? ("Playing " + (item.CodecBadge ?? "ROM") + " game in Web Arcade RetroArch Core Loader (Keyboard + Gamepad ready).")
+                        : "Website Player preference active - launched in browser.";
+                }
                 _wmpFallbackPanel.Visible = true;
                 _wmpFallbackPanel.BringToFront();
                 OpenCurrentInWebTheater();
@@ -7371,6 +7517,24 @@ namespace LootStreamHost
                     ServeEmbeddedAsset(res, "app.js", "application/javascript; charset=utf-8");
                     return;
                 }
+                if (method == "GET" && path.StartsWith("/emulator/"))
+                {
+                    string emuRel = path.Substring("/emulator/".Length);
+                    if (emuRel == "emulator.min.js") { ServeEmbeddedAsset(res, "emulator.min.js", "application/javascript; charset=utf-8"); return; }
+                    if (emuRel == "emulator.min.css") { ServeEmbeddedAsset(res, "emulator.min.css", "text/css; charset=utf-8"); return; }
+                    if (emuRel == "version.json") { ServeEmbeddedAsset(res, "emulator.version.json", "application/json; charset=utf-8"); return; }
+                    if (emuRel == "compression/extract7z.js") { ServeEmbeddedAsset(res, "emulator.extract7z.js", "application/javascript; charset=utf-8"); return; }
+                    if (emuRel == "compression/extractzip.js") { ServeEmbeddedAsset(res, "emulator.extractzip.js", "application/javascript; charset=utf-8"); return; }
+                    if (emuRel == "cores/reports/fceumm.json") { ServeEmbeddedAsset(res, "emulator.fceumm.json", "application/json; charset=utf-8"); return; }
+                    if (emuRel == "cores/reports/nestopia.json") { ServeEmbeddedAsset(res, "emulator.nestopia.json", "application/json; charset=utf-8"); return; }
+                    if (emuRel == "cores/reports/snes9x.json") { ServeEmbeddedAsset(res, "emulator.snes9x.json", "application/json; charset=utf-8"); return; }
+                    if (emuRel == "cores/fceumm-legacy-wasm.data") { ServeEmbeddedAsset(res, "emulator.fceumm-legacy-wasm.data", "application/octet-stream"); return; }
+                    if (emuRel == "cores/nestopia-legacy-wasm.data") { ServeEmbeddedAsset(res, "emulator.nestopia-legacy-wasm.data", "application/octet-stream"); return; }
+                    if (emuRel == "cores/snes9x-legacy-wasm.data") { ServeEmbeddedAsset(res, "emulator.snes9x-legacy-wasm.data", "application/octet-stream"); return; }
+                    res.StatusCode = 404;
+                    res.Close();
+                    return;
+                }
 
                 if (method == "GET" && path == "/api/info")
                 {
@@ -7483,6 +7647,30 @@ namespace LootStreamHost
                         res.StatusCode = 404;
                         res.Close();
                         return;
+                    }
+                    string extractParam = req.QueryString["extract"] ?? "";
+                    if (string.Equals(extractParam, "rom", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string extName;
+                        string extSys;
+                        byte[] romBytes = ExtractRomBytes(entry.FilePath, out extName, out extSys);
+                        if (romBytes != null)
+                        {
+                            res.StatusCode = 200;
+                            res.ContentType = "application/octet-stream";
+                            res.AddHeader("Access-Control-Allow-Origin", "*");
+                            res.AddHeader("Access-Control-Expose-Headers", "X-LootStream-Rom-Name, X-LootStream-Rom-System");
+                            if (!string.IsNullOrEmpty(extName)) res.AddHeader("X-LootStream-Rom-Name", extName);
+                            if (!string.IsNullOrEmpty(extSys)) res.AddHeader("X-LootStream-Rom-System", extSys);
+                            res.ContentLength64 = romBytes.Length;
+                            if (method != "HEAD")
+                            {
+                                res.OutputStream.Write(romBytes, 0, romBytes.Length);
+                                res.OutputStream.Flush();
+                            }
+                            res.Close();
+                            return;
+                        }
                     }
                     ServeFileWithRange(req, res, entry.FilePath, method == "HEAD");
                     return;
@@ -7690,6 +7878,9 @@ namespace LootStreamHost
                         stateResp["udpDiscoveryEnabled"] = (!_state.UdpDiscoveryEnabled.HasValue || _state.UdpDiscoveryEnabled.Value);
                         stateResp["autoWebFallback"] = (!_state.AutoWebFallbackOnDecodeFail.HasValue || _state.AutoWebFallbackOnDecodeFail.Value);
                         stateResp["preferWebPlayer"] = (_state.PreferWebTheaterPlayer.HasValue && _state.PreferWebTheaterPlayer.Value);
+                        stateResp["retroarchPath"] = _state.RetroArchPath ?? "";
+                        stateResp["retroarchCoresDir"] = _state.RetroArchCoresDir ?? "";
+                        stateResp["preferNativeRetroArch"] = (_state.PreferNativeRetroArch.HasValue && _state.PreferNativeRetroArch.Value);
                         stateResp["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
                         stateResp["metadataProvidersConfigured"] = providersConfigured;
                         stateResp["imdbEnabled"] = true;
@@ -7706,6 +7897,17 @@ namespace LootStreamHost
                         stateResp["items"] = items;
                     }
                     WriteJson(res, 200, stateResp);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/retroarch/cores")
+                {
+                    if (!IsLocalLoopback(req))
+                    {
+                        WriteJson(res, 403, new Dictionary<string, object> { { "error", "RetroArch native inspection is restricted to localhost" } });
+                        return;
+                    }
+                    WriteJson(res, 200, DiscoverRetroArchSetup());
                     return;
                 }
 
@@ -7851,6 +8053,18 @@ namespace LootStreamHost
                         if (payload.ContainsKey("autoCheckUpdates") && payload["autoCheckUpdates"] != null)
                         {
                             _state.AutoCheckUpdates = Convert.ToBoolean(payload["autoCheckUpdates"]);
+                        }
+                        if (payload.ContainsKey("retroarchPath") && payload["retroarchPath"] != null)
+                        {
+                            _state.RetroArchPath = payload["retroarchPath"].ToString().Trim();
+                        }
+                        if (payload.ContainsKey("retroarchCoresDir") && payload["retroarchCoresDir"] != null)
+                        {
+                            _state.RetroArchCoresDir = payload["retroarchCoresDir"].ToString().Trim();
+                        }
+                        if (payload.ContainsKey("preferNativeRetroArch") && payload["preferNativeRetroArch"] != null)
+                        {
+                            _state.PreferNativeRetroArch = Convert.ToBoolean(payload["preferNativeRetroArch"]);
                         }
                         SaveState();
                     }
@@ -8052,6 +8266,33 @@ namespace LootStreamHost
                     return;
                 }
 
+                if (method == "POST" && path == "/api/retroarch/launch")
+                {
+                    if (!IsLocalLoopback(req))
+                    {
+                        WriteJson(res, 403, new Dictionary<string, object> { { "error", "Native RetroArch launcher is restricted to localhost" } });
+                        return;
+                    }
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    string reqItemId = payload.ContainsKey("itemId") && payload["itemId"] != null ? payload["itemId"].ToString().Trim() : "";
+                    string reqCoreId = payload.ContainsKey("coreId") && payload["coreId"] != null ? payload["coreId"].ToString().Trim() : "";
+                    string reqCorePath = payload.ContainsKey("corePath") && payload["corePath"] != null ? payload["corePath"].ToString().Trim() : "";
+                    MediaEntry targetEntry = null;
+                    lock (_syncLock)
+                    {
+                        _byId.TryGetValue(reqItemId, out targetEntry);
+                    }
+                    if (targetEntry == null)
+                    {
+                        WriteJson(res, 404, new Dictionary<string, object> { { "ok", false }, { "message", "Game item not found." } });
+                        return;
+                    }
+                    string raMsg;
+                    bool okRa = LaunchNativeRetroArch(targetEntry, reqCoreId, reqCorePath, out raMsg);
+                    WriteJson(res, okRa ? 200 : 400, new Dictionary<string, object> { { "ok", okRa }, { "message", raMsg } });
+                    return;
+                }
+
                 res.StatusCode = 404;
                 res.Close();
             }
@@ -8163,6 +8404,7 @@ namespace LootStreamHost
                     d["isMetadataManual"] = meta != null && meta.IsManualOverride;
                     d["metadataUpdatedAt"] = meta != null ? meta.UpdatedAt : 0L;
                     d["codecBadge"] = entry.CodecBadge;
+                    d["romSystem"] = entry.RomSystem ?? "";
                     d["seriesName"] = entry.SeriesName;
                     d["seasonNumber"] = entry.SeasonNumber;
                     d["episodeNumber"] = entry.EpisodeNumber;
@@ -8176,6 +8418,265 @@ namespace LootStreamHost
                 }
             }
             return itemsOut;
+        }
+
+        private Dictionary<string, object> DiscoverRetroArchSetup()
+        {
+            string exePath = "";
+            string customExe = "";
+            string customCores = "";
+            bool prefNative = false;
+            lock (_syncLock)
+            {
+                customExe = (_state.RetroArchPath ?? "").Trim();
+                customCores = (_state.RetroArchCoresDir ?? "").Trim();
+                prefNative = _state.PreferNativeRetroArch.HasValue && _state.PreferNativeRetroArch.Value;
+            }
+
+            if (!string.IsNullOrEmpty(customExe) && File.Exists(customExe))
+            {
+                exePath = customExe;
+            }
+            else
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string pfx86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+                string[] exeCandidates = new string[]
+                {
+                    Path.Combine(localApp, "RetroArch\\retroarch.exe"),
+                    Path.Combine(appData, "RetroArch\\retroarch.exe"),
+                    "C:\\RetroArch-Win64\\retroarch.exe",
+                    "C:\\RetroArch\\retroarch.exe",
+                    Path.Combine(pf, "RetroArch\\retroarch.exe"),
+                    Path.Combine(pfx86, "RetroArch\\retroarch.exe"),
+                    Path.Combine(pfx86, "Steam\\steamapps\\common\\RetroArch\\retroarch.exe"),
+                    Path.Combine(pf, "Steam\\steamapps\\common\\RetroArch\\retroarch.exe")
+                };
+                foreach (string cand in exeCandidates)
+                {
+                    if (!string.IsNullOrEmpty(cand) && File.Exists(cand))
+                    {
+                        exePath = cand;
+                        break;
+                    }
+                }
+            }
+
+            List<string> coreDirs = new List<string>();
+            if (!string.IsNullOrEmpty(customCores) && Directory.Exists(customCores))
+            {
+                coreDirs.Add(customCores);
+            }
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                string exeParent = Path.GetDirectoryName(exePath);
+                if (!string.IsNullOrEmpty(exeParent))
+                {
+                    string besideExe = Path.Combine(exeParent, "cores");
+                    if (Directory.Exists(besideExe) && !coreDirs.Contains(besideExe)) coreDirs.Add(besideExe);
+                }
+            }
+            string appDataCores = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RetroArch\\cores");
+            if (Directory.Exists(appDataCores) && !coreDirs.Contains(appDataCores)) coreDirs.Add(appDataCores);
+            string localAppCores = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RetroArch\\cores");
+            if (Directory.Exists(localAppCores) && !coreDirs.Contains(localAppCores)) coreDirs.Add(localAppCores);
+
+            List<Dictionary<string, object>> coresList = new List<Dictionary<string, object>>();
+            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string[] nesTags = new string[] { "fceumm", "nestopia", "mesen", "quicknes", "bnes" };
+            string[] snesTags = new string[] { "snes9x", "bsnes", "mednafen_snes", "higan", "faust" };
+            Dictionary<string, string> friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            friendly["fceumm"] = "FCEUmm Libretro";
+            friendly["nestopia"] = "Nestopia UE Libretro";
+            friendly["mesen"] = "Mesen Libretro";
+            friendly["quicknes"] = "QuickNES Libretro";
+            friendly["snes9x"] = "Snes9x Libretro";
+            friendly["snes9x2010"] = "Snes9x 2010 Libretro";
+            friendly["snes9x2005"] = "Snes9x 2005 Libretro";
+            friendly["bsnes"] = "bsnes Libretro";
+            friendly["bsnes_hd_beta"] = "bsnes-hd Libretro";
+            friendly["bsnes_mercury_balanced"] = "bsnes Mercury Balanced";
+            friendly["mednafen_snes"] = "Beetle SNES Libretro";
+
+            foreach (string cdir in coreDirs)
+            {
+                try
+                {
+                    string[] dlls = Directory.GetFiles(cdir, "*_libretro.dll");
+                    Array.Sort(dlls, StringComparer.OrdinalIgnoreCase);
+                    foreach (string dllPath in dlls)
+                    {
+                        string fname = Path.GetFileName(dllPath);
+                        if (string.IsNullOrEmpty(fname) || fname.Length <= "_libretro.dll".Length) continue;
+                        string coreId = fname.Substring(0, fname.Length - "_libretro.dll".Length).ToLowerInvariant();
+                        if (seenIds.Contains(coreId)) continue;
+                        string sysKind = "";
+                        foreach (string t in nesTags) { if (coreId.Contains(t)) { sysKind = "nes"; break; } }
+                        if (string.IsNullOrEmpty(sysKind))
+                        {
+                            foreach (string t in snesTags) { if (coreId.Contains(t)) { sysKind = "snes"; break; } }
+                        }
+                        if (string.IsNullOrEmpty(sysKind)) continue;
+                        seenIds.Add(coreId);
+                        string disp = friendly.ContainsKey(coreId) ? friendly[coreId] : (coreId + " Libretro");
+                        coresList.Add(new Dictionary<string, object>
+                        {
+                            { "id", coreId },
+                            { "name", disp },
+                            { "system", sysKind },
+                            { "path", dllPath }
+                        });
+                    }
+                }
+                catch { }
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "installed", !string.IsNullOrEmpty(exePath) },
+                { "exePath", exePath },
+                { "coresDir", coreDirs.Count > 0 ? coreDirs[0] : "" },
+                { "searchDirs", coreDirs },
+                { "cores", coresList },
+                { "preferNative", prefNative }
+            };
+        }
+
+        private bool LaunchNativeRetroArch(MediaEntry item, string coreId, string corePath, out string message)
+        {
+            message = "";
+            if (item == null || string.IsNullOrEmpty(item.FilePath) || !File.Exists(item.FilePath))
+            {
+                message = "ROM file was not found on disk.";
+                return false;
+            }
+            Dictionary<string, object> setup = DiscoverRetroArchSetup();
+            string exePath = setup.ContainsKey("exePath") && setup["exePath"] != null ? setup["exePath"].ToString() : "";
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+            {
+                message = "RetroArch desktop app (retroarch.exe) was not found. Configure its path in Settings.";
+                return false;
+            }
+
+            string romSys = (item.RomSystem ?? "").ToLowerInvariant();
+            if (string.IsNullOrEmpty(romSys))
+            {
+                string b, n;
+                InspectRomFile(item.FilePath, out romSys, out b, out n);
+            }
+            if (romSys != "nes" && romSys != "snes")
+            {
+                message = "Selected item is not a NES/SNES ROM.";
+                return false;
+            }
+
+            string chosenCore = "";
+            string chosenName = "";
+            if (!string.IsNullOrEmpty(corePath) && File.Exists(corePath))
+            {
+                chosenCore = corePath;
+                chosenName = Path.GetFileName(corePath);
+            }
+            else
+            {
+                List<Dictionary<string, object>> allCores = setup["cores"] as List<Dictionary<string, object>>;
+                if (allCores != null)
+                {
+                    if (!string.IsNullOrEmpty(coreId))
+                    {
+                        foreach (Dictionary<string, object> c in allCores)
+                        {
+                            if (string.Equals(c["id"].ToString(), coreId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                chosenCore = c["path"].ToString();
+                                chosenName = c["name"].ToString();
+                                break;
+                            }
+                        }
+                    }
+                    if (string.IsNullOrEmpty(chosenCore))
+                    {
+                        string[] prefs = romSys == "nes"
+                            ? new string[] { "nestopia", "fceumm", "mesen", "quicknes" }
+                            : new string[] { "snes9x", "bsnes", "snes9x2010", "mednafen_snes" };
+                        foreach (string pref in prefs)
+                        {
+                            foreach (Dictionary<string, object> c in allCores)
+                            {
+                                if (string.Equals(c["system"].ToString(), romSys, StringComparison.OrdinalIgnoreCase) &&
+                                    string.Equals(c["id"].ToString(), pref, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    chosenCore = c["path"].ToString();
+                                    chosenName = c["name"].ToString();
+                                    break;
+                                }
+                            }
+                            if (!string.IsNullOrEmpty(chosenCore)) break;
+                        }
+                        if (string.IsNullOrEmpty(chosenCore))
+                        {
+                            foreach (Dictionary<string, object> c in allCores)
+                            {
+                                if (string.Equals(c["system"].ToString(), romSys, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    chosenCore = c["path"].ToString();
+                                    chosenName = c["name"].ToString();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (string.IsNullOrEmpty(chosenCore) || !File.Exists(chosenCore))
+            {
+                message = "RetroArch was found, but no " + romSys.ToUpperInvariant() + " Libretro core (*_libretro.dll) was found in the cores directory.";
+                return false;
+            }
+
+            string launchRomPath = item.FilePath;
+            if (string.Equals(Path.GetExtension(item.FilePath), ".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                string innerName;
+                string innerSys;
+                byte[] romBytes = ExtractRomBytes(item.FilePath, out innerName, out innerSys);
+                if (romBytes == null || romBytes.Length == 0)
+                {
+                    message = "Failed to extract ROM entry from ZIP archive.";
+                    return false;
+                }
+                string tmpDir = Path.Combine(Path.GetTempPath(), "LootStreamRetroArch");
+                Directory.CreateDirectory(tmpDir);
+                string cleanInner = string.IsNullOrEmpty(innerName) ? ("game." + romSys) : Path.GetFileName(innerName);
+                foreach (char bad in Path.GetInvalidFileNameChars())
+                {
+                    cleanInner = cleanInner.Replace(bad, '_');
+                }
+                string tmpRom = Path.Combine(tmpDir, item.Id.Substring(0, Math.Min(8, item.Id.Length)) + "_" + cleanInner);
+                File.WriteAllBytes(tmpRom, romBytes);
+                launchRomPath = tmpRom;
+            }
+
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = exePath;
+                psi.Arguments = "-L \"" + chosenCore + "\" \"" + launchRomPath + "\"";
+                psi.WorkingDirectory = Path.GetDirectoryName(exePath) ?? "";
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+                message = "Launched " + item.Title + " via " + chosenName;
+                AppendLog(message);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "Failed to start RetroArch: " + ex.Message;
+                return false;
+            }
         }
 
         private static void ServeEmbeddedAsset(HttpListenerResponse res, string assetName, string contentType)
@@ -11073,6 +11574,7 @@ namespace LootStreamHost
             long totalLen = info.Length;
             string mime = GetMimeType(info.Extension);
             res.ContentType = mime;
+            res.AddHeader("Access-Control-Allow-Origin", "*");
             res.AddHeader("Accept-Ranges", "bytes");
 
             long start = 0;
@@ -11210,7 +11712,19 @@ namespace LootStreamHost
                         string ext = Path.GetExtension(file);
                         bool isVideo = VideoExtensions.Contains(ext);
                         bool isAudio = AudioExtensions.Contains(ext);
-                        if (!isVideo && !isAudio) continue;
+                        bool isRomFile = RomExtensions.Contains(ext);
+                        if (!isVideo && !isAudio && !isRomFile) continue;
+
+                        string romSystem = "";
+                        string romBadge = "";
+                        string romInnerName = "";
+                        if (isRomFile)
+                        {
+                            if (!InspectRomFile(file, out romSystem, out romBadge, out romInnerName))
+                            {
+                                continue;
+                            }
+                        }
 
                         FileInfo fi = new FileInfo(file);
                         string id = ComputeShortHash(file);
@@ -11228,16 +11742,16 @@ namespace LootStreamHost
                         string seriesName = null;
                         int? season = null;
                         int? episode = null;
-                        string mediaType = isAudio ? "AUDIO" : "VIDEO";
+                        string mediaType = isRomFile ? "GAME" : (isAudio ? "AUDIO" : "VIDEO");
                         string cleanTitle = Regex.Replace(rawName, @"[._]+", " ").Trim();
 
                         string lowerPath = file.ToLowerInvariant();
-                        bool isGameItem = isVideo && (
+                        bool isGameItem = isRomFile || (isVideo && (
                             lowerPath.Contains(@"\games\") || lowerPath.Contains(@"\game\") ||
                             lowerPath.Contains(@"\videogames\") || lowerPath.Contains(@"\video games\") ||
                             lowerPath.Contains(@"\gameplay\") || lowerPath.Contains(@"\roms\") ||
                             Regex.IsMatch(rawName, @"(?i)[\[(]game[\])]")
-                        );
+                        ));
 
                         if (isGameItem)
                         {
@@ -11337,6 +11851,7 @@ namespace LootStreamHost
                         string posterPath;
                         string backdropPath;
                         FindLocalArtwork(file, out posterPath, out backdropPath);
+                        string romSubtitle = isRomFile ? (romSystem == "nes" ? "Nintendo NES" : "Super Nintendo SNES") : "";
 
                         MediaEntry entry = new MediaEntry
                         {
@@ -11345,9 +11860,10 @@ namespace LootStreamHost
                             PosterPath = posterPath ?? "",
                             BackdropPath = backdropPath ?? "",
                             Title = cleanTitle,
-                            Subtitle = !string.IsNullOrEmpty(seriesName) ? seriesName : parentName,
+                            Subtitle = !string.IsNullOrEmpty(romSubtitle) ? romSubtitle : (!string.IsNullOrEmpty(seriesName) ? seriesName : parentName),
                             MediaType = mediaType,
-                            CodecBadge = ext.TrimStart('.').ToUpperInvariant(),
+                            RomSystem = romSystem,
+                            CodecBadge = isRomFile ? romBadge : ext.TrimStart('.').ToUpperInvariant(),
                             ReleaseYear = year,
                             SeriesName = seriesName,
                             SeasonNumber = season,
@@ -11398,6 +11914,190 @@ namespace LootStreamHost
             }
         }
 
+        private static bool InspectRomFile(string filePath, out string romSystem, out string romBadge, out string romEntryName)
+        {
+            romSystem = "";
+            romBadge = "";
+            romEntryName = "";
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return false;
+            string ext = (Path.GetExtension(filePath) ?? "").ToLowerInvariant();
+            if (ext == ".nes")
+            {
+                romSystem = "nes";
+                romBadge = "NES";
+                romEntryName = Path.GetFileName(filePath);
+                return true;
+            }
+            if (ext == ".sfc" || ext == ".smc")
+            {
+                romSystem = "snes";
+                romBadge = "SNES";
+                romEntryName = Path.GetFileName(filePath);
+                return true;
+            }
+            if (ext == ".zip")
+            {
+                try
+                {
+                    using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        uint dummyMethod, dummyComp, dummyUncomp;
+                        long dummyOffset;
+                        return FindZipRomEntry(fs, out romEntryName, out romSystem, out romBadge, out dummyMethod, out dummyComp, out dummyUncomp, out dummyOffset);
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        private static byte[] ExtractRomBytes(string filePath, out string romEntryName, out string romSystem)
+        {
+            romEntryName = "";
+            romSystem = "";
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return null;
+            string ext = (Path.GetExtension(filePath) ?? "").ToLowerInvariant();
+            if (ext == ".nes" || ext == ".sfc" || ext == ".smc")
+            {
+                romSystem = (ext == ".nes") ? "nes" : "snes";
+                romEntryName = Path.GetFileName(filePath);
+                return File.ReadAllBytes(filePath);
+            }
+            if (ext == ".zip")
+            {
+                try
+                {
+                    using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        string badge;
+                        uint method, compSize, uncompSize;
+                        long localOffset;
+                        if (!FindZipRomEntry(fs, out romEntryName, out romSystem, out badge, out method, out compSize, out uncompSize, out localOffset))
+                        {
+                            return null;
+                        }
+                        if (localOffset < 0 || localOffset + 30 > fs.Length) return null;
+                        fs.Seek(localOffset, SeekOrigin.Begin);
+                        BinaryReader br = new BinaryReader(fs, Encoding.UTF8);
+                        uint sig = br.ReadUInt32();
+                        if (sig != 0x04034B50) return null;
+                        br.ReadBytes(22);
+                        ushort nameLen = br.ReadUInt16();
+                        ushort extraLen = br.ReadUInt16();
+                        long dataStart = localOffset + 30L + nameLen + extraLen;
+                        if (dataStart < 0 || dataStart + compSize > fs.Length) return null;
+                        fs.Seek(dataStart, SeekOrigin.Begin);
+                        byte[] compressedData = new byte[compSize];
+                        int totalRead = 0;
+                        while (totalRead < (int)compSize)
+                        {
+                            int n = fs.Read(compressedData, totalRead, (int)compSize - totalRead);
+                            if (n <= 0) break;
+                            totalRead += n;
+                        }
+                        if (method == 0)
+                        {
+                            return compressedData;
+                        }
+                        if (method == 8)
+                        {
+                            using (MemoryStream cms = new MemoryStream(compressedData))
+                            using (DeflateStream ds = new DeflateStream(cms, CompressionMode.Decompress))
+                            using (MemoryStream outMs = new MemoryStream())
+                            {
+                                ds.CopyTo(outMs);
+                                return outMs.ToArray();
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private static bool FindZipRomEntry(
+            Stream fs,
+            out string romEntryName,
+            out string romSystem,
+            out string romBadge,
+            out uint compMethod,
+            out uint compSize,
+            out uint uncompSize,
+            out long localHeaderOffset)
+        {
+            romEntryName = "";
+            romSystem = "";
+            romBadge = "";
+            compMethod = 0;
+            compSize = 0;
+            uncompSize = 0;
+            localHeaderOffset = -1;
+
+            long len = fs.Length;
+            if (len < 22) return false;
+            int searchLen = (int)Math.Min(65557L, len);
+            byte[] tail = new byte[searchLen];
+            fs.Seek(len - searchLen, SeekOrigin.Begin);
+            fs.Read(tail, 0, searchLen);
+
+            int eocdPos = -1;
+            for (int i = searchLen - 22; i >= 0; i--)
+            {
+                if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06)
+                {
+                    eocdPos = i;
+                    break;
+                }
+            }
+            if (eocdPos < 0) return false;
+
+            uint cdOffset = BitConverter.ToUInt32(tail, eocdPos + 16);
+            ushort entryCount = BitConverter.ToUInt16(tail, eocdPos + 10);
+            if (cdOffset >= (uint)len) return false;
+
+            fs.Seek(cdOffset, SeekOrigin.Begin);
+            BinaryReader br = new BinaryReader(fs, Encoding.UTF8);
+            for (int idx = 0; idx < entryCount && fs.Position + 46 <= len; idx++)
+            {
+                uint sig = br.ReadUInt32();
+                if (sig != 0x02014B50) break;
+                br.ReadBytes(6);
+                ushort method = br.ReadUInt16();
+                br.ReadBytes(8);
+                uint cSize = br.ReadUInt32();
+                uint uSize = br.ReadUInt32();
+                ushort nLen = br.ReadUInt16();
+                ushort xLen = br.ReadUInt16();
+                ushort cLen = br.ReadUInt16();
+                br.ReadBytes(8);
+                uint lOffset = br.ReadUInt32();
+                byte[] nameBytes = br.ReadBytes(nLen);
+                br.ReadBytes(xLen + cLen);
+
+                string eName = Encoding.UTF8.GetString(nameBytes);
+                if (string.IsNullOrEmpty(eName) || eName.EndsWith("/") || eName.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)) continue;
+                string fName = Path.GetFileName(eName);
+                if (string.IsNullOrEmpty(fName) || fName.StartsWith(".")) continue;
+                string fExt = (Path.GetExtension(fName) ?? "").ToLowerInvariant();
+                if (fExt == ".nes" || fExt == ".sfc" || fExt == ".smc")
+                {
+                    romEntryName = fName;
+                    romSystem = (fExt == ".nes") ? "nes" : "snes";
+                    romBadge = (fExt == ".nes") ? "NES" : "SNES";
+                    compMethod = method;
+                    compSize = cSize;
+                    uncompSize = uSize;
+                    localHeaderOffset = lOffset;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static string GetMimeType(string ext)
         {
             switch (ext.ToLowerInvariant())
@@ -11417,6 +12117,10 @@ namespace LootStreamHost
                 case ".aac": return "audio/mp4";
                 case ".ogg": return "audio/ogg";
                 case ".opus": return "audio/opus";
+                case ".zip": return "application/zip";
+                case ".nes":
+                case ".sfc":
+                case ".smc": return "application/octet-stream";
                 case ".jpg":
                 case ".jpeg": return "image/jpeg";
                 case ".png": return "image/png";

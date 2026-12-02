@@ -2,6 +2,7 @@
   const state = {
     view: "home",
     filter: "ALL",
+    gamesSystemFilter: "ALL",
     search: "",
     spotlightIdx: 0,
     selectedShowKey: null,
@@ -9,6 +10,10 @@
     host: null,
     items: [],
     activeVideo: null,
+    activeGame: null,
+    arcadeMuted: false,
+    arcadeGamepadTimer: null,
+    arcadeListeningBtn: null,
     videoQueue: [],
     activeTrack: null,
     audioQueue: [],
@@ -19,6 +24,12 @@
     browseParentPath: null,
     progressTimer: null,
     lastAutoPlayHash: "",
+    nativeRetroArch: { installed: false, cores: [] },
+    arcadeSys: "nes",
+    arcadeCoreId: "nestopia",
+    arcadeFfActive: false,
+    arcadeRewindActive: false,
+    arcadeMenuOpen: false,
   };
 
   const viewEl = document.getElementById("view-container");
@@ -43,6 +54,33 @@
   const theaterSpeed = document.getElementById("theater-speed");
   const theaterFitBtn = document.getElementById("theater-fit-btn");
   const theaterSyncStatus = document.getElementById("theater-sync-status");
+
+  // Arcade emulator elements
+  const arcadeModal = document.getElementById("arcade-modal");
+  const arcadeSysBadge = document.getElementById("arcade-sys-badge");
+  const arcadeEngineBadge = document.getElementById("arcade-engine-badge");
+  const arcadeTitleEl = document.getElementById("arcade-title");
+  const arcadeSubtitleEl = document.getElementById("arcade-subtitle");
+  const arcadeGamepadPill = document.getElementById("arcade-gamepad-pill");
+  const arcadeMount = document.getElementById("arcade-mount");
+  const arcadeStage = document.getElementById("arcade-stage");
+  const arcadeBindsHint = document.getElementById("arcade-binds-hint");
+  const arcadeStatusText = document.getElementById("arcade-status-text");
+  const arcadeMuteBtn = document.getElementById("arcade-mute-btn");
+  const arcadeCoreSelect = document.getElementById("arcade-core-select");
+  const arcadeShaderSelect = document.getElementById("arcade-shader-select");
+  const arcadeSlotSelect = document.getElementById("arcade-slot-select");
+  const arcadeFfBtn = document.getElementById("arcade-ff-btn");
+  const arcadeRewindBtn = document.getElementById("arcade-rewind-btn");
+  const arcadeCheatsBtn = document.getElementById("arcade-cheats-btn");
+  const arcadeMenuBtn = document.getElementById("arcade-menu-btn");
+  const arcadeNativeRaBtn = document.getElementById("arcade-native-ra-btn");
+  const cheatsModal = document.getElementById("cheats-modal");
+  const cheatsListEl = document.getElementById("cheats-list");
+  const cheatDescInput = document.getElementById("cheat-desc-input");
+  const cheatCodeInput = document.getElementById("cheat-code-input");
+  const keybindsModal = document.getElementById("keybinds-modal");
+  const keybindsGrid = document.getElementById("keybinds-grid");
 
   // Audio elements
   const musicDock = document.getElementById("music-dock");
@@ -545,11 +583,23 @@
     return res.json();
   }
 
+  async function refreshNativeRetroArch() {
+    try {
+      const ra = await apiJson("/api/retroarch/cores");
+      if (ra && typeof ra === "object") {
+        state.nativeRetroArch = ra;
+      }
+    } catch (_) {
+      state.nativeRetroArch = { installed: false, cores: [] };
+    }
+  }
+
   async function refreshState() {
     try {
       const data = await apiJson("/api/host/state");
       state.host = data;
       state.items = data.items || [];
+      await refreshNativeRetroArch();
       updateSidebarCounters();
       renderUpdateBanner();
       renderCurrentView();
@@ -874,6 +924,7 @@
     const cardImg = item.mediaType === "EPISODE"
       ? getEpisodeImageUrl(item)
       : (item.posterUrl || "");
+    const isRom = !!detectRomSystem(item);
     card.innerHTML = `
       <div class="poster-frame">
         ${cardImg ? `<img src="${escapeHtml(cardImg)}" alt="${escapeHtml(item.title)}" />` : posterFallbackHtml(item.title, kind)}
@@ -888,6 +939,7 @@
           ${!isAudio(item) ? `<button class="poster-mini-action btn-fix" title="Fix Match / Edit Metadata">${svgIcon("edit", 13)}</button>` : ""}
           <button class="poster-mini-action btn-fav ${item.isFavorite ? "fav-on" : ""}" title="Toggle Favorite">${svgIcon(item.isFavorite ? "heartFill" : "heart", 13)}</button>
         </div>
+        ${isRom ? `<button class="retroarch-card-chip" title="Open with RetroArch Libretro Core Loader">RetroArch</button>` : ""}
         ${prog > 1 ? `<div class="card-progress-bar"><div class="card-progress-fill" style="width:${prog}%"></div></div>` : ""}
       </div>
       <div class="poster-caption">
@@ -901,6 +953,14 @@
       e.stopPropagation();
       playFn();
     });
+    const raBtn = card.querySelector(".retroarch-card-chip");
+    if (raBtn) {
+      raBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const rSys = detectRomSystem(item);
+        openArcadeEmulator(item, rSys, { engineMode: "retroarch" });
+      });
+    }
     const fixBtn = card.querySelector(".btn-fix");
     if (fixBtn) {
       fixBtn.addEventListener("click", (e) => {
@@ -1342,19 +1402,144 @@
     viewEl.appendChild(grid);
   }
 
+  function detectRomSystem(item) {
+    if (!item) return "";
+    const sys = String(item.romSystem || "").toLowerCase();
+    if (sys === "nes" || sys === "snes") return sys;
+    const badge = String(item.codecBadge || "").toUpperCase();
+    if (badge === "NES") return "nes";
+    if (badge === "SNES" || badge === "SFC" || badge === "SMC") return "snes";
+    return "";
+  }
+
   function renderGamesView() {
-    const games = filteredItems(isGame, true);
+    let games = filteredItems(isGame, true);
+    const allGames = games.slice();
+    if (state.gamesSystemFilter === "NES") {
+      games = games.filter((g) => detectRomSystem(g) === "nes");
+    } else if (state.gamesSystemFilter === "SNES") {
+      games = games.filter((g) => detectRomSystem(g) === "snes");
+    } else if (state.gamesSystemFilter === "VIDEO") {
+      games = games.filter((g) => !detectRomSystem(g));
+    }
+
+    const nesCount = allGames.filter((g) => detectRomSystem(g) === "nes").length;
+    const snesCount = allGames.filter((g) => detectRomSystem(g) === "snes").length;
+    const vidCount = allGames.length - nesCount - snesCount;
+
     viewEl.innerHTML = "";
     const hdr = document.createElement("div");
     hdr.className = "section-header";
-    hdr.innerHTML = `<h2 class="section-title">Games Library <span class="section-sub-count">${games.length}</span></h2>`;
+    hdr.innerHTML = `<h2 class="section-title">Games Arcade &amp; Library <span class="section-sub-count">${games.length}</span></h2>`;
     hdr.appendChild(buildFilterBar());
     viewEl.appendChild(hdr);
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "games-toolbar";
+    toolbar.innerHTML = `
+      <div class="games-chip-group">
+        <button class="filter-chip ${state.gamesSystemFilter === "ALL" ? "active" : ""}" data-gsys="ALL">All (${allGames.length})</button>
+        <button class="filter-chip ${state.gamesSystemFilter === "NES" ? "active" : ""}" data-gsys="NES">NES (${nesCount})</button>
+        <button class="filter-chip ${state.gamesSystemFilter === "SNES" ? "active" : ""}" data-gsys="SNES">SNES (${snesCount})</button>
+        <button class="filter-chip ${state.gamesSystemFilter === "VIDEO" ? "active" : ""}" data-gsys="VIDEO">Gameplay Videos (${vidCount})</button>
+      </div>
+      <div class="games-chip-group">
+        <button class="btn-glass btn-pill btn-sm" id="games-open-keybinds-btn">Keyboard Binds &amp; Controllers</button>
+      </div>
+    `;
+    toolbar.querySelectorAll("[data-gsys]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.gamesSystemFilter = btn.dataset.gsys || "ALL";
+        renderGamesView();
+      });
+    });
+    toolbar.querySelector("#games-open-keybinds-btn").addEventListener("click", openKeybindsModal);
+    viewEl.appendChild(toolbar);
+
+    // RetroArch Libretro Core Loader Control Panel
+    const prefs = loadRetroArchPrefs();
+    const nativeRa = state.nativeRetroArch || { installed: false, cores: [] };
+    const nativeNes = (nativeRa.cores || []).filter((c) => c.system === "nes");
+    const nativeSnes = (nativeRa.cores || []).filter((c) => c.system === "snes");
+    const loaderCard = document.createElement("div");
+    loaderCard.className = "retroarch-loader-card";
+    loaderCard.innerHTML = `
+      <div class="retroarch-loader-head">
+        <div class="retroarch-title-group">
+          <span class="retroarch-brand-badge">RETROARCH LIBRETRO LOADER</span>
+          <span style="font-size:13px;font-weight:700;color:var(--text);">Engine &amp; Core Selection (.nes, .sfc, .smc, .zip)</span>
+          ${nativeRa.installed
+            ? `<span class="arcade-gamepad-pill connected">Desktop RetroArch Detected (${(nativeRa.cores || []).length} native cores)</span>`
+            : `<span class="arcade-gamepad-pill">Built-in Offline Libretro WASM Active</span>`}
+        </div>
+        <div class="retroarch-mode-toggle">
+          <button class="retroarch-mode-btn ${prefs.engineMode === "basic" ? "active" : ""}" data-eng="basic">Basic Emulation</button>
+          <button class="retroarch-mode-btn ${prefs.engineMode === "retroarch" ? "active" : ""}" data-eng="retroarch">RetroArch Core Loader</button>
+        </div>
+      </div>
+      <div class="retroarch-loader-grid ${prefs.engineMode === "basic" ? "hidden" : ""}" id="games-ra-options">
+        <div class="retroarch-field">
+          <label for="ra-nes-core-sel">NES Core</label>
+          <select id="ra-nes-core-sel" class="arcade-select">
+            <option value="nestopia" ${prefs.nesCore === "nestopia" ? "selected" : ""}>Nestopia UE (Libretro WASM - High Accuracy)</option>
+            <option value="fceumm" ${prefs.nesCore === "fceumm" ? "selected" : ""}>FCEUmm (Libretro WASM - Balanced)</option>
+            ${nativeNes.map((c) => `<option value="native:${escapeHtml(c.id)}" ${prefs.nesCore === "native:" + c.id ? "selected" : ""}>Desktop Native: ${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="retroarch-field">
+          <label for="ra-snes-core-sel">SNES Core</label>
+          <select id="ra-snes-core-sel" class="arcade-select">
+            <option value="snes9x" ${prefs.snesCore === "snes9x" ? "selected" : ""}>Snes9x (Libretro WASM - SuperFX / SA-1)</option>
+            ${nativeSnes.map((c) => `<option value="native:${escapeHtml(c.id)}" ${prefs.snesCore === "native:" + c.id ? "selected" : ""}>Desktop Native: ${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="retroarch-field">
+          <label for="ra-shader-sel">Shader</label>
+          <select id="ra-shader-sel" class="arcade-select">
+            ${RETROARCH_SHADERS.map((s) => `<option value="${escapeHtml(s.value)}" ${prefs.shader === s.value ? "selected" : ""}>${escapeHtml(s.label)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="retroarch-field">
+          <label for="ra-ff-sel">Fast-Forward</label>
+          <select id="ra-ff-sel" class="arcade-select">
+            <option value="2.0" ${prefs.fastForwardRatio === "2.0" ? "selected" : ""}>2.0x</option>
+            <option value="3.0" ${prefs.fastForwardRatio === "3.0" ? "selected" : ""}>3.0x</option>
+            <option value="4.0" ${prefs.fastForwardRatio === "4.0" ? "selected" : ""}>4.0x</option>
+            <option value="0" ${prefs.fastForwardRatio === "0" ? "selected" : ""}>Unlimited</option>
+          </select>
+        </div>
+        <button class="filter-chip ${prefs.rewindEnabled ? "active" : ""}" id="ra-rewind-toggle">Rewind: ${prefs.rewindEnabled ? "ON" : "OFF"}</button>
+      </div>
+    `;
+    loaderCard.querySelectorAll("[data-eng]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        saveRetroArchPrefs({ engineMode: btn.dataset.eng });
+        showToast(btn.dataset.eng === "retroarch" ? "RetroArch Core Loader active" : "Basic 1-Click Emulation active");
+        renderGamesView();
+      });
+    });
+    const nesSel = loaderCard.querySelector("#ra-nes-core-sel");
+    if (nesSel) nesSel.addEventListener("change", () => saveRetroArchPrefs({ nesCore: nesSel.value }));
+    const snesSel = loaderCard.querySelector("#ra-snes-core-sel");
+    if (snesSel) snesSel.addEventListener("change", () => saveRetroArchPrefs({ snesCore: snesSel.value }));
+    const shSel = loaderCard.querySelector("#ra-shader-sel");
+    if (shSel) shSel.addEventListener("change", () => saveRetroArchPrefs({ shader: shSel.value }));
+    const ffSel = loaderCard.querySelector("#ra-ff-sel");
+    if (ffSel) ffSel.addEventListener("change", () => saveRetroArchPrefs({ fastForwardRatio: ffSel.value }));
+    const rwBtn = loaderCard.querySelector("#ra-rewind-toggle");
+    if (rwBtn) {
+      rwBtn.addEventListener("click", () => {
+        const next = !loadRetroArchPrefs().rewindEnabled;
+        saveRetroArchPrefs({ rewindEnabled: next });
+        renderGamesView();
+      });
+    }
+    viewEl.appendChild(loaderCard);
 
     if (games.length === 0) {
       const emp = document.createElement("div");
       emp.className = "empty-card";
-      emp.innerHTML = `No games found. Place videos inside a <code>Games/</code> folder or set Media Type to <strong>Game</strong> via Fix Match.`;
+      emp.innerHTML = `No games found here yet. Drop <code>.nes</code>, <code>.sfc</code>, <code>.smc</code>, or <code>.zip</code> ROMs into any shared folder, or put gameplay videos inside a <code>Games/</code> folder.`;
       viewEl.appendChild(emp);
       return;
     }
@@ -1976,14 +2161,19 @@
     renderCurrentView();
   }
 
-  // Playback: Video vs Music
+  // Playback: Video vs Music vs NES/SNES Arcade
   function playMedia(item, queueList) {
     if (isAudio(item)) {
       playAudioTrack(item, (queueList || state.items).filter(isAudio));
       return;
     }
+    const romSys = detectRomSystem(item);
+    if (romSys) {
+      openArcadeEmulator(item, romSys);
+      return;
+    }
     state.activeVideo = item;
-    state.videoQueue = (queueList || state.items).filter((i) => !isAudio(i));
+    state.videoQueue = (queueList || state.items).filter((i) => !isAudio(i) && !detectRomSystem(i));
     theaterTitle.textContent = item.title;
     theaterSubtitle.textContent = [item.releaseYear, item.subtitle, item.codecBadge, formatSize(item.fileSizeBytes)].filter(Boolean).join(" • ");
     theaterFavBtn.innerHTML = item.isFavorite ? "&#9829; Favorited" : "&#9734; Favorite";
@@ -2164,14 +2354,21 @@
   });
 
   document.addEventListener("keydown", (e) => {
+    if (state.arcadeListeningBtn !== null) {
+      return;
+    }
+    const arcadeOpen = arcadeModal && !arcadeModal.classList.contains("hidden");
+    const kbOpen = keybindsModal && !keybindsModal.classList.contains("hidden");
     const tag = (e.target && e.target.tagName) || "";
     const editing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-    if (e.key === "/" && !editing) {
+    if (e.key === "/" && !editing && !arcadeOpen && !kbOpen) {
       e.preventDefault();
       searchInput.focus();
       searchInput.select();
     } else if (e.key === "Escape") {
-      if (qrModal && !qrModal.classList.contains("hidden")) closeQrModal();
+      if (kbOpen) closeKeybindsModal();
+      else if (arcadeOpen) closeArcadeEmulator();
+      else if (qrModal && !qrModal.classList.contains("hidden")) closeQrModal();
       else if (metadataModal && !metadataModal.classList.contains("hidden")) closeMetadataModal();
       else if (detailModal && !detailModal.classList.contains("hidden")) closeDetailModal();
       else if (folderModal && !folderModal.classList.contains("hidden")) folderModal.classList.add("hidden");
@@ -2431,6 +2628,828 @@
     } catch (_) {
       return null;
     }
+  }
+
+  // =========================================================================
+  // NES & SNES Web Arcade Emulator + Configurable Key Binds + Gamepads
+  // =========================================================================
+  const ARCADE_STORAGE_KEY = "lootstream_arcade_keybinds_v1";
+  const ARCADE_ACTIONS = [
+    { idx: 4, label: "D-Pad Up", ejsGamepad: "DPAD_UP" },
+    { idx: 5, label: "D-Pad Down", ejsGamepad: "DPAD_DOWN" },
+    { idx: 6, label: "D-Pad Left", ejsGamepad: "DPAD_LEFT" },
+    { idx: 7, label: "D-Pad Right", ejsGamepad: "DPAD_RIGHT" },
+    { idx: 8, label: "A Button", ejsGamepad: "BUTTON_1" },
+    { idx: 0, label: "B Button", ejsGamepad: "BUTTON_2" },
+    { idx: 9, label: "X Button (SNES)", ejsGamepad: "BUTTON_3" },
+    { idx: 1, label: "Y Button (SNES)", ejsGamepad: "BUTTON_4" },
+    { idx: 10, label: "L Shoulder", ejsGamepad: "LEFT_TOP_SHOULDER" },
+    { idx: 11, label: "R Shoulder", ejsGamepad: "RIGHT_TOP_SHOULDER" },
+    { idx: 3, label: "Start", ejsGamepad: "START" },
+    { idx: 2, label: "Select", ejsGamepad: "SELECT" },
+  ];
+
+  const DEFAULT_KEYBINDS = {
+    4: { ejs: "up arrow", label: "ArrowUp" },
+    5: { ejs: "down arrow", label: "ArrowDown" },
+    6: { ejs: "left arrow", label: "ArrowLeft" },
+    7: { ejs: "right arrow", label: "ArrowRight" },
+    8: { ejs: "z", label: "Z" },
+    0: { ejs: "x", label: "X" },
+    9: { ejs: "a", label: "A" },
+    1: { ejs: "s", label: "S" },
+    10: { ejs: "q", label: "Q" },
+    11: { ejs: "e", label: "E" },
+    3: { ejs: "enter", label: "Enter" },
+    2: { ejs: "shift", label: "Shift" },
+  };
+
+  const WASD_KEYBINDS = {
+    4: { ejs: "w", label: "W" },
+    5: { ejs: "s", label: "S" },
+    6: { ejs: "a", label: "A" },
+    7: { ejs: "d", label: "D" },
+    8: { ejs: "j", label: "J" },
+    0: { ejs: "k", label: "K" },
+    9: { ejs: "u", label: "U" },
+    1: { ejs: "i", label: "I" },
+    10: { ejs: "q", label: "Q" },
+    11: { ejs: "e", label: "E" },
+    3: { ejs: "enter", label: "Enter" },
+    2: { ejs: "shift", label: "Shift" },
+  };
+
+  function loadArcadeKeybinds() {
+    try {
+      const raw = localStorage.getItem(ARCADE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return { ...DEFAULT_KEYBINDS, ...parsed };
+        }
+      }
+    } catch (_) {}
+    return { ...DEFAULT_KEYBINDS };
+  }
+
+  function saveArcadeKeybinds(binds) {
+    try {
+      localStorage.setItem(ARCADE_STORAGE_KEY, JSON.stringify(binds));
+    } catch (_) {}
+    updateArcadeBindsHint(binds);
+    const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage({ type: "lootstream_set_binds", controls: toEjsDefaultControls(binds) }, "*");
+    }
+  }
+
+  function updateArcadeBindsHint(binds) {
+    if (!arcadeBindsHint) return;
+    const b = binds || loadArcadeKeybinds();
+    const g = (id) => (b[id] && b[id].label) || "?";
+    arcadeBindsHint.textContent = `D-Pad: ${g(4)}/${g(5)}/${g(6)}/${g(7)} | A: ${g(8)} | B: ${g(0)} | X: ${g(9)} | Y: ${g(1)} | L/R: ${g(10)}/${g(11)} | Start: ${g(3)} | Select: ${g(2)}`;
+  }
+
+  function browserEventToEjsKey(e) {
+    const k = String(e.key || "");
+    const lower = k.toLowerCase();
+    const mapSpecial = {
+      arrowup: ["up arrow", "ArrowUp"],
+      arrowdown: ["down arrow", "ArrowDown"],
+      arrowleft: ["left arrow", "ArrowLeft"],
+      arrowright: ["right arrow", "ArrowRight"],
+      enter: ["enter", "Enter"],
+      shift: ["shift", "Shift"],
+      control: ["ctrl", "Ctrl"],
+      alt: ["alt", "Alt"],
+      " ": ["space", "Space"],
+      tab: ["tab", "Tab"],
+      backspace: ["backspace", "Backspace"],
+    };
+    if (mapSpecial[lower]) return mapSpecial[lower];
+    if (k.length === 1) return [lower, k.toUpperCase()];
+    return [lower, k];
+  }
+
+  function toEjsDefaultControls(binds) {
+    const p0 = {};
+    ARCADE_ACTIONS.forEach((act) => {
+      const entry = binds[act.idx] || DEFAULT_KEYBINDS[act.idx];
+      p0[act.idx] = { value: entry.ejs, value2: act.ejsGamepad };
+    });
+    return { 0: p0, 1: {}, 2: {}, 3: {} };
+  }
+
+  function renderKeybindsGrid() {
+    if (!keybindsGrid) return;
+    const binds = loadArcadeKeybinds();
+    keybindsGrid.innerHTML = "";
+    ARCADE_ACTIONS.forEach((act) => {
+      const cur = binds[act.idx] || DEFAULT_KEYBINDS[act.idx];
+      const row = document.createElement("div");
+      row.className = "kb-row";
+      const isListening = state.arcadeListeningBtn === act.idx;
+      row.innerHTML = `
+        <span class="kb-label">${escapeHtml(act.label)}</span>
+        <button class="kb-key-btn ${isListening ? "listening" : ""}">${escapeHtml(isListening ? "Press key..." : cur.label)}</button>
+      `;
+      row.querySelector("button").addEventListener("click", () => {
+        state.arcadeListeningBtn = act.idx;
+        renderKeybindsGrid();
+      });
+      keybindsGrid.appendChild(row);
+    });
+  }
+
+  function openKeybindsModal() {
+    state.arcadeListeningBtn = null;
+    renderKeybindsGrid();
+    if (keybindsModal) keybindsModal.classList.remove("hidden");
+  }
+
+  function closeKeybindsModal() {
+    state.arcadeListeningBtn = null;
+    if (keybindsModal) keybindsModal.classList.add("hidden");
+    const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
+    if (frame) {
+      try {
+        frame.focus();
+      } catch (_) {}
+    }
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (state.arcadeListeningBtn === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      state.arcadeListeningBtn = null;
+      renderKeybindsGrid();
+      return;
+    }
+    const [ejsVal, dispLabel] = browserEventToEjsKey(e);
+    const binds = loadArcadeKeybinds();
+    binds[state.arcadeListeningBtn] = { ejs: ejsVal, label: dispLabel };
+    state.arcadeListeningBtn = null;
+    saveArcadeKeybinds(binds);
+    renderKeybindsGrid();
+  }, true);
+
+  function pollConnectedGamepadsUI() {
+    if (!arcadeGamepadPill) return;
+    let connectedNames = [];
+    try {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i].connected) {
+          connectedNames.push(pads[i].id || `Controller ${i + 1}`);
+        }
+      }
+    } catch (_) {}
+    if (connectedNames.length > 0) {
+      arcadeGamepadPill.classList.add("connected");
+      const shortName = connectedNames[0].replace(/\s*\(STANDARD GAMEPAD.*?\)/i, "").slice(0, 34);
+      arcadeGamepadPill.textContent = `Controller Connected: ${shortName}`;
+    } else {
+      arcadeGamepadPill.classList.remove("connected");
+      arcadeGamepadPill.textContent = "Keyboard Active (USB / Bluetooth controller ready)";
+    }
+  }
+
+  // RetroArch Libretro Preferences, Core Registry, Shaders, Save Slots & Cheats
+  const RETROARCH_PREFS_KEY = "lootstream_retroarch_prefs_v1";
+  const RETROARCH_SHADERS = [
+    { value: "", label: "Clean Pixels (No Shader)" },
+    { value: "crt-easymode.glslp", label: "CRT Easymode" },
+    { value: "crt-aperture.glslp", label: "CRT Aperture" },
+    { value: "crt-geom.glslp", label: "CRT Geom Curved" },
+    { value: "crt-mattias.glslp", label: "CRT Mattias VHS" },
+    { value: "2xScaleHQ.glslp", label: "2xScaleHQ Smooth" },
+    { value: "4xScaleHQ.glslp", label: "4xScaleHQ Smooth" },
+  ];
+  const LIBRETRO_WEB_CORES = {
+    nes: [
+      { id: "nestopia", name: "Nestopia UE Libretro (Cycle Accurate)", desc: "High-accuracy NES / FDS core" },
+      { id: "fceumm", name: "FCEUmm Libretro (Balanced)", desc: "Wide mapper compatibility" },
+    ],
+    snes: [
+      { id: "snes9x", name: "Snes9x Libretro (SuperFX / SA-1)", desc: "Fast & accurate SNES/SFC/SMC core" },
+    ],
+  };
+
+  function loadRetroArchPrefs() {
+    const defaults = {
+      engineMode: "retroarch",
+      nesCore: "nestopia",
+      snesCore: "snes9x",
+      shader: "crt-easymode.glslp",
+      fastForwardRatio: "3.0",
+      rewindEnabled: true,
+      saveSlot: 0,
+    };
+    try {
+      const raw = localStorage.getItem(RETROARCH_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return { ...defaults, ...parsed };
+      }
+    } catch (_) {}
+    return defaults;
+  }
+
+  function saveRetroArchPrefs(patch) {
+    const next = { ...loadRetroArchPrefs(), ...(patch || {}) };
+    try {
+      localStorage.setItem(RETROARCH_PREFS_KEY, JSON.stringify(next));
+    } catch (_) {}
+    return next;
+  }
+
+  function loadCheatsForItem(itemId) {
+    if (!itemId) return [];
+    try {
+      const raw = localStorage.getItem("lootstream_cheats_" + itemId);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return arr;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveCheatsForItem(itemId, list) {
+    if (!itemId) return;
+    try {
+      localStorage.setItem("lootstream_cheats_" + itemId, JSON.stringify(list || []));
+    } catch (_) {}
+  }
+
+  function postToArcadeFrame(payload) {
+    const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage(payload, "*");
+    }
+  }
+
+  function renderCheatsModalList() {
+    if (!cheatsListEl || !state.activeGame) return;
+    const list = loadCheatsForItem(state.activeGame.id);
+    cheatsListEl.innerHTML = "";
+    if (list.length === 0) {
+      cheatsListEl.innerHTML = `<div class="empty-card" style="padding:14px;">No cheats added for this ROM yet.</div>`;
+      return;
+    }
+    list.forEach((ch, idx) => {
+      const row = document.createElement("div");
+      row.className = "cheat-row";
+      row.innerHTML = `
+        <div class="cheat-row-meta">
+          <input type="checkbox" ${ch.enabled ? "checked" : ""} />
+          <span>${escapeHtml(ch.desc || "Cheat Code")}</span>
+          <span class="cheat-code-pill">${escapeHtml(ch.code || "")}</span>
+        </div>
+        <button class="btn-ghost btn-pill btn-sm">Delete</button>
+      `;
+      row.querySelector("input").addEventListener("change", (ev) => {
+        const cur = loadCheatsForItem(state.activeGame.id);
+        if (cur[idx]) {
+          cur[idx].enabled = !!ev.target.checked;
+          saveCheatsForItem(state.activeGame.id, cur);
+          postToArcadeFrame({ type: "lootstream_apply_cheats", cheats: cur });
+        }
+      });
+      row.querySelector("button").addEventListener("click", () => {
+        const cur = loadCheatsForItem(state.activeGame.id);
+        cur.splice(idx, 1);
+        saveCheatsForItem(state.activeGame.id, cur);
+        postToArcadeFrame({ type: "lootstream_apply_cheats", cheats: cur });
+        renderCheatsModalList();
+      });
+      cheatsListEl.appendChild(row);
+    });
+  }
+
+  function openCheatsModal() {
+    if (!cheatsModal || !state.activeGame) return;
+    renderCheatsModalList();
+    cheatsModal.classList.remove("hidden");
+  }
+
+  function closeCheatsModal() {
+    if (cheatsModal) cheatsModal.classList.add("hidden");
+    const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
+    if (frame) {
+      try { frame.focus(); } catch (_) {}
+    }
+  }
+
+  async function launchNativeRetroArchForItem(item, coreId) {
+    if (!item) return false;
+    try {
+      const res = await apiJson("/api/retroarch/launch", {
+        method: "POST",
+        body: JSON.stringify({ itemId: item.id, coreId: coreId || "" }),
+      });
+      showToast(res.message || `Launched ${item.title} in Desktop RetroArch`);
+      return true;
+    } catch (err) {
+      showToast("Desktop RetroArch unavailable; using Web Libretro core");
+      return false;
+    }
+  }
+
+  function openArcadeEmulator(item, romSys, opts = {}) {
+    closeTheater();
+    const prefs = loadRetroArchPrefs();
+    const engineMode = opts.engineMode || prefs.engineMode || "retroarch";
+    const configuredCore = opts.coreId || (romSys === "snes" ? prefs.snesCore : prefs.nesCore);
+
+    if (!opts.forceWeb && engineMode === "retroarch" && typeof configuredCore === "string" && configuredCore.startsWith("native:")) {
+      const natId = configuredCore.slice("native:".length);
+      launchNativeRetroArchForItem(item, natId).then((ok) => {
+        if (!ok) openArcadeEmulator(item, romSys, { ...opts, forceWeb: true, coreId: romSys === "snes" ? "snes9x" : "nestopia" });
+      });
+      return;
+    }
+
+    const webCores = LIBRETRO_WEB_CORES[romSys] || LIBRETRO_WEB_CORES.nes;
+    let activeCoreId = (engineMode === "basic")
+      ? (romSys === "snes" ? "snes9x" : "fceumm")
+      : (webCores.some((c) => c.id === configuredCore) ? configuredCore : webCores[0].id);
+
+    state.activeGame = item;
+    state.arcadeSys = romSys;
+    state.arcadeCoreId = activeCoreId;
+    state.arcadeMuted = false;
+    state.arcadeFfActive = false;
+    state.arcadeRewindActive = false;
+    state.arcadeMenuOpen = false;
+    if (arcadeMuteBtn) arcadeMuteBtn.textContent = "Mute";
+    if (arcadeFfBtn) arcadeFfBtn.classList.remove("toggle-active");
+    if (arcadeRewindBtn) arcadeRewindBtn.classList.remove("toggle-active");
+    if (arcadeMenuBtn) arcadeMenuBtn.classList.remove("toggle-active");
+
+    if (arcadeSysBadge) {
+      arcadeSysBadge.textContent = romSys === "snes" ? "SNES" : "NES";
+      arcadeSysBadge.className = "arcade-sys-badge " + (romSys === "snes" ? "snes" : "nes");
+    }
+    if (arcadeEngineBadge) {
+      arcadeEngineBadge.textContent = engineMode === "basic" ? "BASIC ENGINE" : "RETROARCH CORE";
+      arcadeEngineBadge.className = "arcade-engine-badge" + (engineMode === "basic" ? " basic" : "");
+    }
+    const coreObj = webCores.find((c) => c.id === activeCoreId) || webCores[0];
+    if (arcadeTitleEl) arcadeTitleEl.textContent = item.title || "Retro Game";
+    if (arcadeSubtitleEl) {
+      arcadeSubtitleEl.textContent = [
+        romSys === "snes" ? "Super Nintendo (SNES)" : "Nintendo (NES)",
+        coreObj.name,
+        formatSize(item.fileSizeBytes),
+      ].filter(Boolean).join(" · ");
+    }
+
+    if (arcadeCoreSelect) {
+      const nativeCores = ((state.nativeRetroArch && state.nativeRetroArch.cores) || []).filter((c) => c.system === romSys);
+      arcadeCoreSelect.innerHTML = webCores
+        .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === activeCoreId ? "selected" : ""}>${escapeHtml(c.name)}</option>`)
+        .join("") +
+        nativeCores
+          .map((c) => `<option value="native:${escapeHtml(c.id)}">Launch Native: ${escapeHtml(c.name)}</option>`)
+          .join("");
+    }
+    if (arcadeShaderSelect) {
+      arcadeShaderSelect.value = engineMode === "retroarch" ? (prefs.shader || "") : "";
+      arcadeShaderSelect.classList.toggle("hidden", engineMode === "basic");
+    }
+    if (arcadeSlotSelect) arcadeSlotSelect.value = String(prefs.saveSlot || 0);
+    if (arcadeFfBtn) arcadeFfBtn.classList.toggle("hidden", engineMode === "basic");
+    if (arcadeRewindBtn) arcadeRewindBtn.classList.toggle("hidden", engineMode === "basic");
+    if (arcadeCheatsBtn) arcadeCheatsBtn.classList.toggle("hidden", engineMode === "basic");
+    if (arcadeMenuBtn) arcadeMenuBtn.classList.toggle("hidden", engineMode === "basic");
+    if (arcadeNativeRaBtn) {
+      arcadeNativeRaBtn.classList.toggle("hidden", !(state.nativeRetroArch && state.nativeRetroArch.installed));
+    }
+
+    if (arcadeStatusText) {
+      arcadeStatusText.textContent = `Loading ${coreObj.name}...`;
+    }
+    updateArcadeBindsHint();
+    if (arcadeModal) arcadeModal.classList.remove("hidden");
+
+    const origin = window.location.origin;
+    const romUrl = origin + item.streamUrl + (item.streamUrl.includes("?") ? "&" : "?") + "extract=rom";
+    const binds = loadArcadeKeybinds();
+    const controlsJson = JSON.stringify(toEjsDefaultControls(binds));
+    const gameIdSafe = String(item.id || item.title || "game").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const cheatsArr = loadCheatsForItem(item.id).map((ch) => [ch.desc || "Cheat", ch.code || "", !!ch.enabled]);
+    const savedSram = localStorage.getItem("lootstream_sram_" + item.id) || "";
+    const shaderVal = engineMode === "retroarch" ? (prefs.shader || "") : "";
+    const ffRatio = prefs.fastForwardRatio || "3.0";
+    const rewindOn = engineMode === "retroarch" && !!prefs.rewindEnabled;
+
+    const srcDoc = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<base href="${origin}/" />
+<link rel="stylesheet" href="${origin}/emulator/emulator.min.css" />
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #game { width: 100%; height: 100%; }
+  .ejs_virtualGamepad_parent { display: none !important; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<script src="${origin}/emulator/emulator.min.js"></script>
+<script>
+  (function() {
+    var controlsObj = ${controlsJson};
+    var initialCheats = ${JSON.stringify(cheatsArr)};
+    var initialShader = ${JSON.stringify(shaderVal)};
+    var initialSram = ${JSON.stringify(savedSram)};
+    var filePaths = {
+      "version.json": ${JSON.stringify(origin + "/emulator/version.json")},
+      "extractzip.js": ${JSON.stringify(origin + "/emulator/compression/extractzip.js")},
+      "extract7z.js": ${JSON.stringify(origin + "/emulator/compression/extract7z.js")},
+      "fceumm.json": ${JSON.stringify(origin + "/emulator/cores/reports/fceumm.json")},
+      "nestopia.json": ${JSON.stringify(origin + "/emulator/cores/reports/nestopia.json")},
+      "snes9x.json": ${JSON.stringify(origin + "/emulator/cores/reports/snes9x.json")},
+      "fceumm-wasm.data": ${JSON.stringify(origin + "/emulator/cores/fceumm-legacy-wasm.data")},
+      "fceumm-legacy-wasm.data": ${JSON.stringify(origin + "/emulator/cores/fceumm-legacy-wasm.data")},
+      "nestopia-wasm.data": ${JSON.stringify(origin + "/emulator/cores/nestopia-legacy-wasm.data")},
+      "nestopia-legacy-wasm.data": ${JSON.stringify(origin + "/emulator/cores/nestopia-legacy-wasm.data")},
+      "snes9x-wasm.data": ${JSON.stringify(origin + "/emulator/cores/snes9x-legacy-wasm.data")},
+      "snes9x-legacy-wasm.data": ${JSON.stringify(origin + "/emulator/cores/snes9x-legacy-wasm.data")}
+    };
+    var config = {
+      gameUrl: ${JSON.stringify(romUrl)},
+      dataPath: ${JSON.stringify(origin + "/emulator/")},
+      system: ${JSON.stringify(activeCoreId)},
+      gameName: ${JSON.stringify(item.title || "Game")},
+      gameId: ${JSON.stringify("loot_" + gameIdSafe)},
+      color: "#00E5FF",
+      backgroundColor: "#000000",
+      startOnLoaded: true,
+      startOnLoad: true,
+      disableCue: true,
+      disableDatabases: true,
+      forceLegacyCores: true,
+      threads: false,
+      defaultControllers: controlsObj,
+      cheats: initialCheats,
+      shaders: (${JSON.stringify(engineMode === "retroarch")} && window.EJS_SHADERS) ? Object.assign({}, window.EJS_SHADERS) : undefined,
+      defaultOptions: {
+        shader: initialShader || "disabled",
+        "ff-ratio": ${JSON.stringify(ffRatio)},
+        rewindEnabled: ${JSON.stringify(rewindOn ? "enabled" : "disabled")}
+      },
+      filePaths: filePaths,
+      buttonOpts: {
+        fullscreen: true,
+        playPause: true,
+        restart: true,
+        mute: true,
+        saveState: true,
+        loadState: true,
+        saveSavFiles: false,
+        loadSavFiles: false,
+        cheat: ${JSON.stringify(engineMode === "retroarch")},
+        settings: ${JSON.stringify(engineMode === "retroarch")},
+        screenshot: true,
+        netplay: false,
+        cacheManage: false,
+        screenRecord: false,
+        contextMenu: true
+      }
+    };
+
+    try {
+      var emu = new EmulatorJS("#game", config);
+      window.EJS_emulator = emu;
+
+      emu.on("start", function() {
+        try {
+          if (emu.toggleVirtualGamepad) emu.toggleVirtualGamepad(false);
+          if (initialShader && emu.changeSettingOption) {
+            emu.changeSettingOption("shader", initialShader);
+          }
+          if (emu.gameManager && emu.gameManager.setFastForwardRatio) {
+            emu.gameManager.setFastForwardRatio(Number(${JSON.stringify(ffRatio)}) || 3.0);
+          }
+          if (initialSram && emu.gameManager && emu.gameManager.loadSaveFiles) {
+            var rawS = atob(initialSram);
+            var arrS = new Uint8Array(rawS.length);
+            for (var k = 0; k < rawS.length; k++) arrS[k] = rawS.charCodeAt(k);
+            emu.gameManager.FS.writeFile(emu.gameManager.getSaveFilePath(), arrS);
+            emu.gameManager.loadSaveFiles();
+          }
+          window.parent.postMessage({ type: "lootstream_emu_started" }, "*");
+        } catch (err) {
+          window.parent.postMessage({ type: "lootstream_emu_started" }, "*");
+        }
+      });
+
+      emu.on("saveSave", function(data) {
+        try {
+          if (!data || !data.save) return;
+          var bytes = data.save;
+          var bin = "";
+          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          window.parent.postMessage({ type: "lootstream_sram_saved", data: btoa(bin) }, "*");
+        } catch (_) {}
+      });
+    } catch (bootErr) {
+      window.parent.postMessage({ type: "lootstream_emu_error", message: String(bootErr) }, "*");
+    }
+
+    window.addEventListener("message", function(ev) {
+      var msg = ev && ev.data;
+      if (!msg || typeof msg !== "object") return;
+      var emu = window.EJS_emulator;
+      if (!emu) return;
+      try {
+        if (msg.type === "lootstream_set_binds" && msg.controls) {
+          emu.defaultControllers = msg.controls;
+          emu.controls = JSON.parse(JSON.stringify(msg.controls));
+          if (emu.saveSettings) emu.saveSettings();
+        } else if (msg.type === "lootstream_save_state" && emu.gameManager && emu.gameManager.getState) {
+          if (emu.gameManager.saveSaveFiles) emu.gameManager.saveSaveFiles();
+          var st = emu.gameManager.getState();
+          var bin = "";
+          for (var i = 0; i < st.length; i++) bin += String.fromCharCode(st[i]);
+          window.parent.postMessage({ type: "lootstream_state_saved", slot: msg.slot || 0, data: btoa(bin) }, "*");
+        } else if (msg.type === "lootstream_load_state" && msg.data && emu.gameManager && emu.gameManager.loadState) {
+          var raw = atob(msg.data);
+          var arr = new Uint8Array(raw.length);
+          for (var j = 0; j < raw.length; j++) arr[j] = raw.charCodeAt(j);
+          emu.gameManager.loadState(arr);
+          window.parent.postMessage({ type: "lootstream_state_loaded", slot: msg.slot || 0 }, "*");
+        } else if (msg.type === "lootstream_reset" && emu.gameManager && emu.gameManager.restart) {
+          emu.gameManager.restart();
+        } else if (msg.type === "lootstream_mute") {
+          if (emu.setVolume) emu.setVolume(msg.muted ? 0 : 0.85);
+        } else if (msg.type === "lootstream_set_shader") {
+          if (emu.changeSettingOption) emu.changeSettingOption("shader", msg.shader || "disabled");
+        } else if (msg.type === "lootstream_toggle_ff" && emu.gameManager) {
+          if (emu.gameManager.setFastForwardRatio) emu.gameManager.setFastForwardRatio(Number(msg.ratio || 3));
+          if (emu.gameManager.toggleFastForward) emu.gameManager.toggleFastForward(msg.active ? 1 : 0);
+        } else if (msg.type === "lootstream_toggle_rewind" && emu.gameManager && emu.gameManager.toggleRewind) {
+          emu.gameManager.toggleRewind(msg.active ? 1 : 0);
+        } else if (msg.type === "lootstream_toggle_menu") {
+          if (emu.openSettings) emu.openSettings(msg.open ? true : false);
+          else if (emu.toggleSettings) emu.toggleSettings();
+        } else if (msg.type === "lootstream_apply_cheats" && emu.gameManager) {
+          if (emu.gameManager.resetCheat) emu.gameManager.resetCheat();
+          var list = msg.cheats || [];
+          for (var c = 0; c < list.length; c++) {
+            if (list[c].enabled && emu.gameManager.setCheat) {
+              emu.gameManager.setCheat(c, 1, list[c].code);
+            }
+          }
+        }
+      } catch (err) {
+        window.parent.postMessage({ type: "lootstream_emu_error", message: String(err) }, "*");
+      }
+    });
+  })();
+</script>
+</body>
+</html>`;
+
+    arcadeMount.innerHTML = "";
+    const iframe = document.createElement("iframe");
+    iframe.className = "arcade-frame";
+    iframe.setAttribute("allow", "autoplay; fullscreen; gamepad");
+    iframe.srcdoc = srcDoc;
+    arcadeMount.appendChild(iframe);
+    setTimeout(() => {
+      try {
+        iframe.focus();
+      } catch (_) {}
+    }, 250);
+
+    clearInterval(state.arcadeGamepadTimer);
+    pollConnectedGamepadsUI();
+    state.arcadeGamepadTimer = setInterval(pollConnectedGamepadsUI, 900);
+  }
+
+  function closeArcadeEmulator() {
+    clearInterval(state.arcadeGamepadTimer);
+    if (arcadeMount) arcadeMount.innerHTML = "";
+    if (arcadeModal) arcadeModal.classList.add("hidden");
+    closeCheatsModal();
+    state.activeGame = null;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  window.addEventListener("message", (ev) => {
+    const msg = ev && ev.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "lootstream_emu_started") {
+      if (arcadeStatusText) arcadeStatusText.textContent = "Running 60 FPS · Libretro Core Active · Keyboard & Controller ready";
+      const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
+      if (frame) {
+        try {
+          frame.focus();
+        } catch (_) {}
+      }
+    } else if (msg.type === "lootstream_state_saved" && msg.data && state.activeGame) {
+      const slotNum = Number(msg.slot || 0);
+      const slotKey = "lootstream_save_" + state.activeGame.id + "_s" + slotNum;
+      try {
+        localStorage.setItem(slotKey, msg.data);
+        if (slotNum === 0) localStorage.setItem("lootstream_save_" + state.activeGame.id, msg.data);
+        showToast(`Saved state to Slot ${slotNum + 1}!`);
+      } catch (_) {
+        showToast("Save state too large for browser storage");
+      }
+    } else if (msg.type === "lootstream_sram_saved" && msg.data && state.activeGame) {
+      try {
+        localStorage.setItem("lootstream_sram_" + state.activeGame.id, msg.data);
+      } catch (_) {}
+    } else if (msg.type === "lootstream_state_loaded") {
+      showToast(`Loaded Slot ${Number(msg.slot || 0) + 1}!`);
+    } else if (msg.type === "lootstream_emu_error") {
+      showToast(msg.message || "Emulator action failed");
+    }
+  });
+
+  window.addEventListener("gamepadconnected", pollConnectedGamepadsUI);
+  window.addEventListener("gamepaddisconnected", pollConnectedGamepadsUI);
+
+  if (arcadeCoreSelect) {
+    arcadeCoreSelect.addEventListener("change", () => {
+      if (!state.activeGame) return;
+      const val = arcadeCoreSelect.value;
+      const rSys = state.arcadeSys || detectRomSystem(state.activeGame) || "nes";
+      if (val.startsWith("native:")) {
+        launchNativeRetroArchForItem(state.activeGame, val.slice("native:".length));
+        arcadeCoreSelect.value = state.arcadeCoreId || (rSys === "snes" ? "snes9x" : "nestopia");
+        return;
+      }
+      saveRetroArchPrefs(rSys === "snes" ? { snesCore: val, engineMode: "retroarch" } : { nesCore: val, engineMode: "retroarch" });
+      openArcadeEmulator(state.activeGame, rSys, { engineMode: "retroarch", coreId: val, forceWeb: true });
+      showToast(`Reloading ROM with ${val}...`);
+    });
+  }
+  if (arcadeShaderSelect) {
+    arcadeShaderSelect.addEventListener("change", () => {
+      const sh = arcadeShaderSelect.value || "";
+      saveRetroArchPrefs({ shader: sh });
+      postToArcadeFrame({ type: "lootstream_set_shader", shader: sh });
+      showToast(sh ? `Shader: ${sh.replace(".glslp", "")}` : "Shader: Clean Pixels");
+    });
+  }
+  if (arcadeSlotSelect) {
+    arcadeSlotSelect.addEventListener("change", () => {
+      const slot = Number(arcadeSlotSelect.value || 0);
+      saveRetroArchPrefs({ saveSlot: slot });
+      showToast(`Selected Save Slot ${slot + 1}`);
+    });
+  }
+  if (arcadeFfBtn) {
+    arcadeFfBtn.addEventListener("click", () => {
+      state.arcadeFfActive = !state.arcadeFfActive;
+      arcadeFfBtn.classList.toggle("toggle-active", state.arcadeFfActive);
+      const ratio = loadRetroArchPrefs().fastForwardRatio || "3.0";
+      postToArcadeFrame({ type: "lootstream_toggle_ff", active: state.arcadeFfActive, ratio });
+    });
+  }
+  if (arcadeRewindBtn) {
+    arcadeRewindBtn.addEventListener("click", () => {
+      state.arcadeRewindActive = !state.arcadeRewindActive;
+      arcadeRewindBtn.classList.toggle("toggle-active", state.arcadeRewindActive);
+      postToArcadeFrame({ type: "lootstream_toggle_rewind", active: state.arcadeRewindActive });
+    });
+  }
+  if (arcadeCheatsBtn) arcadeCheatsBtn.addEventListener("click", openCheatsModal);
+  if (arcadeMenuBtn) {
+    arcadeMenuBtn.addEventListener("click", () => {
+      state.arcadeMenuOpen = !state.arcadeMenuOpen;
+      arcadeMenuBtn.classList.toggle("toggle-active", state.arcadeMenuOpen);
+      postToArcadeFrame({ type: "lootstream_toggle_menu", open: state.arcadeMenuOpen });
+    });
+  }
+  if (arcadeNativeRaBtn) {
+    arcadeNativeRaBtn.addEventListener("click", () => {
+      if (state.activeGame) launchNativeRetroArchForItem(state.activeGame, "");
+    });
+  }
+
+  const cheatsCloseBtn = document.getElementById("cheats-modal-close");
+  if (cheatsCloseBtn) cheatsCloseBtn.addEventListener("click", closeCheatsModal);
+  const cheatsDoneBtn = document.getElementById("cheats-done-btn");
+  if (cheatsDoneBtn) cheatsDoneBtn.addEventListener("click", closeCheatsModal);
+  if (cheatsModal) {
+    cheatsModal.addEventListener("click", (e) => {
+      if (e.target === cheatsModal) closeCheatsModal();
+    });
+  }
+  const cheatAddBtn = document.getElementById("cheat-add-btn");
+  if (cheatAddBtn) {
+    cheatAddBtn.addEventListener("click", () => {
+      if (!state.activeGame) return;
+      const desc = (cheatDescInput && cheatDescInput.value.trim()) || "Custom Cheat";
+      const code = (cheatCodeInput && cheatCodeInput.value.trim()) || "";
+      if (!code) {
+        showToast("Enter a cheat code first");
+        return;
+      }
+      const list = loadCheatsForItem(state.activeGame.id);
+      list.push({ desc, code, enabled: true });
+      saveCheatsForItem(state.activeGame.id, list);
+      if (cheatDescInput) cheatDescInput.value = "";
+      if (cheatCodeInput) cheatCodeInput.value = "";
+      postToArcadeFrame({ type: "lootstream_apply_cheats", cheats: list });
+      renderCheatsModalList();
+      showToast("Added & applied cheat code");
+    });
+  }
+
+  const arcadeKeybindsBtn = document.getElementById("arcade-keybinds-btn");
+  if (arcadeKeybindsBtn) arcadeKeybindsBtn.addEventListener("click", openKeybindsModal);
+  const arcadeSaveBtn = document.getElementById("arcade-save-btn");
+  if (arcadeSaveBtn) {
+    arcadeSaveBtn.addEventListener("click", () => {
+      const slot = Number((arcadeSlotSelect && arcadeSlotSelect.value) || 0);
+      postToArcadeFrame({ type: "lootstream_save_state", slot });
+    });
+  }
+  const arcadeLoadBtn = document.getElementById("arcade-load-btn");
+  if (arcadeLoadBtn) {
+    arcadeLoadBtn.addEventListener("click", () => {
+      if (!state.activeGame) return;
+      const slot = Number((arcadeSlotSelect && arcadeSlotSelect.value) || 0);
+      const slotKey = "lootstream_save_" + state.activeGame.id + "_s" + slot;
+      const saved = localStorage.getItem(slotKey) || (slot === 0 ? localStorage.getItem("lootstream_save_" + state.activeGame.id) : null);
+      if (!saved) {
+        showToast(`No saved state in Slot ${slot + 1} yet`);
+        return;
+      }
+      postToArcadeFrame({ type: "lootstream_load_state", slot, data: saved });
+    });
+  }
+  const arcadeResetBtn = document.getElementById("arcade-reset-btn");
+  if (arcadeResetBtn) {
+    arcadeResetBtn.addEventListener("click", () => {
+      postToArcadeFrame({ type: "lootstream_reset" });
+      showToast("Resetting ROM...");
+    });
+  }
+  if (arcadeMuteBtn) {
+    arcadeMuteBtn.addEventListener("click", () => {
+      state.arcadeMuted = !state.arcadeMuted;
+      arcadeMuteBtn.textContent = state.arcadeMuted ? "Unmute" : "Mute";
+      postToArcadeFrame({ type: "lootstream_mute", muted: state.arcadeMuted });
+    });
+  }
+  const arcadeFsBtn = document.getElementById("arcade-fullscreen-btn");
+  if (arcadeFsBtn && arcadeStage) {
+    arcadeFsBtn.addEventListener("click", () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        arcadeStage.requestFullscreen().catch(() => {});
+      }
+    });
+  }
+  const arcadeCloseBtn = document.getElementById("arcade-close-btn");
+  if (arcadeCloseBtn) arcadeCloseBtn.addEventListener("click", closeArcadeEmulator);
+
+  const kbCloseBtn = document.getElementById("keybinds-modal-close");
+  if (kbCloseBtn) kbCloseBtn.addEventListener("click", closeKeybindsModal);
+  const kbDoneBtn = document.getElementById("keybinds-done-btn");
+  if (kbDoneBtn) kbDoneBtn.addEventListener("click", closeKeybindsModal);
+  if (keybindsModal) {
+    keybindsModal.addEventListener("click", (e) => {
+      if (e.target === keybindsModal) closeKeybindsModal();
+    });
+  }
+  const kbPresetArrows = document.getElementById("kb-preset-arrows");
+  if (kbPresetArrows) {
+    kbPresetArrows.addEventListener("click", () => {
+      saveArcadeKeybinds({ ...DEFAULT_KEYBINDS });
+      renderKeybindsGrid();
+      showToast("Applied Arrows + Z/X preset");
+    });
+  }
+  const kbPresetWasd = document.getElementById("kb-preset-wasd");
+  if (kbPresetWasd) {
+    kbPresetWasd.addEventListener("click", () => {
+      saveArcadeKeybinds({ ...WASD_KEYBINDS });
+      renderKeybindsGrid();
+      showToast("Applied WASD + J/K/U/I preset");
+    });
+  }
+  const kbResetDefault = document.getElementById("kb-reset-default");
+  if (kbResetDefault) {
+    kbResetDefault.addEventListener("click", () => {
+      saveArcadeKeybinds({ ...DEFAULT_KEYBINDS });
+      renderKeybindsGrid();
+      showToast("Reset keyboard binds to defaults");
+    });
   }
 
   window.addEventListener("hashchange", handleHashAutoPlay);
