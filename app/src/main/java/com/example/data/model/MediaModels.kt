@@ -109,7 +109,11 @@ data class MediaItem(
         get() = playbackPositionMs > 5_000L && watchStatus != WatchStatus.WATCHED && progressFraction in 0.01f..0.95f
 
     val effectiveThumbnail: String
-        get() = posterUrl.ifBlank { backdropUrl }
+        get() = if (mediaType == MediaType.EPISODE) {
+            backdropUrl.ifBlank { posterUrl }
+        } else {
+            posterUrl.ifBlank { backdropUrl }
+        }
 
     val formattedDuration: String
         get() = formatMediaDuration(durationMs)

@@ -146,9 +146,16 @@ fun RichMediaCard(
                     .height(168.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                if (item.effectiveThumbnail.isNotBlank()) {
+                val cardModel = if (item.mediaType == MediaType.EPISODE) {
+                    item.backdropUrl.takeIf { it.isNotBlank() && it != item.posterUrl }
+                        ?: item.posterUrl.takeIf { it.isNotBlank() && it.contains("local_thumbs") }
+                        .orEmpty()
+                } else {
+                    item.backdropUrl.ifBlank { item.posterUrl }
+                }
+                if (cardModel.isNotBlank()) {
                     AsyncImage(
-                        model = item.backdropUrl.ifBlank { item.posterUrl },
+                        model = cardModel,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

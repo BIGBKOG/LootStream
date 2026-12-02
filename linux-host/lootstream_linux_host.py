@@ -600,6 +600,7 @@ def _http_get_text_safe(url: str, extra_headers: Optional[Dict[str, str]] = None
     try:
         hdrs = {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         }
         if extra_headers:
@@ -1019,10 +1020,8 @@ class LinuxHostStore:
             return ""
         if u.lower().startswith("http://"):
             u = "https://" + u[7:]
-        target_w = "UX380" if data_saver else "UX640"
-        if "_V1_." in u:
-            return u.replace("_V1_.", f"_V1_{target_w}.")
-        return u
+        target_w = "UX380" if data_saver else "UX720"
+        return re.sub(r"\._V1_[^.]*(\.\w+)$", f"._V1_{target_w}_\\1", u)
 
     @staticmethod
     def _imdb_qid_to_media_type(qid: str) -> Optional[str]:
@@ -1159,12 +1158,15 @@ class LinuxHostStore:
         date_pub = str(ld.get("datePublished") or "")
         yr = int(date_pub[:4]) if len(date_pub) >= 4 and date_pub[:4].isdigit() else None
         directors = _names_from_people(ld.get("director") or ld.get("creator"))
+        raw_ld_img = ld.get("image")
+        if isinstance(raw_ld_img, dict):
+            raw_ld_img = raw_ld_img.get("url") or raw_ld_img.get("contentUrl") or ""
         return {
             "imdbId": iid,
             "tmdbId": "",
             "title": str(ld.get("name") or "").strip(),
             "mediaType": mtype,
-            "posterUrl": self._resize_imdb_image(str(ld.get("image") or ""), data_saver=data_saver),
+            "posterUrl": self._resize_imdb_image(str(raw_ld_img or ""), data_saver=data_saver),
             "backdropUrl": "",
             "overview": str(ld.get("description") or "").strip(),
             "releaseYear": yr,
@@ -1174,6 +1176,71 @@ class LinuxHostStore:
             "director": directors[0] if directors else "",
             "providerName": "IMDb",
         }
+
+    @staticmethod
+    def _find_imdb_episodes_array(node: object) -> Optional[list]:
+        if isinstance(node, dict):
+            eps = node.get("episodes")
+            if isinstance(eps, dict) and isinstance(eps.get("items"), list) and eps.get("items"):
+                return eps["items"]
+            for v in node.values():
+                found = LinuxHostStore._find_imdb_episodes_array(v)
+                if found:
+                    return found
+        elif isinstance(node, list):
+            if node and isinstance(node[0], dict) and "episode" in node[0] and any(
+                k in node[0] for k in ("titleText", "plot", "image", "primaryImage")
+            ):
+                return node
+            for child in node:
+                found = LinuxHostStore._find_imdb_episodes_array(child)
+                if found:
+                    return found
+        return None
+
+    def _fetch_tvmaze_season_episodes(self, series_imdb_id: str, season: int) -> Dict[int, dict]:
+        out_map: Dict[int, dict] = {}
+        try:
+            iid = (series_imdb_id or "").strip()
+            if not iid.startswith("tt"):
+                return out_map
+            show = _http_get_json_safe(f"https://api.tvmaze.com/lookup/shows?imdb={quote(iid)}")
+            if not isinstance(show, dict) or not show.get("id"):
+                return out_map
+            ep_list = _http_get_json_any_safe(f"https://api.tvmaze.com/shows/{quote(str(show['id']))}/episodes")
+            if not isinstance(ep_list, list):
+                return out_map
+            for ep in ep_list:
+                if not isinstance(ep, dict):
+                    continue
+                try:
+                    s_num = int(ep.get("season"))
+                    e_num = int(ep.get("number"))
+                except Exception:
+                    continue
+                if s_num != int(season):
+                    continue
+                img_obj = ep.get("image") or {}
+                img_url = ""
+                if isinstance(img_obj, dict):
+                    img_url = str(img_obj.get("original") or img_obj.get("medium") or "").strip()
+                if img_url.lower().startswith("http://"):
+                    img_url = "https://" + img_url[7:]
+                raw_sum = re.sub(r"<[^>]+>", "", str(ep.get("summary") or "")).strip()
+                airdate = str(ep.get("airdate") or "")
+                rel_yr = int(airdate[:4]) if len(airdate) >= 4 and airdate[:4].isdigit() else None
+                out_map[e_num] = {
+                    "title": str(ep.get("name") or "").strip(),
+                    "overview": raw_sum,
+                    "backdropUrl": img_url,
+                    "imdbId": "",
+                    "communityRating": None,
+                    "releaseYear": rel_yr,
+                    "providerName": "TVmaze",
+                }
+        except Exception:
+            pass
+        return out_map
 
     def _fetch_imdb_season_episodes(self, series_imdb_id: str, season: int) -> Dict[int, dict]:
         iid = (series_imdb_id or "").strip()
@@ -1203,7 +1270,9 @@ class LinuxHostStore:
                         .get("episodes", {})
                         .get("items", [])
                     )
-                    for item in items or []:
+                    if not items:
+                        items = self._find_imdb_episodes_array(data) or []
+                    for item in items:
                         if not isinstance(item, dict):
                             continue
                         raw_ep = item.get("episode")
@@ -1211,17 +1280,27 @@ class LinuxHostStore:
                             ep_num = int(str(raw_ep).strip())
                         except Exception:
                             continue
-                        vote_raw = (item.get("aggregateRating") or {}).get("voteAverage")
+                        agg_raw = item.get("aggregateRating")
+                        vote_raw = agg_raw.get("voteAverage") if isinstance(agg_raw, dict) else agg_raw
                         try:
-                            vote_val = round(float(vote_raw), 1) if vote_raw is not None else None
+                            vote_val = round(float(vote_raw), 1) if vote_raw is not None and float(vote_raw) > 0 else None
                         except Exception:
                             vote_val = None
-                        img_url = self._resize_imdb_image(str(((item.get("image") or {}).get("url")) or ""), data_saver=False)
+                        ep_imdb_id = str(item.get("id") or "").strip()
+                        img_obj = item.get("image") or item.get("primaryImage") or {}
+                        img_url = self._resize_imdb_image(
+                            str(img_obj.get("url") or "") if isinstance(img_obj, dict) else "",
+                            data_saver=False,
+                        )
+                        if not img_url and ep_imdb_id.startswith("tt"):
+                            ep_page = self._fetch_imdb_title_page_details(ep_imdb_id, data_saver=False)
+                            if ep_page and ep_page.get("posterUrl"):
+                                img_url = str(ep_page["posterUrl"]).strip()
                         ep_map[ep_num] = {
                             "title": str(item.get("titleText") or "").strip(),
                             "overview": str(item.get("plot") or "").strip(),
                             "backdropUrl": img_url,
-                            "imdbId": str(item.get("id") or "").strip(),
+                            "imdbId": ep_imdb_id,
                             "communityRating": vote_val,
                             "releaseYear": item.get("releaseYear") if isinstance(item.get("releaseYear"), int) else (
                                 (item.get("releaseYear") or {}).get("year") if isinstance(item.get("releaseYear"), dict) else None
@@ -1230,6 +1309,14 @@ class LinuxHostStore:
                         }
                 except Exception:
                     pass
+
+        if not ep_map or any(not (v.get("backdropUrl") or "").strip() for v in ep_map.values()):
+            tv_map = self._fetch_tvmaze_season_episodes(iid, season)
+            for ep_num, tv_ep in tv_map.items():
+                if ep_num not in ep_map:
+                    ep_map[ep_num] = tv_ep
+                else:
+                    ep_map[ep_num] = self._merge_meta_fields(ep_map[ep_num], tv_ep) or ep_map[ep_num]
 
         if ep_map:
             with self.lock:
@@ -1401,12 +1488,12 @@ class LinuxHostStore:
                 ep_map = self._fetch_imdb_season_episodes(series_imdb, season)
                 if episode in ep_map:
                     ep_detail = dict(ep_map[episode])
-            if (not ep_detail or not ep_detail.get("title")) and tmdb_key and series_tmdb:
+            if (not ep_detail or not ep_detail.get("backdropUrl")) and tmdb_key and series_tmdb:
                 ep_detail = self._merge_meta_fields(
                     ep_detail,
                     self._fetch_tmdb_episode_details(tmdb_key, series_tmdb, season, episode, data_saver=data_saver),
                 )
-            if (not ep_detail or not ep_detail.get("title")) and omdb_key:
+            if (not ep_detail or not ep_detail.get("title") or not ep_detail.get("backdropUrl")) and omdb_key:
                 ep_detail = self._merge_meta_fields(
                     ep_detail,
                     self._lookup_omdb_episode(omdb_key, clean_title or str(meta.get("title") or ""), series_imdb, season, episode),
@@ -1416,13 +1503,22 @@ class LinuxHostStore:
             out_ep["seriesPosterUrl"] = series_poster
             out_ep["seriesOverview"] = series_overview
             out_ep["mediaType"] = "EPISODE"
+            # Clear series-level backdropUrl so the show's backdrop never leaks onto episodes
+            out_ep["backdropUrl"] = ""
             if ep_detail:
                 if ep_detail.get("title"):
                     out_ep["title"] = ep_detail["title"]
                 if ep_detail.get("overview"):
                     out_ep["overview"] = ep_detail["overview"]
-                if ep_detail.get("backdropUrl"):
-                    out_ep["backdropUrl"] = ep_detail["backdropUrl"]
+                ep_backdrop = str(ep_detail.get("backdropUrl") or "").strip()
+                if not ep_backdrop:
+                    cand_ep_poster = str(ep_detail.get("posterUrl") or "").strip()
+                    if cand_ep_poster and cand_ep_poster.lower() != series_poster.lower():
+                        ep_backdrop = cand_ep_poster
+                if ep_backdrop and ep_backdrop.lower() != series_poster.lower():
+                    out_ep["backdropUrl"] = ep_backdrop
+                if ep_detail.get("imdbId"):
+                    out_ep["imdbId"] = ep_detail["imdbId"]
                 if ep_detail.get("communityRating") is not None:
                     out_ep["communityRating"] = ep_detail["communityRating"]
                 if ep_detail.get("releaseYear"):
@@ -1753,7 +1849,14 @@ class LinuxHostStore:
                 existing = meta_snapshot.get(iid) or {}
                 if existing.get("isManualOverride"):
                     continue
-                if not force and (existing.get("posterUrl") and (entry.get("mediaType") != "EPISODE" or existing.get("title"))):
+                needs_ep_img = entry.get("mediaType") == "EPISODE" and (
+                    not existing.get("backdropUrl")
+                    or (
+                        existing.get("seriesPosterUrl")
+                        and str(existing.get("backdropUrl") or "").lower() == str(existing.get("seriesPosterUrl") or "").lower()
+                    )
+                )
+                if not force and not needs_ep_img and (existing.get("posterUrl") and (entry.get("mediaType") != "EPISODE" or existing.get("title"))):
                     continue
                 configured, matched = self.enrich_item_metadata(iid, force=force)
                 if not configured:
@@ -1927,6 +2030,11 @@ class LinuxHostStore:
                         item_out["posterUrl"] = item_out["seriesPosterUrl"]
                     if (meta and meta.get("seriesOverview")) or series_overview_map.get(sn_key):
                         item_out["seriesOverview"] = (meta.get("seriesOverview") if meta else "") or series_overview_map.get(sn_key, "")
+                    if item_out.get("mediaType") == "EPISODE":
+                        s_ref = (item_out.get("seriesPosterUrl") or "").strip().lower()
+                        ep_bd = (item_out.get("backdropUrl") or "").strip()
+                        if s_ref and ep_bd.lower() == s_ref:
+                            item_out["backdropUrl"] = f"/api/artwork/{entry['id']}?kind=backdrop" if entry.get("backdropPath") else ""
 
                 item_out["originalTitle"] = entry.get("title", "")
                 item_out["durationMs"] = prog.get("durationMs") or entry.get("durationMs", 0)

@@ -164,6 +164,7 @@ class MediaMetadataEnricher(
 
     private data class ImdbSeasonEpisodeInfo(
         val episodeNumber: Int,
+        val imdbId: String,
         val title: String,
         val overview: String,
         val imageUrl: String,
@@ -203,7 +204,10 @@ class MediaMetadataEnricher(
             item.overview.startsWith("Hosted from", ignoreCase = true)
         val missingCast = item.cast.isEmpty()
         val missingEpisodeTitle = item.mediaType == MediaType.EPISODE && isGenericOrRawTitle(item.title)
-        return item.metadataFetchedAt == 0L && (missingPoster || missingOverview || missingCast || missingEpisodeTitle)
+        val missingEpisodePicture = item.mediaType == MediaType.EPISODE &&
+            (item.backdropUrl.isBlank() || (item.posterUrl.isNotBlank() && item.backdropUrl == item.posterUrl))
+        return missingEpisodePicture ||
+            (item.metadataFetchedAt == 0L && (missingPoster || missingOverview || missingCast || missingEpisodeTitle))
     }
 
     suspend fun fetchMetadataForItem(
@@ -281,15 +285,38 @@ class MediaMetadataEnricher(
             if (body.matched && payload != null) {
                 val seriesPoster = payload.seriesPosterUrl.orEmpty().trim()
                 val rawPoster = payload.posterUrl.orEmpty().trim()
+                var rawBackdrop = payload.backdropUrl.orEmpty().trim()
+                var enrichedTitle = payload.title.orEmpty().trim()
+                var enrichedOverview = payload.overview.orEmpty().trim()
+                var enrichedRating = payload.communityRating
+
+                if (query.isSeries && query.seasonNumber != null && query.episodeNumber != null &&
+                    (rawBackdrop.isBlank() || rawBackdrop == seriesPoster || rawBackdrop == rawPoster)
+                ) {
+                    val imdbEpFallback = runCatching {
+                        fetchImdbZeroKeyMetadata(query = query, dataSaverMode = dataSaverMode)
+                    }.getOrNull()
+                    if (imdbEpFallback != null) {
+                        if (imdbEpFallback.backdropUrl.isNotBlank()) rawBackdrop = imdbEpFallback.backdropUrl
+                        if (enrichedTitle.isBlank() && imdbEpFallback.title.isNotBlank()) enrichedTitle = imdbEpFallback.title
+                        if (enrichedOverview.isBlank() && imdbEpFallback.overview.isNotBlank()) enrichedOverview = imdbEpFallback.overview
+                        if (enrichedRating == null && imdbEpFallback.communityRating != null) enrichedRating = imdbEpFallback.communityRating
+                    }
+                }
+
+                val safeEpisodeBackdrop = if (query.isSeries && query.episodeNumber != null &&
+                    (rawBackdrop == seriesPoster || rawBackdrop == rawPoster)
+                ) "" else rawBackdrop
+
                 val enriched = EnrichedMetadata(
-                    title = payload.title.orEmpty().trim(),
+                    title = enrichedTitle,
                     posterUrl = rawPoster.ifBlank { seriesPoster },
                     seriesPosterUrl = seriesPoster.ifBlank { rawPoster },
                     seriesOverview = payload.seriesOverview.orEmpty().trim(),
-                    backdropUrl = payload.backdropUrl.orEmpty().trim(),
-                    overview = payload.overview.orEmpty().trim(),
+                    backdropUrl = safeEpisodeBackdrop,
+                    overview = enrichedOverview,
                     releaseYear = payload.releaseYear,
-                    communityRating = payload.communityRating,
+                    communityRating = enrichedRating,
                     genres = payload.genres.orEmpty().map { it.trim() }.filter { it.isNotEmpty() },
                     cast = payload.cast.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(10),
                     director = payload.director.orEmpty().trim(),
@@ -348,18 +375,47 @@ class MediaMetadataEnricher(
         var finalOverview = seriesOverview
         var finalRating = jsonLd.rating
 
-        if (query.isSeries && query.seasonNumber != null && query.episodeNumber != null) {
+        val isEpisodeQuery = query.isSeries && query.seasonNumber != null && query.episodeNumber != null
+        if (isEpisodeQuery) {
+            val seasonNum = query.seasonNumber!!
+            val epNum = query.episodeNumber!!
             val seasonMap = fetchImdbSeasonEpisodes(
                 imdbId = candidate.id,
-                season = query.seasonNumber,
+                season = seasonNum,
                 dataSaverMode = dataSaverMode
             )
-            val epInfo = seasonMap[query.episodeNumber]
+            val epInfo = seasonMap[epNum]
             if (epInfo != null) {
                 if (epInfo.title.isNotBlank()) finalTitle = epInfo.title
                 if (epInfo.overview.isNotBlank()) finalOverview = epInfo.overview
                 if (epInfo.imageUrl.isNotBlank()) finalBackdrop = epInfo.imageUrl
                 if (epInfo.rating != null) finalRating = epInfo.rating
+
+                if (finalBackdrop.isBlank() && epInfo.imdbId.startsWith("tt", ignoreCase = true)) {
+                    val epPage = fetchImdbTitleJsonLd(epInfo.imdbId, dataSaverMode)
+                    if (epPage.posterUrl.isNotBlank() && epPage.posterUrl != seriesPoster) {
+                        finalBackdrop = epPage.posterUrl
+                    }
+                    if (finalOverview.isBlank() && epPage.overview.isNotBlank()) finalOverview = epPage.overview
+                    if (finalRating == null && epPage.rating != null) finalRating = epPage.rating
+                }
+            }
+
+            if (finalBackdrop.isBlank()) {
+                val tvMazeMap = fetchTvmazeSeasonEpisodes(
+                    seriesImdbId = candidate.id,
+                    season = seasonNum,
+                    title = query.cleanTitle
+                )
+                val mazeEp = tvMazeMap[epNum]
+                if (mazeEp != null) {
+                    if (mazeEp.imageUrl.isNotBlank()) finalBackdrop = mazeEp.imageUrl
+                    if (finalTitle.isBlank() && mazeEp.title.isNotBlank()) finalTitle = mazeEp.title
+                    if ((finalOverview.isBlank() || finalOverview == seriesOverview) && mazeEp.overview.isNotBlank()) {
+                        finalOverview = mazeEp.overview
+                    }
+                    if (finalRating == null && mazeEp.rating != null) finalRating = mazeEp.rating
+                }
             }
         }
 
@@ -368,7 +424,7 @@ class MediaMetadataEnricher(
             posterUrl = seriesPoster,
             seriesPosterUrl = seriesPoster,
             seriesOverview = seriesOverview,
-            backdropUrl = finalBackdrop.ifBlank { seriesPoster },
+            backdropUrl = if (isEpisodeQuery) finalBackdrop else finalBackdrop.ifBlank { seriesPoster },
             overview = finalOverview,
             releaseYear = candidate.year,
             communityRating = finalRating,
@@ -526,19 +582,29 @@ class MediaMetadataEnricher(
             ?.optJSONObject("contentData")
             ?.optJSONObject("section")
             ?.optJSONObject("episodes")
-            ?.optJSONArray("items") ?: return emptyMap()
+            ?.optJSONArray("items")
+            ?: findImdbEpisodesArray(root)
+            ?: return emptyMap()
 
         val map = mutableMapOf<Int, ImdbSeasonEpisodeInfo>()
         val targetWidth = if (dataSaverMode) 560 else 960
         for (i in 0 until items.length()) {
             val ep = items.optJSONObject(i) ?: continue
-            val epNum = ep.optInt("episode", -1).takeIf { it > 0 } ?: continue
+            val epNum = ep.optInt("episode", -1).takeIf { it > 0 }
+                ?: ep.optString("episode").trim().toIntOrNull()?.takeIf { it > 0 }
+                ?: continue
+            val epImdbId = ep.optString("id").trim()
             val epTitle = decodeHtmlEntities(ep.optString("titleText").trim())
             val epPlot = decodeHtmlEntities(ep.optString("plot").trim())
-            val epImage = resizeImdbImage(ep.optJSONObject("image")?.optString("url").orEmpty().trim(), targetWidth)
-            val epRating = ep.optDouble("aggregateRating").takeIf { !it.isNaN() && it > 0.0 }
+            val rawImg = ep.optJSONObject("image")?.optString("url").orEmpty().trim()
+                .ifBlank { ep.optJSONObject("primaryImage")?.optString("url").orEmpty().trim() }
+            val epImage = resizeImdbImage(rawImg, targetWidth)
+            val epRating = ep.optJSONObject("aggregateRating")?.optDouble("voteAverage")
+                ?.takeIf { !it.isNaN() && it > 0.0 }
+                ?: ep.optDouble("aggregateRating").takeIf { !it.isNaN() && it > 0.0 }
             map[epNum] = ImdbSeasonEpisodeInfo(
                 episodeNumber = epNum,
+                imdbId = epImdbId,
                 title = epTitle,
                 overview = epPlot,
                 imageUrl = epImage,
@@ -549,6 +615,79 @@ class MediaMetadataEnricher(
             seasonEpisodesCache[seasonKey] = map
         }
         return map
+    }
+
+    private fun findImdbEpisodesArray(node: Any?): JSONArray? {
+        when (node) {
+            is JSONObject -> {
+                val directEp = node.optJSONObject("episodes")?.optJSONArray("items")
+                if (directEp != null && directEp.length() > 0) return directEp
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val found = findImdbEpisodesArray(node.opt(key))
+                    if (found != null) return found
+                }
+            }
+            is JSONArray -> {
+                val first = node.optJSONObject(0)
+                if (first != null && first.has("episode") && (first.has("titleText") || first.has("image") || first.has("plot"))) {
+                    return node
+                }
+                for (i in 0 until node.length()) {
+                    val found = findImdbEpisodesArray(node.opt(i))
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
+    }
+
+    private fun fetchTvmazeSeasonEpisodes(
+        seriesImdbId: String,
+        season: Int,
+        title: String
+    ): Map<Int, ImdbSeasonEpisodeInfo> {
+        val seasonKey = "tvmaze:${seriesImdbId.lowercase(Locale.US)}:s$season"
+        seasonEpisodesCache[seasonKey]?.let { return it }
+
+        val urls = buildList {
+            if (seriesImdbId.startsWith("tt", ignoreCase = true)) {
+                add("https://api.tvmaze.com/lookup/shows?imdb=${URLEncoder.encode(seriesImdbId, "UTF-8")}&embed=episodes")
+            }
+            if (title.isNotBlank()) {
+                add("https://api.tvmaze.com/singlesearch/shows?q=${URLEncoder.encode(title, "UTF-8")}&embed=episodes")
+            }
+        }
+        for (url in urls) {
+            val body = runCatching { httpGetText(url) }.getOrNull() ?: continue
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            val eps = root.optJSONObject("_embedded")?.optJSONArray("episodes") ?: continue
+            val map = mutableMapOf<Int, ImdbSeasonEpisodeInfo>()
+            for (i in 0 until eps.length()) {
+                val ep = eps.optJSONObject(i) ?: continue
+                if (ep.optInt("season", -1) != season) continue
+                val epNum = ep.optInt("number", -1).takeIf { it > 0 } ?: continue
+                val imgObj = ep.optJSONObject("image")
+                val rawImg = imgObj?.optString("original").orEmpty().ifBlank { imgObj?.optString("medium").orEmpty() }.trim()
+                val httpsImg = if (rawImg.startsWith("http://", ignoreCase = true)) "https://${rawImg.substring(7)}" else rawImg
+                val cleanPlot = ep.optString("summary").replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+                val rating = ep.optJSONObject("rating")?.optDouble("average")?.takeIf { !it.isNaN() && it > 0.0 }
+                map[epNum] = ImdbSeasonEpisodeInfo(
+                    episodeNumber = epNum,
+                    imdbId = "",
+                    title = ep.optString("name").trim(),
+                    overview = cleanPlot,
+                    imageUrl = httpsImg,
+                    rating = rating
+                )
+            }
+            if (map.isNotEmpty()) {
+                seasonEpisodesCache[seasonKey] = map
+                return map
+            }
+        }
+        return emptyMap()
     }
 
     private fun extractPersonNames(raw: Any?): List<String> {
@@ -593,9 +732,9 @@ class MediaMetadataEnricher(
             .url(url)
             .header(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
             )
-            .header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+            .header("Accept", "application/json,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
             .build()
         return httpClientProvider().newCall(req).execute().use { resp ->
@@ -655,8 +794,15 @@ class MediaMetadataEnricher(
             } else {
                 item.posterUrl
             }
-            val nextBackdrop = if (fetched.backdropUrl.isNotBlank() && (item.backdropUrl.isBlank() || overwriteExisting)) {
+            val hasPollutedEpisodeBackdrop = item.mediaType == MediaType.EPISODE &&
+                item.posterUrl.isNotBlank() &&
+                item.backdropUrl == item.posterUrl
+            val nextBackdrop = if (fetched.backdropUrl.isNotBlank() &&
+                (item.backdropUrl.isBlank() || hasPollutedEpisodeBackdrop || overwriteExisting)
+            ) {
                 fetched.backdropUrl
+            } else if (hasPollutedEpisodeBackdrop || (item.mediaType == MediaType.EPISODE && fetched.backdropUrl.isBlank() && overwriteExisting)) {
+                ""
             } else {
                 item.backdropUrl
             }

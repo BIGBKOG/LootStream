@@ -1201,7 +1201,8 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         ed_director = tk.StringVar(value=item.get("director") or "")
         ed_genres = tk.StringVar(value=", ".join(item.get("genres") or []))
         ed_cast = tk.StringVar(value=", ".join(item.get("cast") or []))
-        ed_poster = tk.StringVar(value=item.get("posterUrl") or "")
+        is_ep_edit = item.get("mediaType") == "EPISODE"
+        ed_poster = tk.StringVar(value=(item.get("backdropUrl") or "") if is_ep_edit else (item.get("posterUrl") or ""))
 
         tk.Label(manual_box, text="Title:", bg=SURFACE, fg=MUTED).grid(row=1, column=0, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_title, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=32).grid(row=1, column=1, sticky="ew", padx=(4, 14), ipady=3)
@@ -1218,7 +1219,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         tk.Label(manual_box, text="Cast:", bg=SURFACE, fg=MUTED).grid(row=3, column=2, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_cast, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=18).grid(row=3, column=3, sticky="ew", padx=4, ipady=3)
 
-        tk.Label(manual_box, text="Poster URL:", bg=SURFACE, fg=MUTED).grid(row=4, column=0, sticky="w", pady=3)
+        tk.Label(manual_box, text=("Episode Pic URL:" if is_ep_edit else "Poster URL:"), bg=SURFACE, fg=MUTED).grid(row=4, column=0, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_poster, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT).grid(row=4, column=1, columnspan=3, sticky="ew", padx=4, ipady=3)
 
         tk.Label(manual_box, text="Plot Overview:", bg=SURFACE, fg=MUTED).grid(row=5, column=0, sticky="nw", pady=4)
@@ -1231,6 +1232,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         def save_manual_meta() -> None:
             yr_s = ed_year.get().strip()
             rat_s = ed_rating.get().strip()
+            entered_img = ed_poster.get().strip()
             payload = {
                 "title": ed_title.get().strip() or item.get("title"),
                 "releaseYear": int(yr_s) if yr_s.isdigit() else None,
@@ -1238,7 +1240,8 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 "director": ed_director.get().strip(),
                 "genres": [x.strip() for x in ed_genres.get().split(",") if x.strip()],
                 "cast": [x.strip() for x in ed_cast.get().split(",") if x.strip()],
-                "posterUrl": ed_poster.get().strip(),
+                "posterUrl": (item.get("posterUrl") or "") if is_ep_edit else entered_img,
+                "backdropUrl": entered_img if is_ep_edit else (item.get("backdropUrl") or ""),
                 "overview": ed_overview.get("1.0", tk.END).strip(),
                 "providerName": "Manual Edit",
             }

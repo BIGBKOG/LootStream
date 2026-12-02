@@ -197,11 +197,23 @@ class MediaRepository(private val context: Context) {
                 val hostHasNewerMeta = item.metadataFetchedAt > 0L &&
                     (prev == null || item.metadataFetchedAt >= prev.metadataFetchedAt)
                 val keepPrevEnriched = !hostHasNewerMeta && prev != null && prev.metadataFetchedAt > 0L
+                val hostHasRealEpisodeBackdrop = item.mediaType == MediaType.EPISODE &&
+                    item.backdropUrl.isNotBlank() &&
+                    item.backdropUrl != item.posterUrl
+                val prevHasStaleEpisodeBackdrop = prev != null && prev.mediaType == MediaType.EPISODE &&
+                    (prev.backdropUrl.isBlank() || (prev.posterUrl.isNotBlank() && prev.backdropUrl == prev.posterUrl))
+                val mergedBackdrop = when {
+                    hostHasRealEpisodeBackdrop && (hostHasNewerMeta || prevHasStaleEpisodeBackdrop) -> item.backdropUrl
+                    keepPrevEnriched && prev!!.backdropUrl.isNotBlank() && !prevHasStaleEpisodeBackdrop -> prev.backdropUrl
+                    item.backdropUrl.isNotBlank() -> item.backdropUrl
+                    prevHasStaleEpisodeBackdrop -> ""
+                    else -> prev?.backdropUrl.orEmpty()
+                }
                 MediaItemEntity.fromDomain(
                     item.copy(
                         title = if (keepPrevEnriched && prev!!.title.isNotBlank()) prev.title else item.title,
                         posterUrl = if (keepPrevEnriched && prev!!.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
-                        backdropUrl = if (keepPrevEnriched && prev!!.backdropUrl.isNotBlank()) prev.backdropUrl else item.backdropUrl.ifBlank { prev?.backdropUrl.orEmpty() },
+                        backdropUrl = mergedBackdrop,
                         overview = if (keepPrevEnriched && prev!!.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
                         releaseYear = if (hostHasNewerMeta) (item.releaseYear ?: prev?.releaseYear) else (prev?.releaseYear ?: item.releaseYear),
                         communityRating = if (hostHasNewerMeta) (item.communityRating ?: prev?.communityRating) else (prev?.communityRating ?: item.communityRating),

@@ -730,6 +730,7 @@ private fun ShowSeasonsDetailBrowser(
         items(seasonEpisodes, key = { it.id }) { ep ->
             SeasonEpisodeCard(
                 episode = ep,
+                showPosterUrl = show.posterUrl,
                 showDurationBadge = showDurationBadge,
                 showResumeBar = showResumeBar,
                 onClick = { onEpisodeClick(ep) },
@@ -742,6 +743,7 @@ private fun ShowSeasonsDetailBrowser(
 @Composable
 private fun SeasonEpisodeCard(
     episode: MediaItem,
+    showPosterUrl: String,
     showDurationBadge: Boolean,
     showResumeBar: Boolean,
     onClick: () -> Unit,
@@ -781,7 +783,11 @@ private fun SeasonEpisodeCard(
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                val thumb = episode.backdropUrl.ifBlank { episode.posterUrl }
+                val thumb = episode.backdropUrl
+                    .takeIf { it.isNotBlank() && it != showPosterUrl && it != episode.posterUrl }
+                    ?: episode.posterUrl.takeIf {
+                        it.isNotBlank() && it != showPosterUrl && it.contains("local_thumbs")
+                    }.orEmpty()
                 if (thumb.isNotBlank()) {
                     AsyncImage(
                         model = thumb,

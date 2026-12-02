@@ -162,6 +162,16 @@
     return raw.replace(/\s+/g, " ").trim() || item.title || "";
   }
 
+  function getEpisodeImageUrl(item, showPoster) {
+    if (!item) return "";
+    const sPoster = showPoster || item.seriesPosterUrl || "";
+    const bd = (item.backdropUrl || "").trim();
+    if (bd && bd !== sPoster) return bd;
+    const p = (item.posterUrl || "").trim();
+    if (p && /^https?:\/\//i.test(p) && p !== sPoster) return p;
+    return "";
+  }
+
   function svgIcon(kind, size = 16) {
     const p = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
     switch (kind) {
@@ -812,7 +822,9 @@
     const prog = item.durationMs > 0 && item.playbackPositionMs > 0
       ? Math.min(100, Math.round((item.playbackPositionMs / item.durationMs) * 100))
       : 0;
-    const imgSrc = item.backdropUrl || item.posterUrl || "";
+    const imgSrc = item.mediaType === "EPISODE"
+      ? getEpisodeImageUrl(item)
+      : (item.backdropUrl || item.posterUrl || "");
     const subParts = [
       item.mediaType === "EPISODE" && item.seasonNumber != null
         ? `S${String(item.seasonNumber).padStart(2, "0")}E${String(item.episodeNumber || 1).padStart(2, "0")}`
@@ -859,9 +871,12 @@
     const card = document.createElement("div");
     card.className = "poster-card";
     card.dataset.mediaType = item.mediaType || "MOVIE";
+    const cardImg = item.mediaType === "EPISODE"
+      ? getEpisodeImageUrl(item)
+      : (item.posterUrl || "");
     card.innerHTML = `
       <div class="poster-frame">
-        ${item.posterUrl ? `<img src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)}" />` : posterFallbackHtml(item.title, kind)}
+        ${cardImg ? `<img src="${escapeHtml(cardImg)}" alt="${escapeHtml(item.title)}" />` : posterFallbackHtml(item.title, kind)}
         ${item.watchStatus === "WATCHED" ? `<span class="poster-watched-dot" title="Watched">${svgIcon("check", 13)}</span>` : ""}
         ${item.communityRating
           ? `<span class="poster-corner-pill star">${svgIcon("star", 10)} ${Number(item.communityRating).toFixed(1)}</span>`
@@ -1272,7 +1287,7 @@
       epListEl.className = "episode-list";
       seasonEps.forEach((ep, idx) => {
         const epNum = ep.episodeNumber != null ? ep.episodeNumber : idx + 1;
-        const epThumb = ep.backdropUrl || ep.posterUrl || activeShow.posterUrl;
+        const epThumb = getEpisodeImageUrl(ep, activeShow.posterUrl);
         const prog = ep.durationMs > 0 && ep.playbackPositionMs > 0
           ? Math.min(100, Math.round((ep.playbackPositionMs / ep.durationMs) * 100))
           : 0;
@@ -1767,15 +1782,18 @@
 
   function populateDetailModal(item) {
     if (!item) return;
-    const bgSrc = item.backdropUrl || item.posterUrl || "";
+    const isEp = item.mediaType === "EPISODE";
+    const epArt = isEp ? getEpisodeImageUrl(item) : "";
+    const bgSrc = isEp ? epArt : (item.backdropUrl || item.posterUrl || "");
+    const cardArtSrc = isEp ? epArt : (item.posterUrl || "");
     if (bgSrc) {
       detailBackdropImg.src = bgSrc;
       detailBackdropImg.classList.remove("hidden");
     } else {
       detailBackdropImg.classList.add("hidden");
     }
-    if (item.posterUrl) {
-      detailPosterImg.src = item.posterUrl;
+    if (cardArtSrc) {
+      detailPosterImg.src = cardArtSrc;
       detailPosterImg.classList.remove("hidden");
       detailPosterFallback.classList.add("hidden");
     } else {
@@ -1865,7 +1883,7 @@
     metaEditTitle.value = item.title || "";
     metaEditYear.value = item.releaseYear ? String(item.releaseYear) : "";
     metaEditType.value = item.mediaType || "MOVIE";
-    metaEditPoster.value = item.posterUrl || "";
+    metaEditPoster.value = item.mediaType === "EPISODE" ? getEpisodeImageUrl(item) : (item.posterUrl || "");
     metaEditDirector.value = item.director || "";
     metaEditRating.value = item.communityRating ? String(item.communityRating) : "";
     metaEditGenres.value = (item.genres || []).join(", ");
@@ -2290,13 +2308,16 @@
   document.getElementById("meta-save-manual-btn").addEventListener("click", async () => {
     const it = state.activeMetaItem;
     if (!it) return;
+    const enteredImg = metaEditPoster.value.trim();
+    const isEpEdit = (metaEditType.value || it.mediaType) === "EPISODE";
     const payload = {
       manual: true,
       providerName: "Manual Edit",
       title: metaEditTitle.value.trim(),
       releaseYear: metaEditYear.value.trim() || null,
       mediaType: metaEditType.value,
-      posterUrl: metaEditPoster.value.trim(),
+      posterUrl: isEpEdit ? (it.posterUrl || "") : enteredImg,
+      backdropUrl: isEpEdit ? enteredImg : (it.backdropUrl || ""),
       director: metaEditDirector.value.trim(),
       communityRating: metaEditRating.value.trim() || null,
       genres: metaEditGenres.value,

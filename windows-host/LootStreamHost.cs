@@ -5385,6 +5385,26 @@ namespace LootStreamHost
             return card;
         }
 
+        private static string GetEpisodeSpecificLocalArtworkPath(MediaEntry item)
+        {
+            if (item == null) return "";
+            if (!string.IsNullOrEmpty(item.BackdropPath) && File.Exists(item.BackdropPath))
+            {
+                return item.BackdropPath;
+            }
+            if (!string.IsNullOrEmpty(item.PosterPath) && !string.IsNullOrEmpty(item.FilePath) && File.Exists(item.PosterPath))
+            {
+                string fileStem = Path.GetFileNameWithoutExtension(item.FilePath);
+                string artStem = Path.GetFileNameWithoutExtension(item.PosterPath);
+                if (!string.IsNullOrEmpty(fileStem) && !string.IsNullOrEmpty(artStem) &&
+                    artStem.StartsWith(fileStem, StringComparison.OrdinalIgnoreCase))
+                {
+                    return item.PosterPath;
+                }
+            }
+            return "";
+        }
+
         private Panel CreateEpisodeRowCard(
             MediaEntry ep,
             ItemProgress prog,
@@ -5394,9 +5414,21 @@ namespace LootStreamHost
         {
             string effTitle = (meta != null && !string.IsNullOrEmpty(meta.Title)) ? meta.Title : ep.Title;
             string effPlot = (meta != null && !string.IsNullOrEmpty(meta.Overview)) ? meta.Overview : "";
-            string effArt = (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl))
-                ? meta.BackdropUrl
-                : ((meta != null && !string.IsNullOrEmpty(meta.PosterUrl)) ? meta.PosterUrl : "");
+            string seriesPosterRef = meta != null ? (meta.SeriesPosterUrl ?? "") : "";
+            string effArt = "";
+            if (meta != null)
+            {
+                if (!string.IsNullOrEmpty(meta.BackdropUrl) &&
+                    !string.Equals(meta.BackdropUrl, seriesPosterRef, StringComparison.OrdinalIgnoreCase))
+                {
+                    effArt = meta.BackdropUrl;
+                }
+                else if (!string.IsNullOrEmpty(meta.PosterUrl) &&
+                    !string.Equals(meta.PosterUrl, seriesPosterRef, StringComparison.OrdinalIgnoreCase))
+                {
+                    effArt = meta.PosterUrl;
+                }
+            }
             double? effRating = meta != null ? meta.CommunityRating : null;
             bool isWatched = prog != null && prog.WatchStatus == "WATCHED";
 
@@ -5421,16 +5453,20 @@ namespace LootStreamHost
             }
             thumb.Click += delegate { PlayMediaItem(ep, seasonPlaylist); };
 
-            Image localThumb = CyberUiAssets.LoadImageUnlocked(ep.PosterPath);
-            if (localThumb != null)
-            {
-                thumb.SetSourceImage(localThumb);
-                localThumb.Dispose();
-            }
-            else if (!string.IsNullOrEmpty(effArt) && effArt.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            string epLocalThumbPath = GetEpisodeSpecificLocalArtworkPath(ep);
+            if (!string.IsNullOrEmpty(effArt) && effArt.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
                 Image cachedThumb = TryGetOrFetchRemotePosterForCanvas(effArt, thumb);
                 if (cachedThumb != null) thumb.SetSourceImage(cachedThumb);
+            }
+            else if (!string.IsNullOrEmpty(epLocalThumbPath))
+            {
+                Image localThumb = CyberUiAssets.LoadImageUnlocked(epLocalThumbPath);
+                if (localThumb != null)
+                {
+                    thumb.SetSourceImage(localThumb);
+                    localThumb.Dispose();
+                }
             }
 
             string epCode = (ep.SeasonNumber.HasValue && ep.EpisodeNumber.HasValue)
@@ -5943,9 +5979,27 @@ namespace LootStreamHost
             string effTitle = (meta != null && !string.IsNullOrEmpty(meta.Title)) ? meta.Title : item.Title;
             int? effYear = (meta != null && meta.ReleaseYear.HasValue) ? meta.ReleaseYear : item.ReleaseYear;
             double? effRating = meta != null ? meta.CommunityRating : null;
-            string effRemotePoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
-                ? meta.PosterUrl
-                : (meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl) ? meta.SeriesPosterUrl : "");
+            string effRemotePoster = "";
+            if (effType == "EPISODE")
+            {
+                string sRef = meta != null ? (meta.SeriesPosterUrl ?? "") : "";
+                if (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl) &&
+                    !string.Equals(meta.BackdropUrl, sRef, StringComparison.OrdinalIgnoreCase))
+                {
+                    effRemotePoster = meta.BackdropUrl;
+                }
+                else if (meta != null && !string.IsNullOrEmpty(meta.PosterUrl) &&
+                    !string.Equals(meta.PosterUrl, sRef, StringComparison.OrdinalIgnoreCase))
+                {
+                    effRemotePoster = meta.PosterUrl;
+                }
+            }
+            else
+            {
+                effRemotePoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
+                    ? meta.PosterUrl
+                    : (meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl) ? meta.SeriesPosterUrl : "");
+            }
 
             bool isAudio = effType == "AUDIO";
             bool isGame = effType == "GAME";
@@ -5984,16 +6038,37 @@ namespace LootStreamHost
             }
             poster.Click += delegate { PlayMediaItem(item, playlistContext); };
 
-            Image localPoster = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
-            if (localPoster != null)
+            if (effType == "EPISODE")
             {
-                poster.SetSourceImage(localPoster);
-                localPoster.Dispose();
+                string epLocal = GetEpisodeSpecificLocalArtworkPath(item);
+                if (!string.IsNullOrEmpty(effRemotePoster) && effRemotePoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    Image cachedRemote = TryGetOrFetchRemotePosterForCanvas(effRemotePoster, poster);
+                    if (cachedRemote != null) poster.SetSourceImage(cachedRemote);
+                }
+                else if (!string.IsNullOrEmpty(epLocal))
+                {
+                    Image localPoster = CyberUiAssets.LoadImageUnlocked(epLocal);
+                    if (localPoster != null)
+                    {
+                        poster.SetSourceImage(localPoster);
+                        localPoster.Dispose();
+                    }
+                }
             }
-            else if (!string.IsNullOrEmpty(effRemotePoster) && effRemotePoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            else
             {
-                Image cachedRemote = TryGetOrFetchRemotePosterForCanvas(effRemotePoster, poster);
-                if (cachedRemote != null) poster.SetSourceImage(cachedRemote);
+                Image localPoster = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
+                if (localPoster != null)
+                {
+                    poster.SetSourceImage(localPoster);
+                    localPoster.Dispose();
+                }
+                else if (!string.IsNullOrEmpty(effRemotePoster) && effRemotePoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    Image cachedRemote = TryGetOrFetchRemotePosterForCanvas(effRemotePoster, poster);
+                    if (cachedRemote != null) poster.SetSourceImage(cachedRemote);
+                }
             }
 
             Label lblTitle = new Label();
@@ -8063,10 +8138,16 @@ namespace LootStreamHost
                         ? meta.PosterUrl
                         : (!string.IsNullOrEmpty(fallbackPoster) ? fallbackPoster : seriesPoster);
 
+                    string effBackdrop = (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl)) ? meta.BackdropUrl : fallbackBackdrop;
+                    if (effType == "EPISODE" && !string.IsNullOrEmpty(seriesPoster) &&
+                        string.Equals(effBackdrop, seriesPoster, StringComparison.OrdinalIgnoreCase))
+                    {
+                        effBackdrop = fallbackBackdrop;
+                    }
                     d["posterUrl"] = itemPoster;
                     d["seriesPosterUrl"] = !string.IsNullOrEmpty(seriesPoster) ? seriesPoster : itemPoster;
                     d["seriesOverview"] = seriesOv;
-                    d["backdropUrl"] = (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl)) ? meta.BackdropUrl : fallbackBackdrop;
+                    d["backdropUrl"] = effBackdrop;
                     d["durationMs"] = prog != null ? prog.DurationMs : 0L;
                     d["playbackPositionMs"] = prog != null ? prog.PlaybackPositionMs : 0L;
                     d["releaseYear"] = (meta != null && meta.ReleaseYear.HasValue) ? meta.ReleaseYear : entry.ReleaseYear;
@@ -8330,6 +8411,7 @@ namespace LootStreamHost
                 webReq.Method = "GET";
                 webReq.Timeout = 10000;
                 webReq.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                webReq.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
                 webReq.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
                 webReq.Headers["Accept-Language"] = "en-US,en;q=0.9";
                 using (HttpWebResponse webRes = (HttpWebResponse)webReq.GetResponse())
@@ -9139,12 +9221,27 @@ namespace LootStreamHost
             List<string> cast = ExtractImdbPeopleNames(ld.ContainsKey("actor") ? ld["actor"] : null);
             if (cast.Count > 10) cast = cast.GetRange(0, 10);
 
+            string rawLdImg = "";
+            if (ld.ContainsKey("image") && ld["image"] != null)
+            {
+                Dictionary<string, object> ldImgDict = ld["image"] as Dictionary<string, object>;
+                if (ldImgDict != null)
+                {
+                    if (ldImgDict.ContainsKey("url") && ldImgDict["url"] != null) rawLdImg = ldImgDict["url"].ToString();
+                    else if (ldImgDict.ContainsKey("contentUrl") && ldImgDict["contentUrl"] != null) rawLdImg = ldImgDict["contentUrl"].ToString();
+                }
+                else
+                {
+                    rawLdImg = ld["image"].ToString();
+                }
+            }
+
             Dictionary<string, object> outMeta = new Dictionary<string, object>();
             outMeta["imdbId"] = iid;
             outMeta["tmdbId"] = "";
             outMeta["title"] = ld.ContainsKey("name") && ld["name"] != null ? DecodeHtmlEntities(ld["name"].ToString().Trim()) : "";
             outMeta["mediaType"] = mtype;
-            outMeta["posterUrl"] = ResizeImdbImage(ld.ContainsKey("image") && ld["image"] != null ? ld["image"].ToString() : "", dataSaver);
+            outMeta["posterUrl"] = ResizeImdbImage(rawLdImg, dataSaver);
             outMeta["backdropUrl"] = "";
             outMeta["overview"] = ld.ContainsKey("description") && ld["description"] != null ? DecodeHtmlEntities(ld["description"].ToString().Trim()) : "";
             outMeta["releaseYear"] = yr;
@@ -9154,6 +9251,107 @@ namespace LootStreamHost
             outMeta["director"] = dirs.Count > 0 ? dirs[0] : "";
             outMeta["providerName"] = "IMDb";
             return outMeta;
+        }
+
+        private static System.Collections.ArrayList FindImdbEpisodesArray(object node)
+        {
+            Dictionary<string, object> dict = node as Dictionary<string, object>;
+            if (dict != null)
+            {
+                if (dict.ContainsKey("episodes"))
+                {
+                    Dictionary<string, object> epsObj = dict["episodes"] as Dictionary<string, object>;
+                    if (epsObj != null && epsObj.ContainsKey("items"))
+                    {
+                        System.Collections.ArrayList arr = epsObj["items"] as System.Collections.ArrayList;
+                        if (arr != null && arr.Count > 0) return arr;
+                    }
+                }
+                foreach (KeyValuePair<string, object> kv in dict)
+                {
+                    System.Collections.ArrayList found = FindImdbEpisodesArray(kv.Value);
+                    if (found != null) return found;
+                }
+                return null;
+            }
+            System.Collections.ArrayList list = node as System.Collections.ArrayList;
+            if (list != null)
+            {
+                bool looksLikeEpisodes = false;
+                if (list.Count > 0)
+                {
+                    Dictionary<string, object> first = list[0] as Dictionary<string, object>;
+                    if (first != null && first.ContainsKey("episode") &&
+                        (first.ContainsKey("titleText") || first.ContainsKey("plot") || first.ContainsKey("image") || first.ContainsKey("primaryImage")))
+                    {
+                        looksLikeEpisodes = true;
+                    }
+                }
+                if (looksLikeEpisodes) return list;
+                foreach (object child in list)
+                {
+                    System.Collections.ArrayList found = FindImdbEpisodesArray(child);
+                    if (found != null) return found;
+                }
+            }
+            return null;
+        }
+
+        private Dictionary<int, Dictionary<string, object>> FetchTvmazeSeasonEpisodes(string seriesImdbId, int season)
+        {
+            Dictionary<int, Dictionary<string, object>> outMap = new Dictionary<int, Dictionary<string, object>>();
+            try
+            {
+                string iid = (seriesImdbId ?? "").Trim();
+                if (!iid.StartsWith("tt", StringComparison.OrdinalIgnoreCase)) return outMap;
+                Dictionary<string, object> show = HttpGetJsonSafe("https://api.tvmaze.com/lookup/shows?imdb=" + Uri.EscapeDataString(iid));
+                if (show == null || !show.ContainsKey("id") || show["id"] == null) return outMap;
+                string showId = show["id"].ToString().Trim();
+                if (string.IsNullOrEmpty(showId)) return outMap;
+
+                object[] epArr = HttpGetJsonArraySafe("https://api.tvmaze.com/shows/" + Uri.EscapeDataString(showId) + "/episodes");
+                if (epArr == null) return outMap;
+                foreach (object epObj in epArr)
+                {
+                    Dictionary<string, object> epDict = epObj as Dictionary<string, object>;
+                    if (epDict == null) continue;
+                    int sNum = -1;
+                    int eNum = -1;
+                    if (!epDict.ContainsKey("season") || epDict["season"] == null || !int.TryParse(epDict["season"].ToString(), out sNum) || sNum != season) continue;
+                    if (!epDict.ContainsKey("number") || epDict["number"] == null || !int.TryParse(epDict["number"].ToString(), out eNum)) continue;
+
+                    string imgUrl = "";
+                    Dictionary<string, object> imgObj = epDict.ContainsKey("image") ? epDict["image"] as Dictionary<string, object> : null;
+                    if (imgObj != null)
+                    {
+                        if (imgObj.ContainsKey("original") && imgObj["original"] != null) imgUrl = imgObj["original"].ToString().Trim();
+                        else if (imgObj.ContainsKey("medium") && imgObj["medium"] != null) imgUrl = imgObj["medium"].ToString().Trim();
+                    }
+                    if (imgUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        imgUrl = "https://" + imgUrl.Substring(7);
+                    }
+                    string summary = epDict.ContainsKey("summary") && epDict["summary"] != null
+                        ? DecodeHtmlEntities(Regex.Replace(epDict["summary"].ToString(), "<[^>]+>", "").Trim())
+                        : "";
+                    string airdate = epDict.ContainsKey("airdate") && epDict["airdate"] != null ? epDict["airdate"].ToString() : "";
+                    int? relYr = null;
+                    int yOut;
+                    if (airdate.Length >= 4 && int.TryParse(airdate.Substring(0, 4), out yOut)) relYr = yOut;
+
+                    Dictionary<string, object> epOut = new Dictionary<string, object>();
+                    epOut["title"] = epDict.ContainsKey("name") && epDict["name"] != null ? DecodeHtmlEntities(epDict["name"].ToString().Trim()) : "";
+                    epOut["overview"] = summary;
+                    epOut["backdropUrl"] = imgUrl;
+                    epOut["imdbId"] = "";
+                    epOut["communityRating"] = null;
+                    epOut["releaseYear"] = relYr;
+                    epOut["providerName"] = "TVmaze";
+                    outMap[eNum] = epOut;
+                }
+            }
+            catch { }
+            return outMap;
         }
 
         private Dictionary<int, Dictionary<string, object>> FetchImdbSeasonEpisodes(string seriesImdbId, int season)
@@ -9186,6 +9384,10 @@ namespace LootStreamHost
                         Dictionary<string, object> section = contentData != null && contentData.ContainsKey("section") ? contentData["section"] as Dictionary<string, object> : null;
                         Dictionary<string, object> episodes = section != null && section.ContainsKey("episodes") ? section["episodes"] as Dictionary<string, object> : null;
                         System.Collections.ArrayList items = episodes != null && episodes.ContainsKey("items") ? episodes["items"] as System.Collections.ArrayList : null;
+                        if (items == null && data != null)
+                        {
+                            items = FindImdbEpisodesArray(data);
+                        }
 
                         if (items != null)
                         {
@@ -9206,12 +9408,30 @@ namespace LootStreamHost
                                         voteVal = Math.Round(vr, 1);
                                     }
                                 }
+                                else if (epItem.ContainsKey("aggregateRating") && epItem["aggregateRating"] != null && !(epItem["aggregateRating"] is Dictionary<string, object>))
+                                {
+                                    double vr;
+                                    if (double.TryParse(epItem["aggregateRating"].ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out vr) && vr > 0)
+                                    {
+                                        voteVal = Math.Round(vr, 1);
+                                    }
+                                }
 
+                                string epImdbId = epItem.ContainsKey("id") && epItem["id"] != null ? epItem["id"].ToString().Trim() : "";
                                 string imgUrl = "";
                                 Dictionary<string, object> imgObj = epItem.ContainsKey("image") ? epItem["image"] as Dictionary<string, object> : null;
+                                if (imgObj == null && epItem.ContainsKey("primaryImage")) imgObj = epItem["primaryImage"] as Dictionary<string, object>;
                                 if (imgObj != null && imgObj.ContainsKey("url") && imgObj["url"] != null)
                                 {
                                     imgUrl = ResizeImdbImage(imgObj["url"].ToString(), false);
+                                }
+                                if (string.IsNullOrEmpty(imgUrl) && epImdbId.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    Dictionary<string, object> epPage = FetchImdbTitlePageDetails(epImdbId, false);
+                                    if (epPage != null && epPage.ContainsKey("posterUrl") && epPage["posterUrl"] != null)
+                                    {
+                                        imgUrl = epPage["posterUrl"].ToString().Trim();
+                                    }
                                 }
 
                                 int? relYr = null;
@@ -9234,7 +9454,7 @@ namespace LootStreamHost
                                 epOut["title"] = epItem.ContainsKey("titleText") && epItem["titleText"] != null ? DecodeHtmlEntities(epItem["titleText"].ToString().Trim()) : "";
                                 epOut["overview"] = epItem.ContainsKey("plot") && epItem["plot"] != null ? DecodeHtmlEntities(epItem["plot"].ToString().Trim()) : "";
                                 epOut["backdropUrl"] = imgUrl;
-                                epOut["imdbId"] = epItem.ContainsKey("id") && epItem["id"] != null ? epItem["id"].ToString().Trim() : "";
+                                epOut["imdbId"] = epImdbId;
                                 epOut["communityRating"] = voteVal;
                                 epOut["releaseYear"] = relYr;
                                 epOut["providerName"] = "IMDb";
@@ -9243,6 +9463,31 @@ namespace LootStreamHost
                         }
                     }
                     catch { }
+                }
+            }
+
+            bool anyMissingImage = epMap.Count == 0;
+            if (!anyMissingImage)
+            {
+                foreach (KeyValuePair<int, Dictionary<string, object>> kv in epMap)
+                {
+                    string bu = kv.Value.ContainsKey("backdropUrl") && kv.Value["backdropUrl"] != null ? kv.Value["backdropUrl"].ToString() : "";
+                    if (string.IsNullOrEmpty(bu)) { anyMissingImage = true; break; }
+                }
+            }
+            if (anyMissingImage)
+            {
+                Dictionary<int, Dictionary<string, object>> tvMap = FetchTvmazeSeasonEpisodes(iid, season);
+                foreach (KeyValuePair<int, Dictionary<string, object>> kv in tvMap)
+                {
+                    if (!epMap.ContainsKey(kv.Key))
+                    {
+                        epMap[kv.Key] = kv.Value;
+                    }
+                    else
+                    {
+                        epMap[kv.Key] = MergeMetaFields(epMap[kv.Key], kv.Value);
+                    }
                 }
             }
 
@@ -9493,27 +9738,47 @@ namespace LootStreamHost
                         epDetail = new Dictionary<string, object>(epMap[episode.Value]);
                     }
                 }
-                if ((epDetail == null || !epDetail.ContainsKey("title") || string.IsNullOrEmpty(Convert.ToString(epDetail["title"]))) &&
-                    !string.IsNullOrEmpty(tmdbKey) && !string.IsNullOrEmpty(seriesTmdb))
+                if (epDetail == null || !epDetail.ContainsKey("backdropUrl") || string.IsNullOrEmpty(Convert.ToString(epDetail["backdropUrl"] ?? "")))
                 {
-                    epDetail = MergeMetaFields(epDetail, FetchTmdbEpisodeDetails(tmdbKey, seriesTmdb, season.Value, episode.Value, dataSaver));
+                    if (!string.IsNullOrEmpty(tmdbKey) && !string.IsNullOrEmpty(seriesTmdb))
+                    {
+                        epDetail = MergeMetaFields(epDetail, FetchTmdbEpisodeDetails(tmdbKey, seriesTmdb, season.Value, episode.Value, dataSaver));
+                    }
                 }
-                if ((epDetail == null || !epDetail.ContainsKey("title") || string.IsNullOrEmpty(Convert.ToString(epDetail["title"]))) &&
-                    !string.IsNullOrEmpty(omdbKey))
+                if (epDetail == null || !epDetail.ContainsKey("title") || string.IsNullOrEmpty(Convert.ToString(epDetail["title"] ?? "")) ||
+                    (!epDetail.ContainsKey("backdropUrl") || string.IsNullOrEmpty(Convert.ToString(epDetail["backdropUrl"] ?? ""))))
                 {
-                    string baseTitle = !string.IsNullOrEmpty(cleanTitle) ? cleanTitle : (result.ContainsKey("title") ? Convert.ToString(result["title"] ?? "") : "");
-                    epDetail = MergeMetaFields(epDetail, LookupOmdbEpisode(omdbKey, baseTitle, seriesImdb, season.Value, episode.Value));
+                    if (!string.IsNullOrEmpty(omdbKey))
+                    {
+                        string baseTitle = !string.IsNullOrEmpty(cleanTitle) ? cleanTitle : (result.ContainsKey("title") ? Convert.ToString(result["title"] ?? "") : "");
+                        epDetail = MergeMetaFields(epDetail, LookupOmdbEpisode(omdbKey, baseTitle, seriesImdb, season.Value, episode.Value));
+                    }
                 }
 
                 Dictionary<string, object> outEp = new Dictionary<string, object>(result);
                 outEp["seriesPosterUrl"] = seriesPoster;
                 outEp["seriesOverview"] = seriesOverview;
                 outEp["mediaType"] = "EPISODE";
+                // Clear series-level backdropUrl so the show's backdrop never leaks onto episodes
+                outEp["backdropUrl"] = "";
                 if (epDetail != null)
                 {
                     if (epDetail.ContainsKey("title") && !string.IsNullOrEmpty(Convert.ToString(epDetail["title"]))) outEp["title"] = epDetail["title"];
                     if (epDetail.ContainsKey("overview") && !string.IsNullOrEmpty(Convert.ToString(epDetail["overview"]))) outEp["overview"] = epDetail["overview"];
-                    if (epDetail.ContainsKey("backdropUrl") && !string.IsNullOrEmpty(Convert.ToString(epDetail["backdropUrl"]))) outEp["backdropUrl"] = epDetail["backdropUrl"];
+                    string epBackdrop = epDetail.ContainsKey("backdropUrl") ? Convert.ToString(epDetail["backdropUrl"] ?? "").Trim() : "";
+                    if (string.IsNullOrEmpty(epBackdrop) && epDetail.ContainsKey("posterUrl"))
+                    {
+                        string candEpPoster = Convert.ToString(epDetail["posterUrl"] ?? "").Trim();
+                        if (!string.IsNullOrEmpty(candEpPoster) && !string.Equals(candEpPoster, seriesPoster, StringComparison.OrdinalIgnoreCase))
+                        {
+                            epBackdrop = candEpPoster;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(epBackdrop) && !string.Equals(epBackdrop, seriesPoster, StringComparison.OrdinalIgnoreCase))
+                    {
+                        outEp["backdropUrl"] = epBackdrop;
+                    }
+                    if (epDetail.ContainsKey("imdbId") && !string.IsNullOrEmpty(Convert.ToString(epDetail["imdbId"]))) outEp["imdbId"] = epDetail["imdbId"];
                     if (epDetail.ContainsKey("communityRating") && epDetail["communityRating"] != null) outEp["communityRating"] = epDetail["communityRating"];
                     if (epDetail.ContainsKey("releaseYear") && epDetail["releaseYear"] != null) outEp["releaseYear"] = epDetail["releaseYear"];
                     if (epDetail.ContainsKey("providerName") && !string.IsNullOrEmpty(Convert.ToString(epDetail["providerName"]))) outEp["providerName"] = epDetail["providerName"];
@@ -10031,7 +10296,10 @@ namespace LootStreamHost
                         if (entry.MediaType == "AUDIO") continue;
                         MediaMetadataInfo ex = metaSnap.ContainsKey(entry.Id) ? metaSnap[entry.Id] : null;
                         if (ex != null && ex.IsManualOverride) continue;
-                        if (!force && ex != null && (!string.IsNullOrEmpty(ex.PosterUrl) || !string.IsNullOrEmpty(ex.SeriesPosterUrl) || !string.IsNullOrEmpty(ex.Overview))) continue;
+                        bool needsEpisodeImg = (entry.MediaType == "EPISODE") &&
+                            (ex == null || string.IsNullOrEmpty(ex.BackdropUrl) ||
+                             (!string.IsNullOrEmpty(ex.SeriesPosterUrl) && string.Equals(ex.BackdropUrl, ex.SeriesPosterUrl, StringComparison.OrdinalIgnoreCase)));
+                        if (!force && !needsEpisodeImg && ex != null && (!string.IsNullOrEmpty(ex.PosterUrl) || !string.IsNullOrEmpty(ex.SeriesPosterUrl) || !string.IsNullOrEmpty(ex.Overview))) continue;
 
                         bool provOk;
                         Dictionary<string, object> matched = EnrichItemMetadata(entry.Id, force, out provOk);
@@ -10268,9 +10536,27 @@ namespace LootStreamHost
                 : ((meta != null && !string.IsNullOrEmpty(meta.SeriesOverview))
                     ? meta.SeriesOverview
                     : "No overview fetched yet. Use Fix Match to search IMDb / TMDb / OMDb or edit details manually.");
-            string effPoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
-                ? meta.PosterUrl
-                : ((meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl)) ? meta.SeriesPosterUrl : "");
+            string effPoster = "";
+            if (effType == "EPISODE")
+            {
+                string sRefDlg = meta != null ? (meta.SeriesPosterUrl ?? "") : "";
+                if (meta != null && !string.IsNullOrEmpty(meta.BackdropUrl) &&
+                    !string.Equals(meta.BackdropUrl, sRefDlg, StringComparison.OrdinalIgnoreCase))
+                {
+                    effPoster = meta.BackdropUrl;
+                }
+                else if (meta != null && !string.IsNullOrEmpty(meta.PosterUrl) &&
+                    !string.Equals(meta.PosterUrl, sRefDlg, StringComparison.OrdinalIgnoreCase))
+                {
+                    effPoster = meta.PosterUrl;
+                }
+            }
+            else
+            {
+                effPoster = (meta != null && !string.IsNullOrEmpty(meta.PosterUrl))
+                    ? meta.PosterUrl
+                    : ((meta != null && !string.IsNullOrEmpty(meta.SeriesPosterUrl)) ? meta.SeriesPosterUrl : "");
+            }
             string effDirector = (meta != null && !string.IsNullOrEmpty(meta.Director)) ? meta.Director : "";
             string effProvider = (meta != null && !string.IsNullOrEmpty(meta.ProviderName)) ? meta.ProviderName : "Local Scan";
             string effGenres = (meta != null && meta.Genres != null && meta.Genres.Count > 0) ? string.Join(", ", meta.Genres.ToArray()) : (item.Subtitle ?? "");
@@ -10298,16 +10584,37 @@ namespace LootStreamHost
                 posterCanvas.BadgeTopLeft = string.Format("{0:0.0}", effRating.Value);
             }
 
-            Image localImg = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
-            if (localImg != null)
+            if (effType == "EPISODE")
             {
-                posterCanvas.SetSourceImage(localImg);
-                localImg.Dispose();
+                string epLocalDlg = GetEpisodeSpecificLocalArtworkPath(item);
+                if (!string.IsNullOrEmpty(effPoster) && effPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    Image cached = TryGetOrFetchRemotePosterForCanvas(effPoster, posterCanvas);
+                    if (cached != null) posterCanvas.SetSourceImage(cached);
+                }
+                else if (!string.IsNullOrEmpty(epLocalDlg))
+                {
+                    Image localImg = CyberUiAssets.LoadImageUnlocked(epLocalDlg);
+                    if (localImg != null)
+                    {
+                        posterCanvas.SetSourceImage(localImg);
+                        localImg.Dispose();
+                    }
+                }
             }
-            else if (!string.IsNullOrEmpty(effPoster) && effPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            else
             {
-                Image cached = TryGetOrFetchRemotePosterForCanvas(effPoster, posterCanvas);
-                if (cached != null) posterCanvas.SetSourceImage(cached);
+                Image localImg = CyberUiAssets.LoadImageUnlocked(item.PosterPath);
+                if (localImg != null)
+                {
+                    posterCanvas.SetSourceImage(localImg);
+                    localImg.Dispose();
+                }
+                else if (!string.IsNullOrEmpty(effPoster) && effPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    Image cached = TryGetOrFetchRemotePosterForCanvas(effPoster, posterCanvas);
+                    if (cached != null) posterCanvas.SetSourceImage(cached);
+                }
             }
 
             Label lblTitle = new Label();
