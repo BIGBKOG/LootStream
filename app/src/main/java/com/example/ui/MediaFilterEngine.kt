@@ -1,6 +1,7 @@
 package com.example.ui
 
 import com.example.data.model.CollectionsFilter
+import com.example.data.model.ContentRatingLimit
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
@@ -15,10 +16,14 @@ object MediaFilterEngine {
         sourceFilter: MediaSourceType,
         mediaTypeFilter: MediaType,
         watchStatusFilter: WatchStatus?,
-        sortOption: MediaSortOption
+        sortOption: MediaSortOption,
+        offlineModeOnly: Boolean = false,
+        maxContentRating: ContentRatingLimit = ContentRatingLimit.NC_17
     ): List<MediaItem> {
         val query = searchQuery.trim().lowercase()
         val filtered = items.filter { item ->
+            val matchesRating = ContentRatingLimit.isAllowed(item.contentRating, maxContentRating)
+            val matchesOffline = !offlineModeOnly || item.isAvailableOffline
             val matchesSource = sourceFilter == MediaSourceType.ALL || item.sourceType == sourceFilter
             val matchesType = when (mediaTypeFilter) {
                 MediaType.ALL -> true
@@ -35,7 +40,7 @@ object MediaFilterEngine {
                 item.cast.any { it.lowercase().contains(query) } ||
                 item.director.lowercase().contains(query)
 
-            matchesSource && matchesType && matchesStatus && matchesQuery
+            matchesRating && matchesOffline && matchesSource && matchesType && matchesStatus && matchesQuery
         }
 
         return when (sortOption) {
@@ -53,10 +58,12 @@ object MediaFilterEngine {
     fun filterCollections(
         items: List<MediaItem>,
         filter: CollectionsFilter,
-        searchQuery: String
+        searchQuery: String,
+        maxContentRating: ContentRatingLimit = ContentRatingLimit.NC_17
     ): List<MediaItem> {
         val query = searchQuery.trim().lowercase()
         return items.filter { item ->
+            val matchesRating = ContentRatingLimit.isAllowed(item.contentRating, maxContentRating)
             val inVault = item.isFavorite || item.watchStatus == WatchStatus.WATCHED || item.isResumeAvailable || item.isWatchlist
             val matchesFilter = when (filter) {
                 CollectionsFilter.ALL -> inVault || item.sourceType != MediaSourceType.ALL
@@ -65,6 +72,7 @@ object MediaFilterEngine {
                 CollectionsFilter.WATCHED -> item.watchStatus == WatchStatus.WATCHED
                 CollectionsFilter.HOST_ONLY -> item.sourceType == MediaSourceType.PC_HOST
                 CollectionsFilter.LOCAL_ONLY -> item.sourceType == MediaSourceType.LOCAL || item.sourceType == MediaSourceType.STREAM_URL
+                CollectionsFilter.DOWNLOADED -> item.isAvailableOffline
             }
             val matchesQuery = query.isEmpty() ||
                 item.title.lowercase().contains(query) ||
@@ -73,7 +81,7 @@ object MediaFilterEngine {
                 item.cast.any { it.lowercase().contains(query) } ||
                 item.director.lowercase().contains(query)
 
-            matchesFilter && matchesQuery
+            matchesRating && matchesFilter && matchesQuery
         }.sortedWith(
             compareByDescending<MediaItem> { it.isFavorite }
                 .thenByDescending { it.lastPlayedAt }

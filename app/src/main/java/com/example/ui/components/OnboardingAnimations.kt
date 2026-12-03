@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -14,7 +12,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Palette
@@ -54,14 +50,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Precision
 import com.example.i18n.AppStrings
 import com.example.i18n.StringsEn
 import com.example.ui.theme.GogPurple
@@ -71,7 +62,6 @@ import com.example.ui.theme.NeonPurple
 import com.example.ui.theme.SteamBlue
 import com.example.util.LocalLowEndOptimization
 import kotlinx.coroutines.delay
-import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -79,11 +69,11 @@ internal fun defaultOnboardingSteps(s: AppStrings = StringsEn): List<OnboardingS
     return listOf(
         OnboardingStep(
             title = s.onboardingStep1Title,
-            subtitle = "LOOTSTREAM • PROFILE",
+            subtitle = "COMPUTER-SYNCED PROFILES",
             description = s.onboardingStep1Desc,
             badge = "STEP 01",
             icon = Icons.Default.Person,
-            tags = listOf("PC Host", "Media3", "Local Video", "Private")
+            tags = listOf("PC Profiles", "PG-13 Filter", "G .. NC-17", "Media3")
         ),
         OnboardingStep(
             title = s.onboardingStep2Title,
@@ -329,92 +319,91 @@ fun CyberThemesPreviewAnimation() {
 }
 
 @Composable
-internal fun ProfileAvatarTourPreview(
-    name: String,
-    selectedUri: Uri?,
-    avatarFile: File?,
-    shouldRemove: Boolean,
-    onPickPhoto: () -> Unit
-) {
-    val context = LocalContext.current
+internal fun HostSyncedProfilesTourPreview() {
     val lowEnd = LocalLowEndOptimization.current
     val pulseAlpha = if (lowEnd) {
-        0.8f
+        0.85f
     } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "profile_glow")
+        val infiniteTransition = rememberInfiniteTransition(label = "profile_sync_glow")
         infiniteTransition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 0.9f,
+            initialValue = 0.45f,
+            targetValue = 0.95f,
             animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Reverse),
             label = "pulseAlpha"
         ).value
     }
 
-    Box(modifier = Modifier.fillMaxSize().clickable { onPickPhoto() }, contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(96.dp)
-                .clip(CircleShape)
-                .border(
-                    2.dp,
-                    Brush.sweepGradient(listOf(NeonCyan.copy(alpha = pulseAlpha), NeonGreen.copy(alpha = pulseAlpha), NeonCyan.copy(alpha = pulseAlpha))),
-                    CircleShape
-                )
-                .background(Color(0xFF0F121A)),
-            contentAlignment = Alignment.Center
-        ) {
-            val hasFile = !shouldRemove && avatarFile != null && avatarFile.exists()
-            when {
-                selectedUri != null -> AsyncImage(
-                    model = remember(context, selectedUri, lowEnd) {
-                        ImageRequest.Builder(context)
-                            .data(selectedUri)
-                            .crossfade(!lowEnd)
-                            .bitmapConfig(if (lowEnd) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
-                            .allowRgb565(true)
-                            .precision(if (lowEnd) Precision.INEXACT else Precision.AUTOMATIC)
-                            .size(240, 240)
-                            .build()
-                    },
-                    contentDescription = "Selected Photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                )
-                hasFile -> AsyncImage(
-                    model = remember(context, avatarFile, lowEnd) {
-                        ImageRequest.Builder(context)
-                            .data(avatarFile)
-                            .crossfade(!lowEnd)
-                            .bitmapConfig(if (lowEnd) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
-                            .allowRgb565(true)
-                            .precision(if (lowEnd) Precision.INEXACT else Precision.AUTOMATIC)
-                            .size(240, 240)
-                            .build()
-                    },
-                    contentDescription = "Profile Photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                )
-                name.isNotBlank() -> Text(
-                    name.trim().take(1).uppercase(),
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Black,
-                    color = NeonCyan
-                )
-                else -> Icon(Icons.Default.Person, contentDescription = "Default Avatar", tint = NeonCyan, modifier = Modifier.size(50.dp))
-            }
+    val sampleProfiles = remember {
+        listOf(
+            Triple("Main", "NC-17", NeonCyan),
+            Triple("Teen", "PG-13", NeonGreen),
+            Triple("Kids", "PG", NeonPurple)
+        )
+    }
 
-            Box(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(10.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        sampleProfiles.forEachIndexed { idx, (name, rating, accent) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
-                    .size(28.dp)
-                    .align(Alignment.BottomEnd)
-                    .clip(CircleShape)
-                    .background(Color(0xFF0B0E17))
-                    .border(1.dp, NeonCyan, CircleShape),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0F172A))
+                    .border(
+                        width = if (idx == 1) 1.5.dp else 1.dp,
+                        color = accent.copy(alpha = if (idx == 1) pulseAlpha else 0.45f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = "Add or Change Photo", tint = NeonCyan, modifier = Modifier.size(15.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = name.take(1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = accent
+                        )
+                    }
+                    Text(
+                        text = name,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(accent.copy(alpha = 0.2f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = rating,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accent
+                    )
+                }
             }
         }
     }
 }
+

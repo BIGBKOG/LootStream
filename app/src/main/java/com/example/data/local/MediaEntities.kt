@@ -2,10 +2,13 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.data.model.ContentRatingLimit
+import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
+import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
 
 @Entity(tableName = "media_items")
@@ -27,6 +30,7 @@ data class MediaItemEntity(
     val castCsv: String = "",
     val director: String = "",
     val imdbId: String = "",
+    val contentRating: String = "",
     val metadataFetchedAt: Long = 0L,
     val codecBadge: String,
     val serverId: String?,
@@ -40,7 +44,12 @@ data class MediaItemEntity(
     val playCount: Int,
     val lastPlayedAt: Long,
     val addedAt: Long,
-    val fileSizeBytes: Long
+    val fileSizeBytes: Long,
+    val subtitleUrl: String = "",
+    val offlineFilePath: String = "",
+    val offlineSubtitlePath: String = "",
+    val downloadedBytes: Long = 0L,
+    val downloadedAt: Long = 0L
 ) {
     fun toDomain(): MediaItem {
         return MediaItem(
@@ -61,6 +70,7 @@ data class MediaItemEntity(
             cast = castCsv.split("|").map { it.trim() }.filter { it.isNotEmpty() },
             director = director,
             imdbId = imdbId,
+            contentRating = contentRating,
             metadataFetchedAt = metadataFetchedAt,
             codecBadge = codecBadge,
             serverId = serverId,
@@ -74,7 +84,12 @@ data class MediaItemEntity(
             playCount = playCount,
             lastPlayedAt = lastPlayedAt,
             addedAt = addedAt,
-            fileSizeBytes = fileSizeBytes
+            fileSizeBytes = fileSizeBytes,
+            subtitleUrl = subtitleUrl,
+            offlineFilePath = offlineFilePath,
+            offlineSubtitlePath = offlineSubtitlePath,
+            downloadedBytes = downloadedBytes,
+            downloadedAt = downloadedAt
         )
     }
 
@@ -98,6 +113,7 @@ data class MediaItemEntity(
                 castCsv = item.cast.joinToString("|"),
                 director = item.director,
                 imdbId = item.imdbId,
+                contentRating = item.contentRating,
                 metadataFetchedAt = item.metadataFetchedAt,
                 codecBadge = item.codecBadge,
                 serverId = item.serverId,
@@ -111,7 +127,12 @@ data class MediaItemEntity(
                 playCount = item.playCount,
                 lastPlayedAt = item.lastPlayedAt,
                 addedAt = item.addedAt,
-                fileSizeBytes = item.fileSizeBytes
+                fileSizeBytes = item.fileSizeBytes,
+                subtitleUrl = item.subtitleUrl,
+                offlineFilePath = item.offlineFilePath,
+                offlineSubtitlePath = item.offlineSubtitlePath,
+                downloadedBytes = item.downloadedBytes,
+                downloadedAt = item.downloadedAt
             )
         }
     }
@@ -158,6 +179,109 @@ data class MediaServerEntity(
                 lastSyncedAt = server.lastSyncedAt,
                 itemCount = server.itemCount,
                 isActive = server.isActive
+            )
+        }
+    }
+}
+
+@Entity(tableName = "host_profiles")
+data class HostProfileEntity(
+    @PrimaryKey val compositeKey: String,
+    val serverId: String,
+    val profileId: String,
+    val name: String,
+    val maxRating: String = "NC-17",
+    val avatarColorHex: String = "#00E5FF",
+    val isDefault: Boolean = false,
+    val isActiveOnHost: Boolean = false,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+) {
+    fun toDomain(): HostProfile {
+        return HostProfile(
+            serverId = serverId,
+            id = profileId,
+            name = name,
+            maxRating = ContentRatingLimit.fromWire(maxRating),
+            avatarColorHex = avatarColorHex.ifBlank { "#00E5FF" },
+            isDefault = isDefault,
+            isActiveOnHost = isActiveOnHost,
+            createdAt = createdAt,
+            updatedAt = updatedAt
+        )
+    }
+
+    companion object {
+        fun fromDomain(profile: HostProfile): HostProfileEntity {
+            return HostProfileEntity(
+                compositeKey = profile.compositeKey,
+                serverId = profile.serverId,
+                profileId = profile.id,
+                name = profile.name,
+                maxRating = profile.maxRating.wireValue,
+                avatarColorHex = profile.avatarColorHex.ifBlank { "#00E5FF" },
+                isDefault = profile.isDefault,
+                isActiveOnHost = profile.isActiveOnHost,
+                createdAt = profile.createdAt,
+                updatedAt = profile.updatedAt
+            )
+        }
+    }
+}
+
+@Entity(tableName = "watch_sessions")
+data class WatchSessionEntity(
+    @PrimaryKey val id: String,
+    val mediaId: String,
+    val serverId: String?,
+    val profileKey: String,
+    val profileId: String,
+    val profileName: String,
+    val mediaTitle: String,
+    val mediaType: String = "VIDEO",
+    val genresCsv: String = "",
+    val watchedMs: Long = 0L,
+    val startedAtMs: Long = 0L,
+    val recordedAtMs: Long = 0L,
+    val hourOfDay: Int = 0,
+    val dayOfWeek: Int = 0
+) {
+    fun toDomain(): WatchSession {
+        return WatchSession(
+            id = id,
+            mediaId = mediaId,
+            serverId = serverId,
+            profileKey = profileKey,
+            profileId = profileId,
+            profileName = profileName,
+            mediaTitle = mediaTitle,
+            mediaType = mediaType,
+            genres = genresCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+            watchedMs = watchedMs,
+            startedAtMs = startedAtMs,
+            recordedAtMs = recordedAtMs,
+            hourOfDay = hourOfDay.coerceIn(0, 23),
+            dayOfWeek = dayOfWeek.coerceIn(0, 6)
+        )
+    }
+
+    companion object {
+        fun fromDomain(session: WatchSession): WatchSessionEntity {
+            return WatchSessionEntity(
+                id = session.id,
+                mediaId = session.mediaId,
+                serverId = session.serverId,
+                profileKey = session.profileKey,
+                profileId = session.profileId,
+                profileName = session.profileName,
+                mediaTitle = session.mediaTitle,
+                mediaType = session.mediaType,
+                genresCsv = session.genres.joinToString(","),
+                watchedMs = session.watchedMs,
+                startedAtMs = session.startedAtMs,
+                recordedAtMs = session.recordedAtMs,
+                hourOfDay = session.hourOfDay.coerceIn(0, 23),
+                dayOfWeek = session.dayOfWeek.coerceIn(0, 6)
             )
         }
     }

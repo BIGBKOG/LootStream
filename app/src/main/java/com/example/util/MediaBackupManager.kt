@@ -59,15 +59,9 @@ object MediaBackupManager {
         root.put("app", "LootStream")
         root.put("exportedAt", System.currentTimeMillis())
 
-        // Profile
-        val profileObj = JSONObject().apply {
-            put("name", preferences.userProfileName)
-            put("avatarBase64", UserProfileManager.getAvatarBase64(context, preferences.userProfileAvatarPath))
-        }
-        root.put("profile", profileObj)
-
         // Preferences
         val prefsObj = JSONObject().apply {
+            put("activeHostProfileKey", preferences.activeHostProfileKey)
             put("themeMode", preferences.themeMode.name)
             put("accentTheme", preferences.accentTheme.name)
             put("darkBackgroundTheme", preferences.darkBackgroundTheme.name)
@@ -133,6 +127,7 @@ object MediaBackupManager {
                     put("cast", JSONArray(item.cast))
                     if (item.director.isNotBlank()) put("director", item.director)
                     if (item.imdbId.isNotBlank()) put("imdbId", item.imdbId)
+                    if (item.contentRating.isNotBlank()) put("contentRating", item.contentRating)
                     if (item.metadataFetchedAt > 0L) put("metadataFetchedAt", item.metadataFetchedAt)
                     put("codecBadge", item.codecBadge)
                     if (item.serverId != null) put("serverId", item.serverId)
@@ -194,20 +189,11 @@ object MediaBackupManager {
         val parsed = parseBackupJson(rawJson)
         val db = AppDatabase.getInstance(context)
 
-        var restoredProfile = false
-        parsed.profileName?.let { name ->
-            preferences.userProfileName = name
-            restoredProfile = true
-        }
-        if (!parsed.avatarBase64.isNullOrBlank()) {
-            UserProfileManager.saveAvatarFromBase64(context, parsed.avatarBase64)?.let { path ->
-                preferences.userProfileAvatarPath = path
-                restoredProfile = true
-            }
-        }
-
         val restoredPrefs = parsed.preferencesObj?.let { p ->
             runCatching {
+                p.optString("activeHostProfileKey").takeIf { it.isNotBlank() }?.let {
+                    preferences.activeHostProfileKey = it
+                }
                 p.optString("themeMode").takeIf { it.isNotBlank() }?.let {
                     preferences.themeMode = ThemeMode.valueOf(it)
                 }
@@ -272,7 +258,7 @@ object MediaBackupManager {
         BackupRestoreSummary(
             restoredServers = parsed.servers.size,
             restoredItems = parsed.items.size,
-            restoredProfile = restoredProfile,
+            restoredProfile = false,
             restoredPreferences = restoredPrefs
         )
     }
@@ -362,6 +348,7 @@ object MediaBackupManager {
                     cast = cast,
                     director = o.optString("director", ""),
                     imdbId = o.optString("imdbId", ""),
+                    contentRating = o.optString("contentRating", ""),
                     metadataFetchedAt = o.optLong("metadataFetchedAt", 0L),
                     codecBadge = o.optString("codecBadge", ""),
                     serverId = o.optString("serverId").takeIf { it.isNotBlank() },

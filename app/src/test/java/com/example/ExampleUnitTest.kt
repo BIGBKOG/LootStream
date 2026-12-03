@@ -138,7 +138,7 @@ class ExampleUnitTest {
     fun backupManager_roundTripsJsonPayload() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val prefs = AppPreferences(context)
-        prefs.userProfileName = "Streamer"
+        prefs.activeHostProfileKey = "srv_test_main"
 
         val server = HostServerConfig(
             id = "srv_test",
@@ -160,7 +160,7 @@ class ExampleUnitTest {
         val json = MediaBackupManager.buildBackupJson(context, prefs, listOf(server), listOf(media))
         assertEquals(false, json.contains("secret_tok"))
         val parsed = MediaBackupManager.parseBackupJson(json)
-        assertEquals("Streamer", parsed.profileName)
+        assertEquals("srv_test_main", parsed.preferencesObj?.optString("activeHostProfileKey"))
         assertEquals(1, parsed.servers.size)
         assertEquals("Test PC Host", parsed.servers.first().name)
         assertEquals("Windows", parsed.servers.first().hostPlatform)

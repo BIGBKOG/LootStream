@@ -1,15 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,39 +21,54 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ContentRatingLimit
 import com.example.data.model.MediaSourceType
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
 import com.example.ui.LootStreamViewModel
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonGreen
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GeneralSettingsCategoryContent(
     viewModel: LootStreamViewModel
@@ -63,6 +82,200 @@ fun GeneralSettingsCategoryContent(
     val targetFrameRate by viewModel.targetFrameRate.collectAsState()
     val detectedRefreshRate by viewModel.detectedRefreshRate.collectAsState()
     val isLowEndOptimization by viewModel.isLowEndOptimization.collectAsState()
+    val hostProfiles by viewModel.hostProfiles.collectAsState()
+    val activeHostProfile by viewModel.activeHostProfile.collectAsState()
+    val servers by viewModel.servers.collectAsState()
+    val serverOnlineStatus by viewModel.serverOnlineStatus.collectAsState()
+    val isProfileActionBusy by viewModel.isProfileActionBusy.collectAsState()
+
+    var selectedEditingKey by remember(activeHostProfile?.compositeKey, hostProfiles) {
+        mutableStateOf(activeHostProfile?.compositeKey ?: hostProfiles.firstOrNull()?.compositeKey.orEmpty())
+    }
+    val targetProfile = remember(hostProfiles, selectedEditingKey, activeHostProfile) {
+        hostProfiles.firstOrNull { it.compositeKey == selectedEditingKey } ?: activeHostProfile
+    }
+
+    SectionHeader(title = s.settingsProfilesRatingsTitle, icon = Icons.Default.Shield)
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("settings_profiles_ratings_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = s.settingsProfilesRatingsDesc,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 16.sp
+        )
+
+        if (hostProfiles.isEmpty() || targetProfile == null) {
+            Text(
+                text = s.profileNoHostMessage,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = {
+                    if (servers.isEmpty()) viewModel.setShowHostDialog(true)
+                    else viewModel.setShowProfileDialog(true)
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("settings_manage_profiles_btn")
+            ) {
+                Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (servers.isEmpty()) s.btnConnectHost else s.profileManageAction,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                hostProfiles.forEach { profile ->
+                    val isSelected = targetProfile.compositeKey == profile.compositeKey
+                    val isActive = activeHostProfile?.compositeKey == profile.compositeKey
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            selectedEditingKey = profile.compositeKey
+                            viewModel.selectHostProfile(profile)
+                        },
+                        label = {
+                            Text(
+                                text = "${profile.name} (${profile.maxRating.label})${if (isActive) " ✓" else ""}",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_profile_chip_${profile.id}")
+                    )
+                }
+            }
+
+            val hostOnline = serverOnlineStatus[targetProfile.serverId]
+            if (hostOnline == false) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = s.hostStatusOffline,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFCA5A5),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = { viewModel.limitProfileToPg13(targetProfile) },
+                enabled = !isProfileActionBusy && targetProfile.maxRating != ContentRatingLimit.PG_13,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (targetProfile.maxRating == ContentRatingLimit.PG_13) NeonGreen else NeonCyan.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("settings_limit_pg13_btn")
+            ) {
+                Text(
+                    text = if (targetProfile.maxRating == ContentRatingLimit.PG_13) {
+                        "${s.profileLimitPg13} ✓"
+                    } else {
+                        "${s.profileLimitPg13} (${targetProfile.name})"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = if (targetProfile.maxRating == ContentRatingLimit.PG_13) NeonGreen else NeonCyan
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ContentRatingLimit.entries.forEach { limit ->
+                    val selected = targetProfile.maxRating == limit
+                    FilterChip(
+                        selected = selected,
+                        enabled = !isProfileActionBusy,
+                        onClick = {
+                            viewModel.updateHostProfile(
+                                profile = targetProfile,
+                                maxRating = limit
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = limit.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_rating_${limit.name.lowercase()}")
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = { viewModel.setShowProfileDialog(true) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("settings_manage_profiles_btn")
+            ) {
+                Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(s.profileManageAction, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        OutlinedButton(
+            onClick = {
+                targetProfile?.let { viewModel.setStatsSelectedProfileKey(it.compositeKey) }
+                viewModel.setShowWatchStatisticsDialog(true)
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("settings_open_watch_stats_btn")
+        ) {
+            Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(s.watchStatsButtonLabel, fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
 
     SectionHeader(title = s.settingsLanguage, icon = Icons.Default.Language)
     Spacer(modifier = Modifier.height(8.dp))

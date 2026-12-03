@@ -7,7 +7,7 @@ TMP_PKG="$(mktemp -d)"
 trap 'rm -rf "$TMP_PKG"' EXIT
 
 PKG_NAME="lootstream-host"
-PKG_VERSION="1.2.0"
+PKG_VERSION="1.4.0"
 
 chmod 0755 "$TMP_PKG"
 mkdir -p \
@@ -25,6 +25,7 @@ cp "$SCRIPT_DIR/start-lootstream-host.sh" "$TMP_PKG/opt/lootstream-host/"
 cp "$SCRIPT_DIR/web/index.html" "$TMP_PKG/opt/lootstream-host/web/"
 cp "$SCRIPT_DIR/web/styles.css" "$TMP_PKG/opt/lootstream-host/web/"
 cp "$SCRIPT_DIR/web/app.js" "$TMP_PKG/opt/lootstream-host/web/"
+cp "$SCRIPT_DIR/web/d3.v7.min.js" "$TMP_PKG/opt/lootstream-host/web/"
 cp -r "$SCRIPT_DIR/web/emulator" "$TMP_PKG/opt/lootstream-host/web/"
 cp "$SCRIPT_DIR/lootstream-host.svg" "$TMP_PKG/opt/lootstream-host/lootstream-host.svg"
 cp "$SCRIPT_DIR/lootstream-host.png" "$TMP_PKG/opt/lootstream-host/lootstream-host.png"

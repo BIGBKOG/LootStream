@@ -20,6 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LiveTv
@@ -36,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,6 +65,8 @@ import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.WatchStatus
+import com.example.data.remote.DownloadStateStatus
+import com.example.data.remote.DownloadTaskProgress
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
@@ -99,6 +105,9 @@ fun RichMediaCard(
     onToggleFavorite: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
     onOpenRetroArch: ((MediaItem) -> Unit)? = null,
+    downloadProgress: DownloadTaskProgress? = null,
+    onDownloadClick: ((MediaItem) -> Unit)? = null,
+    onCancelDownload: ((MediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -233,6 +242,32 @@ fun RichMediaCard(
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                             )
+                        }
+                    }
+                    if (item.isDownloadedOffline) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xCC064E3B),
+                            border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.75f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DownloadDone,
+                                    contentDescription = s.badgeDownloaded,
+                                    tint = NeonGreen,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = s.badgeDownloaded,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NeonGreen
+                                )
+                            }
                         }
                     }
                 }
@@ -399,6 +434,67 @@ fun RichMediaCard(
                     )
                 }
 
+                if (downloadProgress != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (downloadProgress.status == DownloadStateStatus.QUEUED) {
+                                    s.actionQueued
+                                } else {
+                                    "${s.actionDownloading} ${downloadProgress.percent}%"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NeonGreen
+                            )
+                            if (onCancelDownload != null) {
+                                Text(
+                                    text = s.actionCancelDownload,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFEF4444),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onCancelDownload(item) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (downloadProgress.totalBytes > 0L && downloadProgress.status == DownloadStateStatus.DOWNLOADING) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress.fraction },
+                                color = NeonGreen,
+                                trackColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = NeonGreen,
+                                trackColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
@@ -449,6 +545,43 @@ fun RichMediaCard(
                         }
                     }
 
+                    if (onDownloadClick != null && item.supportsDownload) {
+                        IconButton(
+                            onClick = {
+                                when {
+                                    downloadProgress != null && onCancelDownload != null -> onCancelDownload(item)
+                                    else -> onDownloadClick(item)
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (item.isDownloadedOffline) NeonGreen.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .testTag("media_download_btn_${item.id}")
+                        ) {
+                            when {
+                                downloadProgress != null -> Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = s.actionCancelDownload,
+                                    tint = Color(0xFFEF4444)
+                                )
+                                item.isDownloadedOffline -> Icon(
+                                    imageVector = Icons.Default.DownloadDone,
+                                    contentDescription = s.badgeDownloaded,
+                                    tint = NeonGreen
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = s.actionDownloadOffline,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
                     IconButton(
                         onClick = { onToggleWatchlist(item) },
                         modifier = Modifier
@@ -492,8 +625,12 @@ fun CompactMediaCard(
     onCardClick: (MediaItem) -> Unit,
     onPlayClick: (MediaItem) -> Unit,
     onToggleFavorite: (MediaItem) -> Unit,
+    downloadProgress: DownloadTaskProgress? = null,
+    onDownloadClick: ((MediaItem) -> Unit)? = null,
+    onCancelDownload: ((MediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val s = LocalAppStrings.current
     val language = LocalAppLanguage.current
     val sourceColor = sourceAccentColor(item.sourceType)
 
@@ -536,6 +673,24 @@ fun CompactMediaCard(
                         )
                     }
                 }
+                if (item.isDownloadedOffline) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = Color(0xCC064E3B),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DownloadDone,
+                            contentDescription = s.badgeDownloaded,
+                            tint = NeonGreen,
+                            modifier = Modifier
+                                .padding(3.dp)
+                                .size(12.dp)
+                        )
+                    }
+                }
                 if (showResumeBar && item.progressFraction > 0.01f) {
                     LinearProgressIndicator(
                         progress = { item.progressFraction },
@@ -563,7 +718,8 @@ fun CompactMediaCard(
                 val sub = listOfNotNull(
                     item.sourceType.localizedLabel(language),
                     item.codecBadge.takeIf { it.isNotBlank() },
-                    item.formattedDuration.takeIf { showDurationBadge && it.isNotBlank() }
+                    item.formattedDuration.takeIf { showDurationBadge && it.isNotBlank() },
+                    s.badgeDownloaded.takeIf { item.isDownloadedOffline }
                 ).joinToString(" • ")
                 Text(
                     text = sub,
@@ -572,6 +728,37 @@ fun CompactMediaCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (onDownloadClick != null && item.supportsDownload) {
+                IconButton(
+                    onClick = {
+                        when {
+                            downloadProgress != null && onCancelDownload != null -> onCancelDownload(item)
+                            else -> onDownloadClick(item)
+                        }
+                    },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    when {
+                        downloadProgress != null -> CircularProgressIndicator(
+                            progress = { downloadProgress.fraction.coerceAtLeast(0.08f) },
+                            color = NeonGreen,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        item.isDownloadedOffline -> Icon(
+                            imageVector = Icons.Default.DownloadDone,
+                            contentDescription = s.badgeDownloaded,
+                            tint = NeonGreen
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = s.actionDownloadOffline,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             IconButton(

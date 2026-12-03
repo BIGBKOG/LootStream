@@ -21,8 +21,8 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace LootStreamHost
 {
@@ -30,6 +30,17 @@ namespace LootStreamHost
     {
         public string deviceName { get; set; }
         public long pairedAt { get; set; }
+    }
+
+    public class HostProfileInfo
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string maxRating { get; set; }
+        public string avatarColorHex { get; set; }
+        public bool isDefault { get; set; }
+        public long createdAt { get; set; }
+        public long updatedAt { get; set; }
     }
 
     public class MediaMetadataInfo
@@ -43,6 +54,7 @@ namespace LootStreamHost
         public string Overview { get; set; }
         public int? ReleaseYear { get; set; }
         public double? CommunityRating { get; set; }
+        public string ContentRating { get; set; }
         public List<string> Genres { get; set; }
         public List<string> Cast { get; set; }
         public string Director { get; set; }
@@ -54,6 +66,7 @@ namespace LootStreamHost
 
         public MediaMetadataInfo()
         {
+            ContentRating = "";
             Genres = new List<string>();
             Cast = new List<string>();
         }
@@ -70,6 +83,10 @@ namespace LootStreamHost
         public List<PairedDeviceInfo> PairedDevices { get; set; }
         public Dictionary<string, ItemProgress> Progress { get; set; }
         public Dictionary<string, MediaMetadataInfo> MetadataById { get; set; }
+        public List<HostProfileInfo> Profiles { get; set; }
+        public string ActiveProfileId { get; set; }
+        public bool ProfileSetupCompleted { get; set; }
+        public List<WatchEventInfo> WatchEvents { get; set; }
         public bool? AutoCheckUpdates { get; set; }
         public long LastUpdateCheckAt { get; set; }
         public string InstalledUpdateStamp { get; set; }
@@ -94,6 +111,10 @@ namespace LootStreamHost
             PairedDevices = new List<PairedDeviceInfo>();
             Progress = new Dictionary<string, ItemProgress>();
             MetadataById = new Dictionary<string, MediaMetadataInfo>();
+            Profiles = new List<HostProfileInfo>();
+            ActiveProfileId = "";
+            ProfileSetupCompleted = false;
+            WatchEvents = new List<WatchEventInfo>();
             AutoCheckUpdates = true;
             LastUpdateCheckAt = 0;
             InstalledUpdateStamp = "";
@@ -106,6 +127,28 @@ namespace LootStreamHost
             RetroArchPath = "";
             RetroArchCoresDir = "";
             PreferNativeRetroArch = false;
+        }
+    }
+
+    public class WatchEventInfo
+    {
+        public string id { get; set; }
+        public string clientEventId { get; set; }
+        public string profileId { get; set; }
+        public string profileName { get; set; }
+        public string itemId { get; set; }
+        public string title { get; set; }
+        public string mediaType { get; set; }
+        public List<string> genres { get; set; }
+        public long watchedMs { get; set; }
+        public long startedAtMs { get; set; }
+        public long timestampMs { get; set; }
+        public int hourOfDay { get; set; }
+        public int dayOfWeek { get; set; }
+
+        public WatchEventInfo()
+        {
+            genres = new List<string>();
         }
     }
 
@@ -142,6 +185,8 @@ namespace LootStreamHost
     {
         public string InstallDir { get; set; }
         public List<string> InitialFolders { get; set; }
+        public string InitialProfileName { get; set; }
+        public string InitialProfileMaxRating { get; set; }
         public bool CreateShortcuts { get; set; }
         public bool LaunchOnStartup { get; set; }
         public bool ConfigureFirewall { get; set; }
@@ -152,6 +197,8 @@ namespace LootStreamHost
         {
             InstallDir = SelfInstaller.GetSavedOrDefaultInstallDir();
             InitialFolders = SelfInstaller.GetDefaultOrExistingFolders();
+            InitialProfileName = "";
+            InitialProfileMaxRating = "NC-17";
             CreateShortcuts = true;
             LaunchOnStartup = true;
             ConfigureFirewall = true;
@@ -162,7 +209,7 @@ namespace LootStreamHost
 
     public static class SelfInstaller
     {
-        public const string AppVersion = "1.2.0";
+        public const string AppVersion = "1.4.0";
         public const string AppDisplayName = "LootStream Host";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LootStreamHost";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -270,6 +317,8 @@ namespace LootStreamHost
             bool silentMode = false;
             bool relaunchAfterInstall = false;
             int waitPid = 0;
+            string cliProfileName = "";
+            string cliProfileRating = "";
 
             if (args != null)
             {
@@ -285,6 +334,16 @@ namespace LootStreamHost
                     {
                         int parsedPid;
                         if (int.TryParse(args[i + 1], out parsedPid)) waitPid = parsedPid;
+                        i++;
+                    }
+                    else if (string.Equals(arg, "--profile-name", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        cliProfileName = (args[i + 1] ?? "").Trim();
+                        i++;
+                    }
+                    else if (string.Equals(arg, "--profile-rating", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        cliProfileRating = (args[i + 1] ?? "").Trim();
                         i++;
                     }
                 }
@@ -315,6 +374,8 @@ namespace LootStreamHost
                 SetupOptions opts = new SetupOptions();
                 opts.IsSilent = silentMode;
                 opts.LaunchAfterInstall = !silentMode || relaunchAfterInstall;
+                if (!string.IsNullOrEmpty(cliProfileName)) opts.InitialProfileName = cliProfileName;
+                if (!string.IsNullOrEmpty(cliProfileRating)) opts.InitialProfileMaxRating = cliProfileRating;
                 PerformInstall(opts, null);
                 return false;
             }
@@ -336,7 +397,76 @@ namespace LootStreamHost
                 }
             }
 
+            if (!string.IsNullOrEmpty(cliProfileName) || !string.IsNullOrEmpty(cliProfileRating))
+            {
+                SaveInitialProfileToState(cliProfileName, cliProfileRating);
+            }
+
             return true;
+        }
+
+        private static string NormalizeSetupProfileRating(string raw)
+        {
+            string s = (raw ?? "").Trim().ToUpperInvariant().Replace(" ", "").Replace("_", "-");
+            if (s == "G") return "G";
+            if (s == "PG") return "PG";
+            if (s == "PG-13" || s == "PG13") return "PG-13";
+            if (s == "R") return "R";
+            return "NC-17";
+        }
+
+        public static void SaveInitialProfileToState(string profileName, string maxRating)
+        {
+            string cleanName = (profileName ?? "").Trim();
+            if (cleanName.Length > 32) cleanName = cleanName.Substring(0, 32);
+            string normRating = NormalizeSetupProfileRating(maxRating);
+            if (string.IsNullOrEmpty(cleanName) && string.IsNullOrEmpty(maxRating)) return;
+            try
+            {
+                string appData = GetAppDataDir();
+                Directory.CreateDirectory(appData);
+                string statePath = Path.Combine(appData, "state.json");
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                ser.MaxJsonLength = 32 * 1024 * 1024;
+                HostState state = null;
+                if (File.Exists(statePath))
+                {
+                    try { state = ser.Deserialize<HostState>(File.ReadAllText(statePath, Encoding.UTF8)); }
+                    catch { state = null; }
+                }
+                if (state == null) state = new HostState();
+                if (state.Profiles == null) state.Profiles = new List<HostProfileInfo>();
+                long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+                if (state.Profiles.Count == 0)
+                {
+                    string useName = !string.IsNullOrEmpty(cleanName) ? cleanName : "Main";
+                    HostProfileInfo hp = new HostProfileInfo();
+                    hp.id = "main";
+                    hp.name = useName;
+                    hp.maxRating = normRating;
+                    hp.avatarColorHex = "#00E5FF";
+                    hp.isDefault = true;
+                    hp.createdAt = nowMs;
+                    hp.updatedAt = nowMs;
+                    state.Profiles.Add(hp);
+                    state.ActiveProfileId = hp.id;
+                }
+                else
+                {
+                    HostProfileInfo target = state.Profiles[0];
+                    foreach (HostProfileInfo p in state.Profiles)
+                    {
+                        if (p.id == state.ActiveProfileId) { target = p; break; }
+                    }
+                    if (!string.IsNullOrEmpty(cleanName)) target.name = cleanName;
+                    target.maxRating = normRating;
+                    target.updatedAt = nowMs;
+                    state.ActiveProfileId = target.id;
+                }
+                state.ProfileSetupCompleted = true;
+                File.WriteAllText(statePath, ser.Serialize(state), Encoding.UTF8);
+            }
+            catch { }
         }
 
         public static void SaveInitialFoldersToState(List<string> folders)
@@ -414,8 +544,12 @@ namespace LootStreamHost
                     if (!copied && lastCopyErr != null) throw lastCopyErr;
                 }
 
-                report(46, "Saving shared media folders...");
+                report(46, "Saving shared media folders & host profile...");
                 SaveInitialFoldersToState(options.InitialFolders);
+                if (!string.IsNullOrEmpty(options.InitialProfileName) || !string.IsNullOrEmpty(options.InitialProfileMaxRating))
+                {
+                    SaveInitialProfileToState(options.InitialProfileName, options.InitialProfileMaxRating);
+                }
 
                 if (options.CreateShortcuts)
                 {
@@ -797,6 +931,9 @@ namespace LootStreamHost
 
         private TextBox _txtInstallDir;
         private ListBox _lstFolders;
+        private TextBox _txtProfileName;
+        private ComboBox _cmbProfileRating;
+        private CheckBox _chkLimitPg13;
         private CheckBox _chkShortcuts;
         private CheckBox _chkStartup;
         private CheckBox _chkFirewall;
@@ -830,7 +967,7 @@ namespace LootStreamHost
             bool isUpdate = SelfInstaller.IsAlreadyInstalled();
 
             this.Text = "LootStream Host v" + SelfInstaller.AppVersion + " Setup";
-            this.Size = new Size(590, 560);
+            this.Size = new Size(590, 650);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = true;
@@ -989,7 +1126,77 @@ namespace LootStreamHost
             };
             this.Controls.Add(_btnRemoveFolder);
 
-            y += 108;
+            y += 104;
+            Label lblProfileSetup = new Label();
+            lblProfileSetup.Text = "Host Profile (syncs automatically to your Android devices)";
+            lblProfileSetup.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            lblProfileSetup.ForeColor = cyan;
+            lblProfileSetup.BackColor = Color.Transparent;
+            lblProfileSetup.Location = new Point(22, y);
+            lblProfileSetup.AutoSize = true;
+            this.Controls.Add(lblProfileSetup);
+
+            y += 22;
+            Panel profilePanel = new Panel();
+            profilePanel.Location = new Point(22, y);
+            profilePanel.Size = new Size(534, 62);
+            profilePanel.BackColor = surface;
+
+            Label lblProfName = new Label();
+            lblProfName.Text = "Profile Name";
+            lblProfName.ForeColor = textSecondary;
+            lblProfName.Font = new Font("Segoe UI", 8.5f);
+            lblProfName.Location = new Point(12, 6);
+            lblProfName.AutoSize = true;
+
+            _txtProfileName = new TextBox();
+            _txtProfileName.Text = !string.IsNullOrEmpty(Environment.UserName) ? Environment.UserName : "Main";
+            _txtProfileName.Location = new Point(12, 26);
+            _txtProfileName.Size = new Size(216, 26);
+            _txtProfileName.BackColor = surfaceVar;
+            _txtProfileName.ForeColor = textPrimary;
+            _txtProfileName.BorderStyle = BorderStyle.FixedSingle;
+
+            Label lblProfRate = new Label();
+            lblProfRate.Text = "Content Limit";
+            lblProfRate.ForeColor = textSecondary;
+            lblProfRate.Font = new Font("Segoe UI", 8.5f);
+            lblProfRate.Location = new Point(242, 6);
+            lblProfRate.AutoSize = true;
+
+            _cmbProfileRating = new ComboBox();
+            _cmbProfileRating.Location = new Point(242, 25);
+            _cmbProfileRating.Size = new Size(106, 26);
+            _cmbProfileRating.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbProfileRating.BackColor = surfaceVar;
+            _cmbProfileRating.ForeColor = textPrimary;
+            _cmbProfileRating.Items.AddRange(new object[] { "G", "PG", "PG-13", "R", "NC-17" });
+            _cmbProfileRating.SelectedItem = "NC-17";
+
+            _chkLimitPg13 = new CheckBox();
+            _chkLimitPg13.Text = "Limit to PG-13";
+            _chkLimitPg13.Checked = false;
+            _chkLimitPg13.Location = new Point(362, 27);
+            _chkLimitPg13.AutoSize = true;
+            _chkLimitPg13.ForeColor = green;
+            _chkLimitPg13.CheckedChanged += delegate
+            {
+                if (_chkLimitPg13.Checked) _cmbProfileRating.SelectedItem = "PG-13";
+            };
+            _cmbProfileRating.SelectedIndexChanged += delegate
+            {
+                string sel = _cmbProfileRating.SelectedItem != null ? _cmbProfileRating.SelectedItem.ToString() : "NC-17";
+                if (_chkLimitPg13.Checked && sel != "PG-13") _chkLimitPg13.Checked = false;
+            };
+
+            profilePanel.Controls.Add(lblProfName);
+            profilePanel.Controls.Add(_txtProfileName);
+            profilePanel.Controls.Add(lblProfRate);
+            profilePanel.Controls.Add(_cmbProfileRating);
+            profilePanel.Controls.Add(_chkLimitPg13);
+            this.Controls.Add(profilePanel);
+
+            y += 74;
             Panel optsPanel = new Panel();
             optsPanel.Location = new Point(22, y);
             optsPanel.Size = new Size(534, 96);
@@ -1022,7 +1229,7 @@ namespace LootStreamHost
             optsPanel.Controls.Add(_chkFirewall);
             this.Controls.Add(optsPanel);
 
-            y += 110;
+            y += 108;
             _lblProgress = new Label();
             _lblProgress.Text = "Ready - click " + (isUpdate ? "Update & Launch" : "Install & Launch") + " to finish setup in seconds.";
             _lblProgress.Font = new Font("Segoe UI", 9f);
@@ -1114,6 +1321,9 @@ namespace LootStreamHost
         {
             _txtInstallDir.Enabled = enabled;
             _lstFolders.Enabled = enabled;
+            if (_txtProfileName != null) _txtProfileName.Enabled = enabled;
+            if (_cmbProfileRating != null) _cmbProfileRating.Enabled = enabled;
+            if (_chkLimitPg13 != null) _chkLimitPg13.Enabled = enabled;
             _chkShortcuts.Enabled = enabled;
             _chkStartup.Enabled = enabled;
             _chkFirewall.Enabled = enabled;
@@ -1138,6 +1348,10 @@ namespace LootStreamHost
                 string path = item != null ? item.ToString() : "";
                 if (!string.IsNullOrEmpty(path)) opts.InitialFolders.Add(path);
             }
+            opts.InitialProfileName = _txtProfileName != null ? _txtProfileName.Text.Trim() : "";
+            opts.InitialProfileMaxRating = (_chkLimitPg13 != null && _chkLimitPg13.Checked)
+                ? "PG-13"
+                : (_cmbProfileRating != null && _cmbProfileRating.SelectedItem != null ? _cmbProfileRating.SelectedItem.ToString() : "NC-17");
             opts.CreateShortcuts = _chkShortcuts.Checked;
             opts.LaunchOnStartup = _chkStartup.Checked;
             opts.ConfigureFirewall = _chkFirewall.Checked;
@@ -3095,6 +3309,8 @@ namespace LootStreamHost
         private List<MediaEntry> _activePlaylist = new List<MediaEntry>();
         private MediaEntry _currentItem;
         private long _lastProgressPersistMs;
+        private long _lastDesktopWatchSampleUtcMs;
+        private string _activeDesktopWatchSessionId = "";
         private Icon _appIcon;
         private readonly Dictionary<string, Dictionary<string, object>> _metadataCache = new Dictionary<string, Dictionary<string, object>>();
         private readonly Dictionary<string, Dictionary<int, Dictionary<string, object>>> _seasonEpisodesCache = new Dictionary<string, Dictionary<int, Dictionary<string, object>>>();
@@ -3122,6 +3338,7 @@ namespace LootStreamHost
         private string _updateMessage = "Checks BIGBKOG/LootStream GitHub Releases automatically.";
         private string _updateError = "";
 
+        private CyberPillButton _btnProfileTop;
         private CyberPillButton _btnUpdatesTop;
         private Panel _updateBannerHost;
         private Label _lblUpdateBannerTitle;
@@ -3129,6 +3346,10 @@ namespace LootStreamHost
         private Label _lblUpdateCardStatus;
         private CheckBox _chkAutoCheckUpdates;
         private Button _btnInstallUpdateCard;
+        private Label _lblSettingsActiveProfile;
+        private List<CyberPillButton> _settingsRatingBtns = new List<CyberPillButton>();
+        private static readonly string[] ContentRatingLimits = new string[] { "G", "PG", "PG-13", "R", "NC-17" };
+        private static readonly string[] ProfileAvatarPalette = new string[] { "#00E5FF", "#A855F7", "#FF6B6B", "#34D399", "#FBBF24", "#38BDF8", "#F472B6" };
 
         public MainForm()
         {
@@ -3147,6 +3368,9 @@ namespace LootStreamHost
             if (_state.ValidTokens == null) _state.ValidTokens = new List<string>();
             if (_state.Progress == null) _state.Progress = new Dictionary<string, ItemProgress>();
             if (_state.MetadataById == null) _state.MetadataById = new Dictionary<string, MediaMetadataInfo>();
+            if (_state.Profiles == null) _state.Profiles = new List<HostProfileInfo>();
+            if (_state.WatchEvents == null) _state.WatchEvents = new List<WatchEventInfo>();
+            EnsureProfilesInitialized();
 
             if (_state.Folders.Count == 0)
             {
@@ -3161,7 +3385,768 @@ namespace LootStreamHost
             RescanLibrary();
             StartServer();
             SwitchTab(AppTab.Home);
+            RefreshProfileUi();
             TriggerBackgroundUpdateCheck(false, 2000);
+            if (!_state.ProfileSetupCompleted)
+            {
+                this.Shown += delegate
+                {
+                    if (!_state.ProfileSetupCompleted)
+                    {
+                        this.BeginInvoke((System.Action)delegate
+                        {
+                            ShowProfilesDialog(true);
+                        });
+                    }
+                };
+            }
+        }
+
+        private static string NormalizeContentRating(string raw)
+        {
+            string s = (raw ?? "").Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(s) || s == "N/A" || s == "NA" || s == "NONE" || s == "UNRATED" || s == "NOT RATED" || s == "NR" || s == "UNKNOWN")
+            {
+                return "";
+            }
+            string compact = s.Replace(" ", "").Replace("_", "-");
+            if (compact == "G" || compact == "TV-Y" || compact == "TV-Y7" || compact == "TV-Y7-FV" || compact == "TV-G" || compact == "APPROVED" || compact == "PASSED") return "G";
+            if (compact == "PG" || compact == "TV-PG" || compact == "GP" || compact == "M/PG") return "PG";
+            if (compact == "PG-13" || compact == "PG13" || compact == "TV-14" || compact == "TV14") return "PG-13";
+            if (compact == "R" || compact == "TV-MA" || compact == "TVMA" || compact == "M") return "R";
+            if (compact == "NC-17" || compact == "NC17" || compact == "X" || compact == "AO") return "NC-17";
+            return "";
+        }
+
+        private static string NormalizeProfileMaxRating(string raw, string fallback)
+        {
+            string norm = NormalizeContentRating(raw);
+            if (!string.IsNullOrEmpty(norm)) return norm;
+            return !string.IsNullOrEmpty(fallback) ? fallback : "NC-17";
+        }
+
+        private static int GetContentRatingRank(string norm)
+        {
+            if (norm == "G") return 1;
+            if (norm == "PG") return 2;
+            if (norm == "PG-13") return 3;
+            if (norm == "R") return 4;
+            if (norm == "NC-17") return 5;
+            return 0;
+        }
+
+        private static bool IsRatingAllowedForProfile(string itemRating, string maxRating)
+        {
+            string limitNorm = NormalizeProfileMaxRating(maxRating, "NC-17");
+            string itemNorm = NormalizeContentRating(itemRating);
+            if (string.IsNullOrEmpty(itemNorm)) return true;
+            return GetContentRatingRank(itemNorm) <= GetContentRatingRank(limitNorm);
+        }
+
+        private void EnsureProfilesInitialized()
+        {
+            lock (_syncLock)
+            {
+                if (_state.Profiles == null) _state.Profiles = new List<HostProfileInfo>();
+                long nowMs = ToUnixMs(DateTime.UtcNow);
+                if (_state.Profiles.Count == 0)
+                {
+                    HostProfileInfo def = new HostProfileInfo();
+                    def.id = "main";
+                    def.name = "Main";
+                    def.maxRating = "NC-17";
+                    def.avatarColorHex = ProfileAvatarPalette[0];
+                    def.isDefault = true;
+                    def.createdAt = nowMs;
+                    def.updatedAt = nowMs;
+                    _state.Profiles.Add(def);
+                    _state.ActiveProfileId = "main";
+                }
+                else
+                {
+                    bool hasDefault = false;
+                    bool hasActive = false;
+                    foreach (HostProfileInfo p in _state.Profiles)
+                    {
+                        if (string.IsNullOrEmpty(p.id)) p.id = Guid.NewGuid().ToString("N").Substring(0, 8);
+                        if (string.IsNullOrEmpty(p.name)) p.name = "Profile";
+                        p.maxRating = NormalizeProfileMaxRating(p.maxRating, "NC-17");
+                        if (string.IsNullOrEmpty(p.avatarColorHex)) p.avatarColorHex = ProfileAvatarPalette[0];
+                        if (p.isDefault) hasDefault = true;
+                        if (p.id == _state.ActiveProfileId) hasActive = true;
+                    }
+                    if (!hasDefault) _state.Profiles[0].isDefault = true;
+                    if (!hasActive) _state.ActiveProfileId = _state.Profiles[0].id;
+                }
+            }
+        }
+
+        private HostProfileInfo GetActiveProfile()
+        {
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                foreach (HostProfileInfo p in _state.Profiles)
+                {
+                    if (p.id == _state.ActiveProfileId) return p;
+                }
+                return _state.Profiles[0];
+            }
+        }
+
+        private void RecordWatchEvent(
+            string itemId,
+            long watchedDeltaMs,
+            string profileId,
+            string profileName,
+            int hourOfDay,
+            int dayOfWeek,
+            string clientEventId,
+            List<string> explicitGenres,
+            string explicitTitle,
+            string explicitMediaType)
+        {
+            if (watchedDeltaMs <= 0) return;
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                if (_state.WatchEvents == null) _state.WatchEvents = new List<WatchEventInfo>();
+
+                DateTime nowLocal = DateTime.Now;
+                long nowMs = ToUnixMs(DateTime.UtcNow);
+                int effHour = (hourOfDay >= 0 && hourOfDay <= 23) ? hourOfDay : nowLocal.Hour;
+                int effDow = (dayOfWeek >= 0 && dayOfWeek <= 6) ? dayOfWeek : ((int)nowLocal.DayOfWeek);
+
+                string pid = !string.IsNullOrEmpty(profileId) ? profileId.Trim() : "";
+                string pname = !string.IsNullOrEmpty(profileName) ? profileName.Trim() : "";
+                HostProfileInfo matchedProf = null;
+                if (!string.IsNullOrEmpty(pid))
+                {
+                    foreach (HostProfileInfo p in _state.Profiles)
+                    {
+                        if (p.id == pid) { matchedProf = p; break; }
+                    }
+                }
+                if (matchedProf == null)
+                {
+                    foreach (HostProfileInfo p in _state.Profiles)
+                    {
+                        if (p.id == _state.ActiveProfileId) { matchedProf = p; break; }
+                    }
+                    if (matchedProf == null && _state.Profiles.Count > 0) matchedProf = _state.Profiles[0];
+                }
+                if (string.IsNullOrEmpty(pid) && matchedProf != null) pid = matchedProf.id ?? "main";
+                if (string.IsNullOrEmpty(pname) && matchedProf != null) pname = matchedProf.name ?? "Main";
+
+                MediaEntry entry = null;
+                if (!string.IsNullOrEmpty(itemId) && _catalogById.ContainsKey(itemId)) entry = _catalogById[itemId];
+                MediaMetadataInfo meta = null;
+                if (!string.IsNullOrEmpty(itemId) && _state.MetadataById != null && _state.MetadataById.ContainsKey(itemId)) meta = _state.MetadataById[itemId];
+
+                string effTitle = !string.IsNullOrEmpty(explicitTitle)
+                    ? explicitTitle.Trim()
+                    : ((meta != null && !string.IsNullOrEmpty(meta.Title)) ? meta.Title : (entry != null ? (entry.Title ?? "Untitled") : "Untitled"));
+                string effType = !string.IsNullOrEmpty(explicitMediaType)
+                    ? explicitMediaType.Trim()
+                    : ((meta != null && !string.IsNullOrEmpty(meta.MediaType)) ? meta.MediaType : (entry != null ? (entry.MediaType ?? "VIDEO") : "VIDEO"));
+
+                List<string> genresList = new List<string>();
+                if (explicitGenres != null)
+                {
+                    foreach (string g in explicitGenres)
+                    {
+                        if (!string.IsNullOrEmpty(g) && g.Trim().Length > 0) genresList.Add(g.Trim());
+                    }
+                }
+                if (genresList.Count == 0 && meta != null && meta.Genres != null)
+                {
+                    foreach (string g in meta.Genres)
+                    {
+                        if (!string.IsNullOrEmpty(g) && g.Trim().Length > 0) genresList.Add(g.Trim());
+                    }
+                }
+
+                string cleanClientId = !string.IsNullOrEmpty(clientEventId) ? clientEventId.Trim() : "";
+                string dateBucket = nowLocal.ToString("yyyy-MM-dd");
+                string bucketId = !string.IsNullOrEmpty(cleanClientId)
+                    ? cleanClientId
+                    : string.Format("evt_{0}_{1}_{2}_{3}_{4}", pid, itemId, dateBucket, effDow, effHour);
+
+                WatchEventInfo existing = null;
+                for (int i = _state.WatchEvents.Count - 1; i >= 0; i--)
+                {
+                    WatchEventInfo ev = _state.WatchEvents[i];
+                    if (ev == null) continue;
+                    if (!string.IsNullOrEmpty(cleanClientId) && ev.clientEventId == cleanClientId)
+                    {
+                        existing = ev;
+                        break;
+                    }
+                    if (ev.id == bucketId)
+                    {
+                        existing = ev;
+                        break;
+                    }
+                }
+
+                if (existing != null)
+                {
+                    existing.watchedMs += watchedDeltaMs;
+                    existing.timestampMs = nowMs;
+                    existing.hourOfDay = effHour;
+                    existing.dayOfWeek = effDow;
+                    if ((existing.genres == null || existing.genres.Count == 0) && genresList.Count > 0)
+                    {
+                        existing.genres = genresList;
+                    }
+                }
+                else
+                {
+                    WatchEventInfo created = new WatchEventInfo();
+                    created.id = bucketId;
+                    created.clientEventId = cleanClientId;
+                    created.profileId = pid;
+                    created.profileName = pname;
+                    created.itemId = itemId;
+                    created.title = effTitle;
+                    created.mediaType = effType;
+                    created.genres = genresList;
+                    created.watchedMs = watchedDeltaMs;
+                    created.startedAtMs = Math.Max(0L, nowMs - watchedDeltaMs);
+                    created.timestampMs = nowMs;
+                    created.hourOfDay = effHour;
+                    created.dayOfWeek = effDow;
+                    _state.WatchEvents.Add(created);
+                    if (_state.WatchEvents.Count > 4000)
+                    {
+                        _state.WatchEvents.RemoveRange(0, _state.WatchEvents.Count - 4000);
+                    }
+                }
+            }
+        }
+
+        private List<WatchEventInfo> SnapshotWatchEvents()
+        {
+            lock (_syncLock)
+            {
+                if (_state.WatchEvents == null) return new List<WatchEventInfo>();
+                return new List<WatchEventInfo>(_state.WatchEvents);
+            }
+        }
+
+        private static Dictionary<string, object> ProfileToDict(HostProfileInfo p)
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["id"] = p.id ?? "";
+            d["name"] = p.name ?? "Profile";
+            d["maxRating"] = NormalizeProfileMaxRating(p.maxRating, "NC-17");
+            d["avatarColorHex"] = !string.IsNullOrEmpty(p.avatarColorHex) ? p.avatarColorHex : ProfileAvatarPalette[0];
+            d["isDefault"] = p.isDefault;
+            d["createdAt"] = p.createdAt;
+            d["updatedAt"] = p.updatedAt;
+            return d;
+        }
+
+        private List<Dictionary<string, object>> GetProfilesDictListLocked()
+        {
+            EnsureProfilesInitialized();
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            foreach (HostProfileInfo p in _state.Profiles)
+            {
+                list.Add(ProfileToDict(p));
+            }
+            return list;
+        }
+
+        private Dictionary<string, object> BuildProfilesPayload()
+        {
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                Dictionary<string, object> d = new Dictionary<string, object>();
+                d["profiles"] = GetProfilesDictListLocked();
+                d["activeProfileId"] = _state.ActiveProfileId;
+                d["profileSetupCompleted"] = _state.ProfileSetupCompleted;
+                return d;
+            }
+        }
+
+        private void CreateProfile(string name, string maxRating, string avatarColorHex, bool select, out bool ok, out Dictionary<string, object> resp)
+        {
+            string cleanName = (name ?? "").Trim();
+            if (cleanName.Length > 32) cleanName = cleanName.Substring(0, 32);
+            if (string.IsNullOrEmpty(cleanName))
+            {
+                ok = false;
+                resp = new Dictionary<string, object> { { "ok", false }, { "error", "Profile name is required" } };
+                return;
+            }
+            string normRating = NormalizeProfileMaxRating(maxRating, "NC-17");
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                long nowMs = ToUnixMs(DateTime.UtcNow);
+                string slug = Regex.Replace(cleanName.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+                if (string.IsNullOrEmpty(slug)) slug = "profile";
+                if (slug.Length > 16) slug = slug.Substring(0, 16);
+                string pid = slug + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+                string color = !string.IsNullOrEmpty(avatarColorHex) ? avatarColorHex.Trim() : ProfileAvatarPalette[_state.Profiles.Count % ProfileAvatarPalette.Length];
+
+                HostProfileInfo prof = new HostProfileInfo();
+                prof.id = pid;
+                prof.name = cleanName;
+                prof.maxRating = normRating;
+                prof.avatarColorHex = color;
+                prof.isDefault = false;
+                prof.createdAt = nowMs;
+                prof.updatedAt = nowMs;
+                _state.Profiles.Add(prof);
+                if (select) _state.ActiveProfileId = pid;
+                _state.ProfileSetupCompleted = true;
+                SaveState();
+
+                ok = true;
+                resp = new Dictionary<string, object>();
+                resp["ok"] = true;
+                resp["profile"] = ProfileToDict(prof);
+                resp["profiles"] = GetProfilesDictListLocked();
+                resp["activeProfileId"] = _state.ActiveProfileId;
+                resp["profileSetupCompleted"] = _state.ProfileSetupCompleted;
+            }
+            AppendLog("Created profile '" + cleanName + "' (max " + normRating + ")");
+            RunOnUi(delegate { RefreshProfileUi(); RenderActiveTab(); });
+        }
+
+        private void SelectProfile(string profileId, out bool ok, out Dictionary<string, object> resp)
+        {
+            string pid = (profileId ?? "").Trim();
+            string switchedName = "";
+            string switchedRating = "";
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                HostProfileInfo match = null;
+                foreach (HostProfileInfo p in _state.Profiles)
+                {
+                    if (p.id == pid) { match = p; break; }
+                }
+                if (match == null)
+                {
+                    ok = false;
+                    resp = new Dictionary<string, object> { { "ok", false }, { "error", "Profile not found" } };
+                    return;
+                }
+                _state.ActiveProfileId = pid;
+                _state.ProfileSetupCompleted = true;
+                SaveState();
+                switchedName = match.name;
+                switchedRating = match.maxRating;
+                ok = true;
+                resp = new Dictionary<string, object>();
+                resp["ok"] = true;
+                resp["profile"] = ProfileToDict(match);
+                resp["profiles"] = GetProfilesDictListLocked();
+                resp["activeProfileId"] = _state.ActiveProfileId;
+                resp["profileSetupCompleted"] = _state.ProfileSetupCompleted;
+            }
+            AppendLog("Switched active profile to '" + switchedName + "' (max " + switchedRating + ")");
+            RunOnUi(delegate { RefreshProfileUi(); RenderActiveTab(); });
+        }
+
+        private void UpdateProfile(string profileId, string name, string maxRating, string avatarColorHex, bool markComplete, out bool ok, out Dictionary<string, object> resp)
+        {
+            string pid = (profileId ?? "").Trim();
+            string updatedName = "";
+            string updatedRating = "";
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                HostProfileInfo match = null;
+                foreach (HostProfileInfo p in _state.Profiles)
+                {
+                    if (p.id == pid) { match = p; break; }
+                }
+                if (match == null)
+                {
+                    ok = false;
+                    resp = new Dictionary<string, object> { { "ok", false }, { "error", "Profile not found" } };
+                    return;
+                }
+                if (name != null)
+                {
+                    string cleanName = name.Trim();
+                    if (cleanName.Length > 32) cleanName = cleanName.Substring(0, 32);
+                    if (string.IsNullOrEmpty(cleanName))
+                    {
+                        ok = false;
+                        resp = new Dictionary<string, object> { { "ok", false }, { "error", "Profile name cannot be empty" } };
+                        return;
+                    }
+                    match.name = cleanName;
+                }
+                if (maxRating != null)
+                {
+                    match.maxRating = NormalizeProfileMaxRating(maxRating, match.maxRating);
+                }
+                if (!string.IsNullOrEmpty(avatarColorHex))
+                {
+                    match.avatarColorHex = avatarColorHex.Trim();
+                }
+                match.updatedAt = ToUnixMs(DateTime.UtcNow);
+                if (markComplete) _state.ProfileSetupCompleted = true;
+                SaveState();
+                updatedName = match.name;
+                updatedRating = match.maxRating;
+                ok = true;
+                resp = new Dictionary<string, object>();
+                resp["ok"] = true;
+                resp["profile"] = ProfileToDict(match);
+                resp["profiles"] = GetProfilesDictListLocked();
+                resp["activeProfileId"] = _state.ActiveProfileId;
+                resp["profileSetupCompleted"] = _state.ProfileSetupCompleted;
+            }
+            AppendLog("Updated profile '" + updatedName + "' (max " + updatedRating + ")");
+            RunOnUi(delegate { RefreshProfileUi(); RenderActiveTab(); });
+        }
+
+        private void DeleteProfile(string profileId, out bool ok, out Dictionary<string, object> resp)
+        {
+            string pid = (profileId ?? "").Trim();
+            lock (_syncLock)
+            {
+                EnsureProfilesInitialized();
+                if (_state.Profiles.Count <= 1)
+                {
+                    ok = false;
+                    resp = new Dictionary<string, object> { { "ok", false }, { "error", "At least one profile must remain on the host" } };
+                    return;
+                }
+                int idx = -1;
+                for (int i = 0; i < _state.Profiles.Count; i++)
+                {
+                    if (_state.Profiles[i].id == pid) { idx = i; break; }
+                }
+                if (idx < 0)
+                {
+                    ok = false;
+                    resp = new Dictionary<string, object> { { "ok", false }, { "error", "Profile not found" } };
+                    return;
+                }
+                _state.Profiles.RemoveAt(idx);
+                bool hasDef = false;
+                foreach (HostProfileInfo p in _state.Profiles)
+                {
+                    if (p.isDefault) { hasDef = true; break; }
+                }
+                if (!hasDef) _state.Profiles[0].isDefault = true;
+                if (_state.ActiveProfileId == pid) _state.ActiveProfileId = _state.Profiles[0].id;
+                SaveState();
+                ok = true;
+                resp = new Dictionary<string, object>();
+                resp["ok"] = true;
+                resp["profiles"] = GetProfilesDictListLocked();
+                resp["activeProfileId"] = _state.ActiveProfileId;
+                resp["profileSetupCompleted"] = _state.ProfileSetupCompleted;
+            }
+            RunOnUi(delegate { RefreshProfileUi(); RenderActiveTab(); });
+        }
+
+        private static Dictionary<string, string> BuildSeriesRatingMap(List<MediaEntry> catalog, Dictionary<string, MediaMetadataInfo> metaMap)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (catalog == null || metaMap == null) return map;
+            foreach (MediaEntry e in catalog)
+            {
+                string sKey = !string.IsNullOrEmpty(e.SeriesName)
+                    ? e.SeriesName.Trim()
+                    : ((e.MediaType == "SERIES") ? (e.Title ?? "").Trim() : "");
+                if (string.IsNullOrEmpty(sKey) || map.ContainsKey(sKey)) continue;
+                MediaMetadataInfo m = metaMap.ContainsKey(e.Id) ? metaMap[e.Id] : null;
+                if (m != null && !string.IsNullOrEmpty(m.ContentRating))
+                {
+                    string nr = NormalizeContentRating(m.ContentRating);
+                    if (!string.IsNullOrEmpty(nr)) map[sKey] = nr;
+                }
+            }
+            return map;
+        }
+
+        private static string ResolveEffectiveContentRating(MediaEntry e, MediaMetadataInfo meta, Dictionary<string, string> seriesRatingMap)
+        {
+            if (meta != null && !string.IsNullOrEmpty(meta.ContentRating))
+            {
+                string direct = NormalizeContentRating(meta.ContentRating);
+                if (!string.IsNullOrEmpty(direct)) return direct;
+            }
+            if (e != null && seriesRatingMap != null)
+            {
+                string sKey = !string.IsNullOrEmpty(e.SeriesName)
+                    ? e.SeriesName.Trim()
+                    : ((e.MediaType == "SERIES") ? (e.Title ?? "").Trim() : "");
+                if (!string.IsNullOrEmpty(sKey) && seriesRatingMap.ContainsKey(sKey))
+                {
+                    return seriesRatingMap[sKey];
+                }
+            }
+            return "";
+        }
+
+        private void RefreshProfileUi()
+        {
+            RunOnUi(delegate
+            {
+                HostProfileInfo active = GetActiveProfile();
+                string maxR = NormalizeProfileMaxRating(active.maxRating, "NC-17");
+                if (_btnProfileTop != null)
+                {
+                    _btnProfileTop.Text = active.name + " · " + maxR;
+                    _btnProfileTop.ForeColor = maxR == "PG-13" || maxR == "PG" || maxR == "G" ? _green : _cyan;
+                    _btnProfileTop.Invalidate();
+                }
+                if (_lblSettingsActiveProfile != null)
+                {
+                    _lblSettingsActiveProfile.Text = "Active Host Profile: " + active.name + "  |  Current Rating Limit: " + maxR + " (syncs to Android)";
+                }
+                for (int i = 0; i < _settingsRatingBtns.Count; i++)
+                {
+                    CyberPillButton b = _settingsRatingBtns[i];
+                    if (b == null) continue;
+                    string rCode = b.Tag != null ? b.Tag.ToString() : "";
+                    bool sel = (rCode == maxR);
+                    b.BackColor = sel ? _cyan : _surfaceAlt;
+                    b.ForeColor = sel ? _bg : _textPrimary;
+                    b.PillBorderColor = sel ? _cyan : _border;
+                    b.Invalidate();
+                }
+                UpdateSidebarCounts();
+            });
+        }
+
+        private void ShowProfilesDialog(bool isFirstRun)
+        {
+            Form dlg = new Form();
+            dlg.Text = isFirstRun ? "Welcome — Create Your Host Profile" : "Host Profiles & Content Ratings";
+            dlg.Size = new Size(560, 560);
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.BackColor = _bg;
+            dlg.ForeColor = _textPrimary;
+            if (_appIcon != null) try { dlg.Icon = _appIcon; } catch { }
+
+            Label lblTitle = new Label();
+            lblTitle.Text = isFirstRun ? "Set Up Your First Profile" : "Host Profiles (Synced to Android)";
+            lblTitle.Font = new Font("Segoe UI", 14.5f, FontStyle.Bold);
+            lblTitle.ForeColor = _cyan;
+            lblTitle.BackColor = Color.Transparent;
+            lblTitle.Location = new Point(22, 16);
+            lblTitle.Size = new Size(500, 28);
+
+            Label lblSub = new Label();
+            lblSub.Text = "Profiles created here sync down to all paired Android phones. Choose who is watching and set G, PG, PG-13, R, or NC-17 limits.";
+            lblSub.Font = new Font("Segoe UI", 8.8f);
+            lblSub.ForeColor = _textSecondary;
+            lblSub.BackColor = Color.Transparent;
+            lblSub.Location = new Point(22, 46);
+            lblSub.Size = new Size(500, 34);
+
+            FlowLayoutPanel lstPanel = new FlowLayoutPanel();
+            lstPanel.Location = new Point(22, 86);
+            lstPanel.Size = new Size(500, 232);
+            lstPanel.AutoScroll = true;
+            lstPanel.FlowDirection = FlowDirection.TopDown;
+            lstPanel.WrapContents = false;
+            lstPanel.BackColor = _surface;
+            lstPanel.Padding = new Padding(6);
+
+            RoundedPanel addCard = new RoundedPanel();
+            addCard.Location = new Point(22, 328);
+            addCard.Size = new Size(500, 128);
+            addCard.BackColor = _surface;
+            addCard.CornerRadius = 14;
+            addCard.BorderColor = _border;
+
+            Label lblAddHdr = MakeLabel("Add New Profile", 14, 10, _purple);
+            lblAddHdr.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            lblAddHdr.BackColor = Color.Transparent;
+
+            Label lblNewName = MakeLabel("Profile Name", 14, 34, _textSecondary);
+            lblNewName.BackColor = Color.Transparent;
+            TextBox txtNewName = MakeTextBox("", 14, 54, 210, _surfaceAlt, _textPrimary);
+
+            Label lblNewRate = MakeLabel("Max Rating", 238, 34, _textSecondary);
+            lblNewRate.BackColor = Color.Transparent;
+            ComboBox cmbNewRate = new ComboBox();
+            cmbNewRate.Location = new Point(238, 53);
+            cmbNewRate.Size = new Size(98, 24);
+            cmbNewRate.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbNewRate.BackColor = _surfaceAlt;
+            cmbNewRate.ForeColor = _textPrimary;
+            cmbNewRate.Items.AddRange(ContentRatingLimits);
+            cmbNewRate.SelectedItem = "PG-13";
+
+            CyberPillButton btnQuickPg13 = CreatePillButton("Limit PG-13", _surfaceAlt, _green, 102, 28, 14, _green);
+            btnQuickPg13.Location = new Point(348, 51);
+            btnQuickPg13.Click += delegate { cmbNewRate.SelectedItem = "PG-13"; };
+
+            CyberPillButton btnCreateProf = CreatePillButton("+ Create & Switch Profile", _green, _bg, 210, 32, 16, _cyan);
+            btnCreateProf.GradientStartColor = _green;
+            btnCreateProf.GradientEndColor = _cyan;
+            btnCreateProf.Location = new Point(14, 86);
+
+            Label lblErr = new Label();
+            lblErr.Text = "";
+            lblErr.ForeColor = _coral;
+            lblErr.BackColor = Color.Transparent;
+            lblErr.Font = new Font("Segoe UI", 8.5f);
+            lblErr.Location = new Point(236, 92);
+            lblErr.Size = new Size(250, 20);
+
+            System.Action rebuildList = null;
+            rebuildList = delegate
+            {
+                lstPanel.Controls.Clear();
+                Dictionary<string, object> pPayload = BuildProfilesPayload();
+                List<Dictionary<string, object>> profs = pPayload["profiles"] as List<Dictionary<string, object>>;
+                string activeId = Convert.ToString(pPayload["activeProfileId"] ?? "");
+                if (profs == null) return;
+
+                foreach (Dictionary<string, object> pDict in profs)
+                {
+                    string pid = Convert.ToString(pDict["id"] ?? "");
+                    string pname = Convert.ToString(pDict["name"] ?? "Profile");
+                    string pmax = NormalizeProfileMaxRating(Convert.ToString(pDict["maxRating"] ?? "NC-17"), "NC-17");
+                    bool isActive = (pid == activeId);
+
+                    RoundedPanel row = new RoundedPanel();
+                    row.Size = new Size(468, 62);
+                    row.Margin = new Padding(2, 3, 2, 3);
+                    row.BackColor = _surfaceAlt;
+                    row.CornerRadius = 12;
+                    row.BorderColor = isActive ? _cyan : _border;
+
+                    Label rName = new Label();
+                    rName.Text = pname + (isActive ? "  (ACTIVE)" : "");
+                    rName.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+                    rName.ForeColor = isActive ? _cyan : _textPrimary;
+                    rName.BackColor = Color.Transparent;
+                    rName.Location = new Point(12, 8);
+                    rName.Size = new Size(216, 22);
+
+                    ComboBox cmbRowRate = new ComboBox();
+                    cmbRowRate.Location = new Point(12, 32);
+                    cmbRowRate.Size = new Size(92, 22);
+                    cmbRowRate.DropDownStyle = ComboBoxStyle.DropDownList;
+                    cmbRowRate.BackColor = _bg;
+                    cmbRowRate.ForeColor = _textPrimary;
+                    cmbRowRate.Items.AddRange(ContentRatingLimits);
+                    cmbRowRate.SelectedItem = pmax;
+                    cmbRowRate.SelectedIndexChanged += delegate
+                    {
+                        string nextR = cmbRowRate.SelectedItem != null ? cmbRowRate.SelectedItem.ToString() : "NC-17";
+                        bool okUpd;
+                        Dictionary<string, object> respUpd;
+                        UpdateProfile(pid, null, nextR, null, true, out okUpd, out respUpd);
+                        rebuildList();
+                    };
+
+                    CyberPillButton btnRowPg13 = CreatePillButton("PG-13", pmax == "PG-13" ? _green : _bg, pmax == "PG-13" ? _bg : _green, 64, 26, 13, _green);
+                    btnRowPg13.Location = new Point(112, 31);
+                    btnRowPg13.Click += delegate
+                    {
+                        bool okUpd;
+                        Dictionary<string, object> respUpd;
+                        UpdateProfile(pid, null, "PG-13", null, true, out okUpd, out respUpd);
+                        rebuildList();
+                    };
+
+                    CyberPillButton btnRowSwitch = CreatePillButton(isActive ? "Active" : "Switch", isActive ? _cyan : _surface, isActive ? _bg : _textPrimary, 78, 30, 15, _cyan);
+                    btnRowSwitch.Location = new Point(290, 16);
+                    btnRowSwitch.Enabled = !isActive;
+                    btnRowSwitch.Click += delegate
+                    {
+                        bool okSel;
+                        Dictionary<string, object> respSel;
+                        SelectProfile(pid, out okSel, out respSel);
+                        rebuildList();
+                    };
+
+                    CyberPillButton btnRowDel = CreatePillButton("Del", _bg, _coral, 56, 30, 15, _border);
+                    btnRowDel.Location = new Point(376, 16);
+                    btnRowDel.Enabled = profs.Count > 1;
+                    btnRowDel.Click += delegate
+                    {
+                        bool okDel;
+                        Dictionary<string, object> respDel;
+                        DeleteProfile(pid, out okDel, out respDel);
+                        if (!okDel && respDel.ContainsKey("error")) lblErr.Text = Convert.ToString(respDel["error"] ?? "");
+                        rebuildList();
+                    };
+
+                    row.Controls.Add(rName);
+                    row.Controls.Add(cmbRowRate);
+                    row.Controls.Add(btnRowPg13);
+                    row.Controls.Add(btnRowSwitch);
+                    row.Controls.Add(btnRowDel);
+                    lstPanel.Controls.Add(row);
+                }
+            };
+
+            btnCreateProf.Click += delegate
+            {
+                string nm = txtNewName.Text.Trim();
+                string rt = cmbNewRate.SelectedItem != null ? cmbNewRate.SelectedItem.ToString() : "NC-17";
+                bool okCrt;
+                Dictionary<string, object> respCrt;
+                CreateProfile(nm, rt, "", true, out okCrt, out respCrt);
+                if (!okCrt)
+                {
+                    lblErr.Text = respCrt.ContainsKey("error") ? Convert.ToString(respCrt["error"] ?? "") : "Failed to create profile.";
+                    return;
+                }
+                txtNewName.Text = "";
+                lblErr.Text = "";
+                rebuildList();
+            };
+
+            addCard.Controls.Add(lblAddHdr);
+            addCard.Controls.Add(lblNewName);
+            addCard.Controls.Add(txtNewName);
+            addCard.Controls.Add(lblNewRate);
+            addCard.Controls.Add(cmbNewRate);
+            addCard.Controls.Add(btnQuickPg13);
+            addCard.Controls.Add(btnCreateProf);
+            addCard.Controls.Add(lblErr);
+
+            CyberPillButton btnDone = CreatePillButton("Done", _cyan, _bg, 120, 36, 18, _cyan);
+            btnDone.Location = new Point(402, 470);
+            btnDone.Click += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.ProfileSetupCompleted = true;
+                    SaveState();
+                }
+                dlg.Close();
+            };
+
+            dlg.FormClosing += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.ProfileSetupCompleted = true;
+                    SaveState();
+                }
+            };
+
+            rebuildList();
+            dlg.Controls.Add(lblTitle);
+            dlg.Controls.Add(lblSub);
+            dlg.Controls.Add(lstPanel);
+            dlg.Controls.Add(addCard);
+            dlg.Controls.Add(btnDone);
+            dlg.ShowDialog(this);
         }
 
         private static string GenerateSixDigitCode()
@@ -3355,6 +4340,11 @@ namespace LootStreamHost
             rightActions.BackColor = _sidebarBg;
             rightActions.Padding = new Padding(8, 4, 0, 0);
 
+            _btnProfileTop = CreatePillButton("Main · NC-17", _surface, _cyan, 134, 34, 17, _border);
+            _btnProfileTop.Margin = new Padding(0, 0, 8, 0);
+            _btnProfileTop.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _btnProfileTop.Click += delegate { ShowProfilesDialog(false); };
+
             _btnUpdatesTop = CreatePillButton("Updates v" + SelfInstaller.AppVersion, _surface, _cyan, 114, 34, 17, _border);
             _btnUpdatesTop.Margin = new Padding(0, 0, 8, 0);
             _btnUpdatesTop.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
@@ -3413,6 +4403,7 @@ namespace LootStreamHost
             btnQrTop.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
             btnQrTop.Click += delegate { ShowQrLoginDialog(); };
 
+            rightActions.Controls.Add(_btnProfileTop);
             rightActions.Controls.Add(_btnUpdatesTop);
             rightActions.Controls.Add(btnAutoMatchTop);
             rightActions.Controls.Add(btnRescanTop);
@@ -4749,6 +5740,67 @@ namespace LootStreamHost
             retroCard.Controls.Add(_txtRetroArchCoresDir);
             retroCard.Controls.Add(btnSaveRetroArch);
 
+            // Card 7: Host Profiles & Content Rating Limits (G, PG, PG-13, R, NC-17)
+            RoundedPanel profilesCard = new RoundedPanel();
+            profilesCard.Location = new Point(18, 842);
+            profilesCard.Size = new Size(918, 124);
+            profilesCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            profilesCard.BackColor = _surface;
+            profilesCard.CornerRadius = 14;
+            profilesCard.BorderColor = _border;
+
+            _lblSettingsActiveProfile = new Label();
+            _lblSettingsActiveProfile.Text = "Active Host Profile: Main  |  Current Rating Limit: NC-17 (syncs to Android)";
+            _lblSettingsActiveProfile.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            _lblSettingsActiveProfile.ForeColor = _cyan;
+            _lblSettingsActiveProfile.BackColor = Color.Transparent;
+            _lblSettingsActiveProfile.Location = new Point(18, 12);
+            _lblSettingsActiveProfile.Size = new Size(880, 22);
+            _lblSettingsActiveProfile.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            Label lblRateHint = MakeLabel("Set the active profile max rating limit (automatically synced down to paired Android phones):", 18, 38, _textSecondary);
+            lblRateHint.BackColor = Color.Transparent;
+            lblRateHint.Size = new Size(880, 20);
+
+            _settingsRatingBtns.Clear();
+            int rx = 18;
+            foreach (string rCode in ContentRatingLimits)
+            {
+                string capturedCode = rCode;
+                CyberPillButton btnRate = CreatePillButton(capturedCode, _surfaceAlt, _textPrimary, 78, 34, 17, _border);
+                btnRate.Tag = capturedCode;
+                btnRate.Location = new Point(rx, 68);
+                btnRate.Click += delegate
+                {
+                    HostProfileInfo curP = GetActiveProfile();
+                    bool okU;
+                    Dictionary<string, object> rU;
+                    UpdateProfile(curP.id, null, capturedCode, null, true, out okU, out rU);
+                };
+                _settingsRatingBtns.Add(btnRate);
+                profilesCard.Controls.Add(btnRate);
+                rx += 88;
+            }
+
+            CyberPillButton btnLimitPg13Set = CreatePillButton("Limit to PG-13", _tintGreen, _green, 134, 34, 17, _green);
+            btnLimitPg13Set.Location = new Point(rx + 8, 68);
+            btnLimitPg13Set.Click += delegate
+            {
+                HostProfileInfo curP = GetActiveProfile();
+                bool okU;
+                Dictionary<string, object> rU;
+                UpdateProfile(curP.id, null, "PG-13", null, true, out okU, out rU);
+            };
+
+            CyberPillButton btnManageProfilesSet = CreatePillButton("Switch / Add Profiles...", _purple, Color.White, 178, 34, 17, Color.Transparent);
+            btnManageProfilesSet.Location = new Point(rx + 152, 68);
+            btnManageProfilesSet.Click += delegate { ShowProfilesDialog(false); };
+
+            profilesCard.Controls.Add(_lblSettingsActiveProfile);
+            profilesCard.Controls.Add(lblRateHint);
+            profilesCard.Controls.Add(btnLimitPg13Set);
+            profilesCard.Controls.Add(btnManageProfilesSet);
+
             _settingsPage.Controls.Add(lblHdr);
             _settingsPage.Controls.Add(httpsCard);
             _settingsPage.Controls.Add(cfgCard);
@@ -4756,9 +5808,11 @@ namespace LootStreamHost
             _settingsPage.Controls.Add(metaKeysCard);
             _settingsPage.Controls.Add(updatesCard);
             _settingsPage.Controls.Add(retroCard);
+            _settingsPage.Controls.Add(profilesCard);
 
             RefreshUpdateUi();
             RefreshSettingsUi();
+            RefreshProfileUi();
         }
 
         private void RefreshSettingsUi()
@@ -4955,13 +6009,18 @@ namespace LootStreamHost
             int tv = 0;
             int games = 0;
             int music = 0;
+            HostProfileInfo activeProf = GetActiveProfile();
+            string maxR = NormalizeProfileMaxRating(activeProf.maxRating, "NC-17");
             lock (_syncLock)
             {
+                Dictionary<string, string> seriesRatingMap = BuildSeriesRatingMap(_catalog, _state.MetadataById);
                 foreach (MediaEntry e in _catalog)
                 {
                     MediaMetadataInfo m = (_state.MetadataById != null && _state.MetadataById.ContainsKey(e.Id))
                         ? _state.MetadataById[e.Id]
                         : null;
+                    string itemRating = ResolveEffectiveContentRating(e, m, seriesRatingMap);
+                    if (!IsRatingAllowedForProfile(itemRating, maxR)) continue;
                     string mt = (m != null && !string.IsNullOrEmpty(m.MediaType)) ? m.MediaType : e.MediaType;
                     if (mt == "AUDIO") music++;
                     else if (mt == "GAME") games++;
@@ -5000,11 +6059,23 @@ namespace LootStreamHost
             List<MediaEntry> snapshot;
             Dictionary<string, ItemProgress> progSnapshot;
             Dictionary<string, MediaMetadataInfo> metaSnapshot;
+            HostProfileInfo activeProf = GetActiveProfile();
+            string maxR = NormalizeProfileMaxRating(activeProf.maxRating, "NC-17");
             lock (_syncLock)
             {
-                snapshot = new List<MediaEntry>(_catalog);
+                snapshot = new List<MediaEntry>();
                 progSnapshot = new Dictionary<string, ItemProgress>(_state.Progress);
                 metaSnapshot = new Dictionary<string, MediaMetadataInfo>(_state.MetadataById);
+                Dictionary<string, string> seriesRatingMap = BuildSeriesRatingMap(_catalog, metaSnapshot);
+                foreach (MediaEntry e in _catalog)
+                {
+                    MediaMetadataInfo m = metaSnapshot.ContainsKey(e.Id) ? metaSnapshot[e.Id] : null;
+                    string itemRating = ResolveEffectiveContentRating(e, m, seriesRatingMap);
+                    if (IsRatingAllowedForProfile(itemRating, maxR))
+                    {
+                        snapshot.Add(e);
+                    }
+                }
             }
 
             if (_activeTab == AppTab.Home)
@@ -5012,7 +6083,7 @@ namespace LootStreamHost
                 _filterBar.Visible = false;
                 _lblPageHeading.Text = "Home & Studio";
                 _lblPageHeading.ForeColor = _textPrimary;
-                _lblPageSubheading.Text = _catalog.Count + " indexed media items ready to play locally or stream to Android";
+                _lblPageSubheading.Text = snapshot.Count + " indexed media items visible for " + activeProf.name + " (max " + maxR + ")";
                 RenderHomeDashboard(snapshot, progSnapshot, metaSnapshot);
                 _mediaGrid.ResumeLayout();
                 return;
@@ -6244,6 +7315,15 @@ namespace LootStreamHost
             };
             ctx.Items.Add(miPlay);
             ctx.Items.Add(miWeb);
+            if (effType == "MOVIE" || effType == "EPISODE" || effType == "VIDEO")
+            {
+                string foundSubPath;
+                string foundSubLbl;
+                bool hasSub = FindSubtitleForItem(item.Id, item.FilePath, out foundSubPath, out foundSubLbl);
+                ToolStripMenuItem miSub = new ToolStripMenuItem(hasSub ? "Manage Subtitles..." : "Create Subtitles...");
+                miSub.Click += delegate { ShowSubtitleCreatorDialog(item); };
+                ctx.Items.Add(miSub);
+            }
             if (string.Equals(item.MediaType, "GAME", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(item.RomSystem))
             {
                 ToolStripMenuItem miRetroArch = new ToolStripMenuItem("Launch in Native RetroArch");
@@ -6641,6 +7721,8 @@ namespace LootStreamHost
             PersistCurrentPlaybackProgress(false);
 
             _currentItem = item;
+            _activeDesktopWatchSessionId = Guid.NewGuid().ToString("N").Substring(0, 10);
+            _lastDesktopWatchSampleUtcMs = ToUnixMs(DateTime.UtcNow);
             _activePlaylist = playlistContext != null && playlistContext.Count > 0
                 ? new List<MediaEntry>(playlistContext)
                 : new List<MediaEntry> { item };
@@ -6837,6 +7919,8 @@ namespace LootStreamHost
                 _wmpHost.Visible = false;
             }
             _currentItem = null;
+            _activeDesktopWatchSessionId = "";
+            _lastDesktopWatchSampleUtcMs = 0;
             _autoWebFallbackTriggeredForCurrent = false;
             _audioStagePanel.Visible = false;
             _wmpFallbackPanel.Visible = false;
@@ -7068,6 +8152,32 @@ namespace LootStreamHost
                     prog.WatchStatus = "IN_PROGRESS";
                 }
                 prog.LastPlayedAt = ToUnixMs(DateTime.UtcNow);
+                long nowUtcMs = ToUnixMs(DateTime.UtcNow);
+                if ((ps == 3 || markWatched) && _lastDesktopWatchSampleUtcMs > 0)
+                {
+                    long deltaMs = nowUtcMs - _lastDesktopWatchSampleUtcMs;
+                    if (deltaMs > 0 && deltaMs <= 30000)
+                    {
+                        HostProfileInfo activeProf = GetActiveProfile();
+                        DateTime nowLoc = DateTime.Now;
+                        string deskEvtId = !string.IsNullOrEmpty(_activeDesktopWatchSessionId)
+                            ? ("desk_" + _activeDesktopWatchSessionId + "_" + ((int)nowLoc.DayOfWeek) + "_" + nowLoc.Hour)
+                            : "";
+                        RecordWatchEvent(
+                            _currentItem.Id,
+                            deltaMs,
+                            activeProf != null ? activeProf.id : "main",
+                            activeProf != null ? activeProf.name : "Main",
+                            nowLoc.Hour,
+                            (int)nowLoc.DayOfWeek,
+                            deskEvtId,
+                            null,
+                            _currentItem.Title,
+                            _currentItem.MediaType
+                        );
+                    }
+                }
+                _lastDesktopWatchSampleUtcMs = (ps == 3) ? nowUtcMs : 0;
                 SaveState();
             }
         }
@@ -7612,6 +8722,11 @@ namespace LootStreamHost
                     ServeEmbeddedAsset(res, "app.js", "application/javascript; charset=utf-8");
                     return;
                 }
+                if (method == "GET" && path == "/d3.v7.min.js")
+                {
+                    ServeEmbeddedAsset(res, "d3.v7.min.js", "application/javascript; charset=utf-8");
+                    return;
+                }
                 if (method == "GET" && path.StartsWith("/emulator/"))
                 {
                     string emuRel = path.Substring("/emulator/".Length);
@@ -7633,6 +8748,7 @@ namespace LootStreamHost
 
                 if (method == "GET" && path == "/api/info")
                 {
+                    Dictionary<string, object> profPayload = BuildProfilesPayload();
                     Dictionary<string, object> info = new Dictionary<string, object>();
                     lock (_syncLock)
                     {
@@ -7644,7 +8760,96 @@ namespace LootStreamHost
                         info["useHttps"] = _httpsActive;
                         info["itemCount"] = _catalog.Count;
                     }
+                    info["profiles"] = profPayload["profiles"];
+                    info["activeProfileId"] = profPayload["activeProfileId"];
+                    info["profileSetupCompleted"] = profPayload["profileSetupCompleted"];
                     WriteJson(res, 200, info);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/profiles")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    WriteJson(res, 200, BuildProfilesPayload());
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/profiles")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    string pName = payload.ContainsKey("name") && payload["name"] != null ? payload["name"].ToString() : "";
+                    string pMax = payload.ContainsKey("maxRating") && payload["maxRating"] != null ? payload["maxRating"].ToString() : "NC-17";
+                    string pColor = payload.ContainsKey("avatarColorHex") && payload["avatarColorHex"] != null ? payload["avatarColorHex"].ToString() : "";
+                    bool pSel = !payload.ContainsKey("select") || payload["select"] == null || Convert.ToBoolean(payload["select"]);
+                    bool okP;
+                    Dictionary<string, object> respP;
+                    CreateProfile(pName, pMax, pColor, pSel, out okP, out respP);
+                    WriteJson(res, okP ? 200 : 400, respP);
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/profiles/select")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    string pid = payload.ContainsKey("profileId") && payload["profileId"] != null ? payload["profileId"].ToString() : "";
+                    bool okS;
+                    Dictionary<string, object> respS;
+                    SelectProfile(pid, out okS, out respS);
+                    WriteJson(res, okS ? 200 : 404, respS);
+                    return;
+                }
+
+                if (method == "POST" && path.StartsWith("/api/profiles/", StringComparison.Ordinal))
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string restP = path.Substring("/api/profiles/".Length);
+                    int slashP = restP.IndexOf('/');
+                    if (slashP <= 0)
+                    {
+                        WriteJson(res, 404, new Dictionary<string, object> { { "error", "Invalid profile action" } });
+                        return;
+                    }
+                    string profileIdArg = Uri.UnescapeDataString(restP.Substring(0, slashP)).Trim();
+                    string profileAction = restP.Substring(slashP + 1).TrimEnd('/');
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    if (profileAction == "update")
+                    {
+                        string uName = (payload.ContainsKey("name") && payload["name"] != null) ? payload["name"].ToString() : null;
+                        string uRate = (payload.ContainsKey("maxRating") && payload["maxRating"] != null) ? payload["maxRating"].ToString() : null;
+                        string uColor = (payload.ContainsKey("avatarColorHex") && payload["avatarColorHex"] != null) ? payload["avatarColorHex"].ToString() : null;
+                        bool okU;
+                        Dictionary<string, object> respU;
+                        UpdateProfile(profileIdArg, uName, uRate, uColor, true, out okU, out respU);
+                        WriteJson(res, okU ? 200 : 400, respU);
+                        return;
+                    }
+                    if (profileAction == "delete")
+                    {
+                        bool okD;
+                        Dictionary<string, object> respD;
+                        DeleteProfile(profileIdArg, out okD, out respD);
+                        WriteJson(res, okD ? 200 : 400, respD);
+                        return;
+                    }
+                    WriteJson(res, 404, new Dictionary<string, object> { { "error", "Unknown profile action" } });
                     return;
                 }
 
@@ -7712,6 +8917,7 @@ namespace LootStreamHost
                     }
 
                     List<Dictionary<string, object>> itemsOut = BuildPublicItems();
+                    Dictionary<string, object> profPayloadLib = BuildProfilesPayload();
                     string serverId;
                     string serverName;
                     lock (_syncLock)
@@ -7723,9 +8929,31 @@ namespace LootStreamHost
                     Dictionary<string, object> libResp = new Dictionary<string, object>();
                     libResp["serverId"] = serverId;
                     libResp["serverName"] = serverName;
+                    libResp["profiles"] = profPayloadLib["profiles"];
+                    libResp["activeProfileId"] = profPayloadLib["activeProfileId"];
+                    libResp["profileSetupCompleted"] = profPayloadLib["profileSetupCompleted"];
+                    libResp["watchEvents"] = SnapshotWatchEvents();
                     libResp["items"] = itemsOut;
                     WriteJson(res, 200, libResp);
                     AppendLog("Synced library (" + itemsOut.Count + " items)");
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/stats")
+                {
+                    bool isLocalStats = IsLocalLoopback(req);
+                    if (!isLocalStats && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    Dictionary<string, object> profPayloadStats = BuildProfilesPayload();
+                    Dictionary<string, object> statsResp = new Dictionary<string, object>();
+                    statsResp["profiles"] = profPayloadStats["profiles"];
+                    statsResp["activeProfileId"] = profPayloadStats["activeProfileId"];
+                    statsResp["watchEvents"] = SnapshotWatchEvents();
+                    statsResp["items"] = BuildPublicItems();
+                    WriteJson(res, 200, statsResp);
                     return;
                 }
 
@@ -7804,9 +9032,50 @@ namespace LootStreamHost
                     return;
                 }
 
+                if (method == "GET" && path.StartsWith("/api/items/") && path.EndsWith("/subtitles"))
+                {
+                    string rawSubId = path.Substring("/api/items/".Length);
+                    rawSubId = rawSubId.Substring(0, rawSubId.Length - "/subtitles".Length).Trim('/');
+                    string itemId = Uri.UnescapeDataString(rawSubId);
+                    string fmt = (req.QueryString["format"] ?? "vtt").Trim();
+                    bool asJson = (req.QueryString["json"] ?? "0") == "1";
+                    string subContent;
+                    string subMime;
+                    string subLabel;
+                    if (!GetItemSubtitles(itemId, fmt, out subContent, out subMime, out subLabel))
+                    {
+                        if (asJson)
+                        {
+                            WriteJson(res, 200, new Dictionary<string, object> { { "exists", false }, { "content", "" }, { "label", "" } });
+                        }
+                        else
+                        {
+                            res.StatusCode = 404;
+                            res.AddHeader("Access-Control-Allow-Origin", "*");
+                            res.Close();
+                        }
+                        return;
+                    }
+                    if (asJson)
+                    {
+                        WriteJson(res, 200, new Dictionary<string, object> { { "exists", true }, { "content", subContent }, { "label", subLabel } });
+                        return;
+                    }
+                    byte[] subBytes = Encoding.UTF8.GetBytes(subContent);
+                    res.StatusCode = 200;
+                    res.ContentType = subMime;
+                    res.AddHeader("Access-Control-Allow-Origin", "*");
+                    res.AddHeader("Cache-Control", "no-cache");
+                    res.ContentLength64 = subBytes.Length;
+                    res.OutputStream.Write(subBytes, 0, subBytes.Length);
+                    res.OutputStream.Flush();
+                    res.Close();
+                    return;
+                }
+
                 if (method == "POST" && path.StartsWith("/api/items/"))
                 {
-                    bool isLocal = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+                    bool isLocal = IsLocalLoopback(req);
                     if (!isLocal && !IsAuthorized(req))
                     {
                         WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
@@ -7824,6 +9093,28 @@ namespace LootStreamHost
                     string action = rest.Substring(slash + 1).TrimEnd('/');
                     Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
 
+                    if (action == "subtitles/generate")
+                    {
+                        Dictionary<string, object> genRes = GenerateItemSubtitles(itemId);
+                        WriteJson(res, 200, genRes);
+                        return;
+                    }
+                    if (action == "subtitles/save")
+                    {
+                        string content = payload.ContainsKey("content") && payload["content"] != null ? payload["content"].ToString() : "";
+                        string fmt = payload.ContainsKey("format") && payload["format"] != null ? payload["format"].ToString() : "auto";
+                        string lbl = payload.ContainsKey("label") && payload["label"] != null ? payload["label"].ToString() : "";
+                        Dictionary<string, object> saveSubRes = SaveItemSubtitles(itemId, content, fmt, lbl);
+                        bool okSub = saveSubRes.ContainsKey("ok") && Convert.ToBoolean(saveSubRes["ok"]);
+                        WriteJson(res, okSub ? 200 : 400, saveSubRes);
+                        return;
+                    }
+                    if (action == "subtitles/delete")
+                    {
+                        WriteJson(res, 200, DeleteItemSubtitles(itemId));
+                        return;
+                    }
+
                     lock (_syncLock)
                     {
                         ItemProgress prog;
@@ -7838,6 +9129,43 @@ namespace LootStreamHost
                             if (payload.ContainsKey("durationMs")) prog.DurationMs = Convert.ToInt64(payload["durationMs"]);
                             if (payload.ContainsKey("watchStatus") && payload["watchStatus"] != null) prog.WatchStatus = payload["watchStatus"].ToString();
                             prog.LastPlayedAt = ToUnixMs(DateTime.UtcNow);
+
+                            long deltaMs = 0;
+                            if (payload.ContainsKey("watchedDeltaMs") && payload["watchedDeltaMs"] != null)
+                            {
+                                try { deltaMs = Convert.ToInt64(payload["watchedDeltaMs"]); } catch { deltaMs = 0; }
+                            }
+                            if (deltaMs > 0)
+                            {
+                                string reqPid = payload.ContainsKey("profileId") && payload["profileId"] != null ? payload["profileId"].ToString() : "";
+                                string reqPname = payload.ContainsKey("profileName") && payload["profileName"] != null ? payload["profileName"].ToString() : "";
+                                string reqCid = payload.ContainsKey("clientEventId") && payload["clientEventId"] != null ? payload["clientEventId"].ToString() : "";
+                                string reqTitle = payload.ContainsKey("title") && payload["title"] != null ? payload["title"].ToString() : "";
+                                string reqMtype = payload.ContainsKey("mediaType") && payload["mediaType"] != null ? payload["mediaType"].ToString() : "";
+                                int reqHr = -1;
+                                if (payload.ContainsKey("hourOfDay") && payload["hourOfDay"] != null)
+                                {
+                                    try { reqHr = Convert.ToInt32(payload["hourOfDay"]); } catch { reqHr = -1; }
+                                }
+                                int reqDow = -1;
+                                if (payload.ContainsKey("dayOfWeek") && payload["dayOfWeek"] != null)
+                                {
+                                    try { reqDow = Convert.ToInt32(payload["dayOfWeek"]); } catch { reqDow = -1; }
+                                }
+                                List<string> reqGenres = new List<string>();
+                                if (payload.ContainsKey("genres") && payload["genres"] != null)
+                                {
+                                    System.Collections.IEnumerable genreEnum = payload["genres"] as System.Collections.IEnumerable;
+                                    if (genreEnum != null && !(payload["genres"] is string))
+                                    {
+                                        foreach (object gObj in genreEnum)
+                                        {
+                                            if (gObj != null) reqGenres.Add(gObj.ToString());
+                                        }
+                                    }
+                                }
+                                RecordWatchEvent(itemId, deltaMs, reqPid, reqPname, reqHr, reqDow, reqCid, reqGenres, reqTitle, reqMtype);
+                            }
                         }
                         else if (action == "favorite")
                         {
@@ -7974,6 +9302,7 @@ namespace LootStreamHost
                 if (method == "GET" && path == "/api/host/state")
                 {
                     List<Dictionary<string, object>> items = BuildPublicItems();
+                    Dictionary<string, object> profPayloadHost = BuildProfilesPayload();
                     string scheme = GetActiveScheme();
                     List<string> lanUrls = new List<string>();
                     foreach (string ip in GetAllLocalIpv4Addresses())
@@ -8020,6 +9349,10 @@ namespace LootStreamHost
                         stateResp["activityLog"] = new List<string>(_activityLog);
                         stateResp["ffprobeAvailable"] = false;
                         stateResp["updateInfo"] = updSnapshot;
+                        stateResp["profiles"] = profPayloadHost["profiles"];
+                        stateResp["activeProfileId"] = profPayloadHost["activeProfileId"];
+                        stateResp["profileSetupCompleted"] = profPayloadHost["profileSetupCompleted"];
+                        stateResp["watchEvents"] = SnapshotWatchEvents();
                         stateResp["items"] = items;
                     }
                     WriteJson(res, 200, stateResp);
@@ -8442,6 +9775,7 @@ namespace LootStreamHost
                 string serverName = _state.ServerName;
                 Dictionary<string, string> seriesPosterMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, string> seriesOverviewMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> seriesRatingMap = BuildSeriesRatingMap(_catalog, _state.MetadataById);
                 foreach (MediaEntry e in _catalog)
                 {
                     string sKey = !string.IsNullOrEmpty(e.SeriesName)
@@ -8519,6 +9853,7 @@ namespace LootStreamHost
                     d["playbackPositionMs"] = prog != null ? prog.PlaybackPositionMs : 0L;
                     d["releaseYear"] = (meta != null && meta.ReleaseYear.HasValue) ? meta.ReleaseYear : entry.ReleaseYear;
                     d["communityRating"] = (meta != null) ? meta.CommunityRating : null;
+                    d["contentRating"] = ResolveEffectiveContentRating(entry, meta, seriesRatingMap);
                     d["genres"] = (meta != null && meta.Genres != null && meta.Genres.Count > 0)
                         ? meta.Genres.ToArray()
                         : new string[] { entry.Subtitle };
@@ -8531,6 +9866,12 @@ namespace LootStreamHost
                     d["metadataUpdatedAt"] = meta != null ? meta.UpdatedAt : 0L;
                     d["codecBadge"] = entry.CodecBadge;
                     d["romSystem"] = entry.RomSystem ?? "";
+                    string foundSubPath;
+                    string foundSubLbl;
+                    bool hasSub = FindSubtitleForItem(entry.Id, entry.FilePath, out foundSubPath, out foundSubLbl);
+                    d["hasSubtitles"] = hasSub;
+                    d["subtitleUrl"] = hasSub ? ("/api/items/" + Uri.EscapeDataString(entry.Id) + "/subtitles") : "";
+                    d["subtitleLabel"] = hasSub ? foundSubLbl : "";
                     d["seriesName"] = entry.SeriesName;
                     d["seasonNumber"] = entry.SeasonNumber;
                     d["episodeNumber"] = entry.EpisodeNumber;
@@ -9009,6 +10350,565 @@ namespace LootStreamHost
             {
                 return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
             }
+        }
+
+        private string GetSubtitleCacheDir()
+        {
+            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(baseDir))
+            {
+                baseDir = SelfInstaller.GetAppDataDir();
+            }
+            string dir = Path.Combine(Path.Combine(Path.Combine(baseDir, "LootStreamHost"), "Cache"), "Subtitles");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static string SubNormTsVtt(string ts)
+        {
+            string s = (ts ?? "").Trim().Replace(',', '.');
+            string[] parts = s.Split(':');
+            if (parts.Length == 2)
+            {
+                return "00:" + parts[0].PadLeft(2, '0') + ":" + parts[1];
+            }
+            if (parts.Length == 3)
+            {
+                return parts[0].PadLeft(2, '0') + ":" + parts[1].PadLeft(2, '0') + ":" + parts[2];
+            }
+            return s;
+        }
+
+        private static string SubNormTsSrt(string ts)
+        {
+            string s = SubNormTsVtt(ts).Replace('.', ',');
+            int comma = s.IndexOf(',');
+            if (comma < 0) return s + ",000";
+            string head = s.Substring(0, comma);
+            string tail = s.Substring(comma + 1).PadRight(3, '0');
+            if (tail.Length > 3) tail = tail.Substring(0, 3);
+            return head + "," + tail;
+        }
+
+        private static string ConvertSrtToVtt(string rawText)
+        {
+            string norm = (rawText ?? "").TrimStart('\ufeff').Replace("\r\n", "\n").Replace("\r", "\n");
+            string[] lines = norm.Split('\n');
+            StringBuilder sb = new StringBuilder();
+            sb.Append("WEBVTT\n\n");
+            int i = 0;
+            int n = lines.Length;
+            while (i < n)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0) { i++; continue; }
+                int dummyNum;
+                if (int.TryParse(line, out dummyNum) && i + 1 < n && lines[i + 1].Contains("-->"))
+                {
+                    i++;
+                    line = lines[i].Trim();
+                }
+                if (line.Contains("-->"))
+                {
+                    int arrow = line.IndexOf("-->");
+                    string left = line.Substring(0, arrow).Trim();
+                    string right = line.Substring(arrow + 3).Trim();
+                    string startTok = left.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                    string[] rightToks = right.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    string endTok = rightToks.Length > 0 ? rightToks[0] : startTok;
+                    sb.Append(SubNormTsVtt(startTok) + " --> " + SubNormTsVtt(endTok) + "\n");
+                    i++;
+                    while (i < n && lines[i].Trim().Length > 0)
+                    {
+                        sb.Append(lines[i].TrimEnd() + "\n");
+                        i++;
+                    }
+                    sb.Append("\n");
+                }
+                else
+                {
+                    i++;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string ConvertAssToVtt(string rawText)
+        {
+            string norm = (rawText ?? "").Replace("\r\n", "\n").Replace("\r", "\n");
+            StringBuilder sb = new StringBuilder();
+            sb.Append("WEBVTT\n\n");
+            foreach (string rawLine in norm.Split('\n'))
+            {
+                if (!rawLine.StartsWith("Dialogue:")) continue;
+                string body = rawLine.Substring("Dialogue:".Length);
+                string[] cols = body.Split(new char[] { ',' }, 10);
+                if (cols.Length < 10) continue;
+                string start = SubNormTsVtt(cols[1]);
+                string end = SubNormTsVtt(cols[2]);
+                string txt = Regex.Replace(cols[9], @"\{[^}]*\}", "").Replace("\\N", "\n").Replace("\\n", "\n").Trim();
+                if (txt.Length > 0)
+                {
+                    sb.Append(start + " --> " + end + "\n");
+                    sb.Append(txt + "\n\n");
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string ConvertVttToSrt(string vttText)
+        {
+            string norm = (vttText ?? "").TrimStart('\ufeff').Replace("\r\n", "\n").Replace("\r", "\n");
+            string[] lines = norm.Split('\n');
+            StringBuilder sb = new StringBuilder();
+            int idx = 1;
+            int i = 0;
+            int n = lines.Length;
+            while (i < n)
+            {
+                string line = lines[i].Trim();
+                if (line.Contains("-->"))
+                {
+                    int arrow = line.IndexOf("-->");
+                    string left = line.Substring(0, arrow).Trim();
+                    string right = line.Substring(arrow + 3).Trim();
+                    string startTok = left.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                    string[] rightToks = right.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    string endTok = rightToks.Length > 0 ? rightToks[0] : startTok;
+                    i++;
+                    List<string> cues = new List<string>();
+                    while (i < n && lines[i].Trim().Length > 0)
+                    {
+                        cues.Add(Regex.Replace(lines[i].TrimEnd(), @"</?[^>]+>", ""));
+                        i++;
+                    }
+                    if (cues.Count > 0)
+                    {
+                        sb.Append(idx.ToString() + "\n");
+                        sb.Append(SubNormTsSrt(startTok) + " --> " + SubNormTsSrt(endTok) + "\n");
+                        foreach (string c in cues) sb.Append(c + "\n");
+                        sb.Append("\n");
+                        idx++;
+                    }
+                }
+                else
+                {
+                    i++;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static void NormalizeSubtitleContent(string rawContent, string fmtHint, out string vttOut, out string srtOut, out int cueCount)
+        {
+            string cleaned = (rawContent ?? "").TrimStart('\ufeff').Replace("\r\n", "\n").Replace("\r", "\n");
+            string hint = (fmtHint ?? "auto").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(cleaned.Trim()))
+            {
+                vttOut = "WEBVTT\n\n";
+                srtOut = "";
+                cueCount = 0;
+                return;
+            }
+            if (hint == "ass" || (cleaned.Contains("[Script Info]") && cleaned.Contains("Dialogue:")))
+            {
+                vttOut = ConvertAssToVtt(cleaned);
+            }
+            else if (hint == "vtt" || cleaned.TrimStart().ToUpperInvariant().StartsWith("WEBVTT"))
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append("WEBVTT\n\n");
+                bool inBody = false;
+                foreach (string rawLn in cleaned.Split('\n'))
+                {
+                    string st = rawLn.Trim();
+                    if (!inBody)
+                    {
+                        if (st.ToUpperInvariant().StartsWith("WEBVTT")) inBody = true;
+                        continue;
+                    }
+                    if (st.Contains("-->"))
+                    {
+                        int arrow = st.IndexOf("-->");
+                        string left = st.Substring(0, arrow).Trim();
+                        string right = st.Substring(arrow + 3).Trim();
+                        string startTok = left.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                        string[] rightToks = right.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        string endTok = rightToks.Length > 0 ? rightToks[0] : startTok;
+                        sb.Append(SubNormTsVtt(startTok) + " --> " + SubNormTsVtt(endTok) + "\n");
+                    }
+                    else
+                    {
+                        sb.Append(rawLn.TrimEnd() + "\n");
+                    }
+                }
+                vttOut = sb.ToString().TrimEnd() + "\n";
+            }
+            else
+            {
+                vttOut = ConvertSrtToVtt(cleaned);
+            }
+            srtOut = ConvertVttToSrt(vttOut);
+            int cnt = 0;
+            foreach (string ln in vttOut.Split('\n'))
+            {
+                if (ln.Contains("-->")) cnt++;
+            }
+            cueCount = cnt;
+        }
+
+        private bool FindSubtitleForItem(string itemId, string filePath, out string subPath, out string label)
+        {
+            subPath = "";
+            label = "";
+            try
+            {
+                string cacheDir = GetSubtitleCacheDir();
+                string key = SanitizeGameCacheKey(itemId);
+                string vttCache = Path.Combine(cacheDir, key + ".vtt");
+                if (File.Exists(vttCache) && new FileInfo(vttCache).Length > 8)
+                {
+                    subPath = vttCache;
+                    label = "Created Subtitles (VTT)";
+                    return true;
+                }
+                string srtCache = Path.Combine(cacheDir, key + ".srt");
+                if (File.Exists(srtCache) && new FileInfo(srtCache).Length > 8)
+                {
+                    subPath = srtCache;
+                    label = "Created Subtitles (SRT)";
+                    return true;
+                }
+                if (!string.IsNullOrEmpty(filePath))
+                {
+                    string dir = Path.GetDirectoryName(filePath);
+                    string stem = Path.GetFileNameWithoutExtension(filePath);
+                    string[] exts = new string[] { ".vtt", ".srt", ".ass", ".ssa" };
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                    {
+                        foreach (string ext in exts)
+                        {
+                            string cand = Path.Combine(dir, stem + ext);
+                            if (File.Exists(cand) && new FileInfo(cand).Length > 8)
+                            {
+                                subPath = cand;
+                                label = "Sidecar (" + ext.TrimStart('.').ToUpperInvariant() + ")";
+                                return true;
+                            }
+                        }
+                        string prefix = stem.ToLowerInvariant() + ".";
+                        string[] sibs = Directory.GetFiles(dir);
+                        Array.Sort(sibs, StringComparer.OrdinalIgnoreCase);
+                        foreach (string sib in sibs)
+                        {
+                            string nameLow = Path.GetFileName(sib).ToLowerInvariant();
+                            string extLow = Path.GetExtension(sib).ToLowerInvariant();
+                            if (nameLow.StartsWith(prefix) && (extLow == ".vtt" || extLow == ".srt" || extLow == ".ass" || extLow == ".ssa") && new FileInfo(sib).Length > 8)
+                            {
+                                subPath = sib;
+                                label = "Sidecar (" + extLow.TrimStart('.').ToUpperInvariant() + ")";
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private bool GetItemSubtitles(string itemId, string fmt, out string contentOut, out string mimeOut, out string labelOut)
+        {
+            contentOut = "";
+            mimeOut = "text/vtt; charset=utf-8";
+            labelOut = "";
+            MediaEntry entry = null;
+            lock (_syncLock)
+            {
+                if (_catalogById.ContainsKey(itemId)) entry = _catalogById[itemId];
+            }
+            if (entry == null) return false;
+            string subPath;
+            string lbl;
+            if (!FindSubtitleForItem(itemId, entry.FilePath, out subPath, out lbl)) return false;
+            try
+            {
+                string raw = File.ReadAllText(subPath, Encoding.UTF8);
+                string extHint = Path.GetExtension(subPath).TrimStart('.');
+                string vtt;
+                string srt;
+                int cnt;
+                NormalizeSubtitleContent(raw, extHint, out vtt, out srt, out cnt);
+                labelOut = lbl;
+                if (string.Equals(fmt, "srt", StringComparison.OrdinalIgnoreCase))
+                {
+                    contentOut = srt;
+                    mimeOut = "application/x-subrip; charset=utf-8";
+                }
+                else
+                {
+                    contentOut = vtt;
+                    mimeOut = "text/vtt; charset=utf-8";
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private Dictionary<string, object> SaveItemSubtitles(string itemId, string rawContent, string fmt, string label)
+        {
+            MediaEntry entry = null;
+            lock (_syncLock)
+            {
+                if (_catalogById.ContainsKey(itemId)) entry = _catalogById[itemId];
+            }
+            if (entry == null)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Media item not found." } };
+            }
+            string vtt;
+            string srt;
+            int cueCount;
+            NormalizeSubtitleContent(rawContent, fmt, out vtt, out srt, out cueCount);
+            if (cueCount <= 0)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", "No valid subtitle cues found. Add at least one timestamped line." } };
+            }
+            try
+            {
+                string cacheDir = GetSubtitleCacheDir();
+                string key = SanitizeGameCacheKey(itemId);
+                File.WriteAllText(Path.Combine(cacheDir, key + ".vtt"), vtt, Encoding.UTF8);
+                File.WriteAllText(Path.Combine(cacheDir, key + ".srt"), srt, Encoding.UTF8);
+                if (!string.IsNullOrEmpty(entry.FilePath))
+                {
+                    try
+                    {
+                        string dir = Path.GetDirectoryName(entry.FilePath);
+                        string stem = Path.GetFileNameWithoutExtension(entry.FilePath);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                        {
+                            File.WriteAllText(Path.Combine(dir, stem + ".vtt"), vtt, Encoding.UTF8);
+                        }
+                    }
+                    catch { }
+                }
+                AppendLog("Saved " + cueCount + " subtitle cues for " + entry.Title);
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "hasSubtitles", true },
+                    { "subtitleUrl", "/api/items/" + Uri.EscapeDataString(itemId) + "/subtitles" },
+                    { "subtitleLabel", string.IsNullOrEmpty(label) ? "Created Subtitles (VTT)" : label },
+                    { "cueCount", cueCount },
+                    { "vttContent", vtt }
+                };
+            }
+            catch (Exception ex)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
+            }
+        }
+
+        private Dictionary<string, object> DeleteItemSubtitles(string itemId)
+        {
+            bool removed = false;
+            try
+            {
+                string cacheDir = GetSubtitleCacheDir();
+                string key = SanitizeGameCacheKey(itemId);
+                string vtt = Path.Combine(cacheDir, key + ".vtt");
+                string srt = Path.Combine(cacheDir, key + ".srt");
+                if (File.Exists(vtt)) { File.Delete(vtt); removed = true; }
+                if (File.Exists(srt)) { File.Delete(srt); removed = true; }
+            }
+            catch { }
+            return new Dictionary<string, object> { { "ok", true }, { "removed", removed } };
+        }
+
+        private static string FindWindowsExe(string exeName)
+        {
+            try
+            {
+                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (string dir in pathEnv.Split(';'))
+                {
+                    string d = dir.Trim().Trim('"');
+                    if (string.IsNullOrEmpty(d)) continue;
+                    string cand = Path.Combine(d, exeName);
+                    if (File.Exists(cand)) return cand;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static string FormatVttMs(double secVal)
+        {
+            long msTot = Math.Max(0L, (long)Math.Round(secVal * 1000.0));
+            long hh = msTot / 3600000L;
+            long mm = (msTot % 3600000L) / 60000L;
+            long ss = (msTot % 60000L) / 1000L;
+            long ms = msTot % 1000L;
+            return string.Format("{0:00}:{1:00}:{2:00}.{3:000}", hh, mm, ss, ms);
+        }
+
+        private Dictionary<string, object> GenerateItemSubtitles(string itemId)
+        {
+            MediaEntry entry = null;
+            lock (_syncLock)
+            {
+                if (_catalogById.ContainsKey(itemId)) entry = _catalogById[itemId];
+            }
+            if (entry == null || string.IsNullOrEmpty(entry.FilePath) || !File.Exists(entry.FilePath))
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Video file not found on host." } };
+            }
+            string videoPath = entry.FilePath;
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe");
+            string whisperExe = FindWindowsExe("whisper.exe") ?? FindWindowsExe("whisper-ctranslate2.exe");
+            string tmpDir = Path.Combine(Path.GetTempPath(), "LootStreamSubGen_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                // 1. Embedded track extraction with ffmpeg
+                if (!string.IsNullOrEmpty(ffmpegExe))
+                {
+                    try
+                    {
+                        string extVtt = Path.Combine(tmpDir, "extracted.vtt");
+                        ProcessStartInfo psi = new ProcessStartInfo();
+                        psi.FileName = ffmpegExe;
+                        psi.Arguments = "-y -i \"" + videoPath + "\" -map 0:s:0 -f webvtt \"" + extVtt + "\"";
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        using (Process p = Process.Start(psi))
+                        {
+                            if (p != null && p.WaitForExit(90000) && p.ExitCode == 0 && File.Exists(extVtt))
+                            {
+                                string raw = File.ReadAllText(extVtt, Encoding.UTF8);
+                                Dictionary<string, object> saved = SaveItemSubtitles(itemId, raw, "vtt", "Extracted Track (VTT)");
+                                if (saved.ContainsKey("ok") && Convert.ToBoolean(saved["ok"]))
+                                {
+                                    saved["method"] = "embedded_track";
+                                    saved["message"] = "Extracted " + saved["cueCount"] + " embedded subtitle cues.";
+                                    return saved;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                // 2. Whisper CLI if installed
+                if (!string.IsNullOrEmpty(whisperExe))
+                {
+                    try
+                    {
+                        ProcessStartInfo psi = new ProcessStartInfo();
+                        psi.FileName = whisperExe;
+                        psi.Arguments = "\"" + videoPath + "\" --model base --output_format vtt --output_dir \"" + tmpDir + "\"";
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        using (Process p = Process.Start(psi))
+                        {
+                            if (p != null && p.WaitForExit(300000) && p.ExitCode == 0)
+                            {
+                                string[] vtts = Directory.GetFiles(tmpDir, "*.vtt");
+                                if (vtts.Length > 0)
+                                {
+                                    string raw = File.ReadAllText(vtts[0], Encoding.UTF8);
+                                    Dictionary<string, object> saved = SaveItemSubtitles(itemId, raw, "vtt", "Transcribed (Whisper)");
+                                    if (saved.ContainsKey("ok") && Convert.ToBoolean(saved["ok"]))
+                                    {
+                                        saved["method"] = "whisper_cli";
+                                        saved["message"] = "Transcribed " + saved["cueCount"] + " cues with Whisper.";
+                                        return saved;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                // 3. Windows Built-In System.Speech.Recognition on extracted 16kHz PCM WAV (if ffmpeg is available)
+                if (!string.IsNullOrEmpty(ffmpegExe))
+                {
+                    try
+                    {
+                        string wavPath = Path.Combine(tmpDir, "audio16k.wav");
+                        ProcessStartInfo psiWav = new ProcessStartInfo();
+                        psiWav.FileName = ffmpegExe;
+                        psiWav.Arguments = "-y -i \"" + videoPath + "\" -vn -ac 1 -ar 16000 -c:a pcm_s16le -t 300 \"" + wavPath + "\"";
+                        psiWav.UseShellExecute = false;
+                        psiWav.CreateNoWindow = true;
+                        using (Process pWav = Process.Start(psiWav))
+                        {
+                            if (pWav != null && pWav.WaitForExit(90000) && File.Exists(wavPath))
+                            {
+                                Assembly sysSpeech = Assembly.Load("System.Speech, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
+                                Type recType = sysSpeech.GetType("System.Speech.Recognition.SpeechRecognitionEngine");
+                                Type gramType = sysSpeech.GetType("System.Speech.Recognition.DictationGrammar");
+                                if (recType != null && gramType != null)
+                                {
+                                    object engine = Activator.CreateInstance(recType);
+                                    object grammar = Activator.CreateInstance(gramType);
+                                    recType.GetMethod("LoadGrammar").Invoke(engine, new object[] { grammar });
+                                    recType.GetMethod("SetInputToWaveFile", new Type[] { typeof(string) }).Invoke(engine, new object[] { wavPath });
+                                    StringBuilder vttSb = new StringBuilder();
+                                    vttSb.Append("WEBVTT\n\n");
+                                    int cuesFound = 0;
+                                    var recMethod = recType.GetMethod("Recognize", Type.EmptyTypes);
+                                    while (cuesFound < 500)
+                                    {
+                                        object resObj = recMethod.Invoke(engine, null);
+                                        if (resObj == null) break;
+                                        string txt = (resObj.GetType().GetProperty("Text").GetValue(resObj, null) ?? "").ToString().Trim();
+                                        object audioInfo = resObj.GetType().GetProperty("Audio").GetValue(resObj, null);
+                                        if (txt.Length > 0 && audioInfo != null)
+                                        {
+                                            TimeSpan startTs = (TimeSpan)audioInfo.GetType().GetProperty("AudioPosition").GetValue(audioInfo, null);
+                                            TimeSpan durTs = (TimeSpan)audioInfo.GetType().GetProperty("Duration").GetValue(audioInfo, null);
+                                            double stSec = startTs.TotalSeconds;
+                                            double enSec = Math.Max(stSec + 0.8, stSec + durTs.TotalSeconds);
+                                            vttSb.Append(FormatVttMs(stSec) + " --> " + FormatVttMs(enSec) + "\n");
+                                            vttSb.Append(txt + "\n\n");
+                                            cuesFound++;
+                                        }
+                                    }
+                                    IDisposable disp = engine as IDisposable;
+                                    if (disp != null) disp.Dispose();
+                                    if (cuesFound > 0)
+                                    {
+                                        Dictionary<string, object> saved = SaveItemSubtitles(itemId, vttSb.ToString(), "vtt", "Windows Speech (VTT)");
+                                        if (saved.ContainsKey("ok") && Convert.ToBoolean(saved["ok"]))
+                                        {
+                                            saved["method"] = "windows_speech";
+                                            saved["message"] = "Transcribed " + saved["cueCount"] + " cues with Windows Speech Recognition.";
+                                            return saved;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "ok", false },
+                { "hasFfmpeg", !string.IsNullOrEmpty(ffmpegExe) },
+                { "hasWhisper", !string.IsNullOrEmpty(whisperExe) },
+                { "canUseManualEditor", true },
+                { "error", "No embedded subtitle track was found, and Whisper/ffmpeg STT did not produce cues. Import an .SRT/.VTT file or add timestamped cues below." }
+            };
         }
 
         private static void ServeEmbeddedAsset(HttpListenerResponse res, string assetName, string contentType)
@@ -10084,6 +11984,9 @@ namespace LootStreamHost
             outMeta["overview"] = ld.ContainsKey("description") && ld["description"] != null ? DecodeHtmlEntities(ld["description"].ToString().Trim()) : "";
             outMeta["releaseYear"] = yr;
             outMeta["communityRating"] = ratingVal;
+            outMeta["contentRating"] = ld.ContainsKey("contentRating") && ld["contentRating"] != null
+                ? NormalizeContentRating(DecodeHtmlEntities(ld["contentRating"].ToString()))
+                : "";
             outMeta["genres"] = genres;
             outMeta["cast"] = cast;
             outMeta["director"] = dirs.Count > 0 ? dirs[0] : "";
@@ -10418,7 +12321,7 @@ namespace LootStreamHost
             if (primary == null) return secondary;
             if (secondary == null) return primary;
             Dictionary<string, object> merged = new Dictionary<string, object>(primary);
-            string[] keys = new string[] { "posterUrl", "backdropUrl", "overview", "director", "imdbId", "tmdbId", "releaseYear", "communityRating", "title" };
+            string[] keys = new string[] { "posterUrl", "backdropUrl", "overview", "director", "imdbId", "tmdbId", "releaseYear", "communityRating", "contentRating", "title" };
             foreach (string k in keys)
             {
                 bool missing = !merged.ContainsKey(k) || merged[k] == null || string.IsNullOrEmpty(merged[k].ToString().Trim());
@@ -10660,11 +12563,66 @@ namespace LootStreamHost
             return FetchTmdbDetails(apiKey, isSeries ? "tv" : "movie", tmdbId, dataSaver);
         }
 
+        private static string ExtractTmdbContentRating(Dictionary<string, object> details, string kind)
+        {
+            if (details == null) return "";
+            if (kind == "tv")
+            {
+                Dictionary<string, object> crWrap = details.ContainsKey("content_ratings") ? details["content_ratings"] as Dictionary<string, object> : null;
+                System.Collections.ArrayList crList = crWrap != null && crWrap.ContainsKey("results") ? crWrap["results"] as System.Collections.ArrayList : null;
+                if (crList != null)
+                {
+                    string fallbackCert = "";
+                    foreach (object rObj in crList)
+                    {
+                        Dictionary<string, object> rd = rObj as Dictionary<string, object>;
+                        if (rd == null) continue;
+                        string iso = rd.ContainsKey("iso_3166_1") && rd["iso_3166_1"] != null ? rd["iso_3166_1"].ToString().ToUpperInvariant() : "";
+                        string ratingRaw = rd.ContainsKey("rating") && rd["rating"] != null ? rd["rating"].ToString() : "";
+                        string norm = NormalizeContentRating(ratingRaw);
+                        if (string.IsNullOrEmpty(norm)) continue;
+                        if (iso == "US") return norm;
+                        if (string.IsNullOrEmpty(fallbackCert)) fallbackCert = norm;
+                    }
+                    if (!string.IsNullOrEmpty(fallbackCert)) return fallbackCert;
+                }
+            }
+            else
+            {
+                Dictionary<string, object> rdWrap = details.ContainsKey("release_dates") ? details["release_dates"] as Dictionary<string, object> : null;
+                System.Collections.ArrayList rdList = rdWrap != null && rdWrap.ContainsKey("results") ? rdWrap["results"] as System.Collections.ArrayList : null;
+                if (rdList != null)
+                {
+                    string fallbackCert = "";
+                    foreach (object rObj in rdList)
+                    {
+                        Dictionary<string, object> rd = rObj as Dictionary<string, object>;
+                        if (rd == null) continue;
+                        string iso = rd.ContainsKey("iso_3166_1") && rd["iso_3166_1"] != null ? rd["iso_3166_1"].ToString().ToUpperInvariant() : "";
+                        System.Collections.ArrayList rels = rd.ContainsKey("release_dates") ? rd["release_dates"] as System.Collections.ArrayList : null;
+                        if (rels == null) continue;
+                        foreach (object relObj in rels)
+                        {
+                            Dictionary<string, object> relDict = relObj as Dictionary<string, object>;
+                            if (relDict == null) continue;
+                            string cert = relDict.ContainsKey("certification") && relDict["certification"] != null ? relDict["certification"].ToString() : "";
+                            string norm = NormalizeContentRating(cert);
+                            if (string.IsNullOrEmpty(norm)) continue;
+                            if (iso == "US") return norm;
+                            if (string.IsNullOrEmpty(fallbackCert)) fallbackCert = norm;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(fallbackCert)) return fallbackCert;
+                }
+            }
+            return "";
+        }
+
         private Dictionary<string, object> FetchTmdbDetails(string apiKey, string kind, string hitId, bool dataSaver)
         {
             Dictionary<string, object> details = HttpGetJsonSafe(
                 "https://api.themoviedb.org/3/" + kind + "/" + Uri.EscapeDataString(hitId) +
-                "?api_key=" + Uri.EscapeDataString(apiKey) + "&append_to_response=credits,external_ids"
+                "?api_key=" + Uri.EscapeDataString(apiKey) + "&append_to_response=credits,external_ids,release_dates,content_ratings"
             );
             if (details == null || details.Count == 0 || !details.ContainsKey("id")) return null;
 
@@ -10767,6 +12725,7 @@ namespace LootStreamHost
             outMeta["overview"] = details.ContainsKey("overview") && details["overview"] != null ? details["overview"].ToString().Trim() : "";
             outMeta["releaseYear"] = releaseYear;
             outMeta["communityRating"] = rating;
+            outMeta["contentRating"] = ExtractTmdbContentRating(details, kind);
             outMeta["genres"] = genres;
             outMeta["cast"] = cast;
             outMeta["director"] = director;
@@ -10864,6 +12823,7 @@ namespace LootStreamHost
             outMeta["overview"] = CleanOmdbStr(res, "Plot");
             outMeta["releaseYear"] = yr;
             outMeta["communityRating"] = rating;
+            outMeta["contentRating"] = NormalizeContentRating(CleanOmdbStr(res, "Rated"));
             outMeta["genres"] = genres;
             outMeta["cast"] = cast;
             outMeta["director"] = CleanOmdbStr(res, "Director");
@@ -11226,6 +13186,7 @@ namespace LootStreamHost
                 { "overview", m.Overview ?? "" },
                 { "releaseYear", m.ReleaseYear },
                 { "communityRating", m.CommunityRating },
+                { "contentRating", m.ContentRating ?? "" },
                 { "genres", m.Genres ?? new List<string>() },
                 { "cast", m.Cast ?? new List<string>() },
                 { "director", m.Director ?? "" },
@@ -11324,6 +13285,9 @@ namespace LootStreamHost
                 rtVal = Math.Round(rOut, 1);
             }
             next.CommunityRating = rtVal.HasValue ? rtVal : (payload.ContainsKey("communityRating") ? (double?)null : (existing != null ? existing.CommunityRating : null));
+            next.ContentRating = payload.ContainsKey("contentRating")
+                ? NormalizeContentRating(Convert.ToString(payload["contentRating"] ?? ""))
+                : (existing != null ? NormalizeContentRating(existing.ContentRating) : "");
 
             next.Genres = payload.ContainsKey("genres")
                 ? ExtractStringList(payload, "genres")
@@ -11489,6 +13453,7 @@ namespace LootStreamHost
             List<string> chips = new List<string>();
             if (effYear.HasValue) chips.Add(effYear.Value.ToString());
             chips.Add(effType);
+            if (meta != null && !string.IsNullOrEmpty(meta.ContentRating)) chips.Add(meta.ContentRating);
             chips.Add(item.CodecBadge);
             if (effRating.HasValue) chips.Add("IMDb " + string.Format("{0:0.0}", effRating.Value));
             chips.Add(effProvider + (meta != null && meta.IsManualOverride ? " (Manual)" : ""));
@@ -11553,13 +13518,28 @@ namespace LootStreamHost
                 OpenItemInWebTheater(item);
             };
 
-            CyberPillButton btnFix = CreatePillButton("Fix Match / Edit", _surfaceAlt, _cyan, 148, 38, 19, _border);
+            CyberPillButton btnFix = CreatePillButton("Fix Match / Edit", _surfaceAlt, _cyan, 136, 38, 19, _border);
             btnFix.Location = new Point(330, 412);
             btnFix.Click += delegate
             {
                 dlg.Close();
                 ShowFixMetadataDialog(item);
             };
+
+            string dummySubP;
+            string dummySubL;
+            bool hasItemSubs = FindSubtitleForItem(item.Id, item.FilePath, out dummySubP, out dummySubL);
+            CyberPillButton btnSub = null;
+            if (effType == "MOVIE" || effType == "EPISODE" || effType == "VIDEO")
+            {
+                btnSub = CreatePillButton(hasItemSubs ? "Subtitles" : "Create Subtitles", _surfaceAlt, hasItemSubs ? _green : _purple, 136, 38, 19, hasItemSubs ? _green : _purple);
+                btnSub.Location = new Point(474, 412);
+                btnSub.Click += delegate
+                {
+                    dlg.Close();
+                    ShowSubtitleCreatorDialog(item);
+                };
+            }
 
             CyberPillButton btnClose = CreatePillButton("Close", _surfaceAlt, _textPrimary, 108, 38, 19, _border);
             btnClose.Location = new Point(618, 412);
@@ -11575,6 +13555,170 @@ namespace LootStreamHost
             dlg.Controls.Add(btnWatch);
             dlg.Controls.Add(btnWeb);
             dlg.Controls.Add(btnFix);
+            if (btnSub != null) dlg.Controls.Add(btnSub);
+            dlg.Controls.Add(btnClose);
+            dlg.ShowDialog(this);
+        }
+
+        private void ShowSubtitleCreatorDialog(MediaEntry item)
+        {
+            if (item == null) return;
+            Form dlg = new Form();
+            dlg.Text = "Create & Manage Subtitles - " + item.Title;
+            dlg.Size = new Size(780, 610);
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.BackColor = _bg;
+            dlg.ForeColor = _textPrimary;
+            if (_appIcon != null) try { dlg.Icon = _appIcon; } catch { }
+
+            string existContent;
+            string existMime;
+            string existLabel;
+            bool hasExisting = GetItemSubtitles(item.Id, "vtt", out existContent, out existMime, out existLabel);
+
+            Label lblHeader = new Label();
+            lblHeader.Text = hasExisting ? ("Active Subtitles: " + existLabel) : "No Subtitles Found - Create, Auto-Generate, or Import (.SRT / .VTT)";
+            lblHeader.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            lblHeader.ForeColor = hasExisting ? _green : _purple;
+            lblHeader.Location = new Point(20, 14);
+            lblHeader.Size = new Size(730, 24);
+
+            Label lblCueHint = MakeLabel("Add Quick Timestamped Cue (HH:MM:SS or MM:SS):", 20, 46, _textSecondary);
+            TextBox txtStart = MakeTextBox("00:00:00", 20, 68, 92, _surfaceAlt, _textPrimary);
+            TextBox txtEnd = MakeTextBox("00:00:04", 118, 68, 92, _surfaceAlt, _textPrimary);
+            TextBox txtLine = MakeTextBox("", 216, 68, 412, _surfaceAlt, _textPrimary);
+            CyberPillButton btnAddCue = CreatePillButton("+ Add Cue", _cyan, _bg, 114, 28, 14, _cyan);
+            btnAddCue.Location = new Point(636, 65);
+
+            TextBox txtEditor = new TextBox();
+            txtEditor.Location = new Point(20, 108);
+            txtEditor.Size = new Size(730, 378);
+            txtEditor.Multiline = true;
+            txtEditor.ScrollBars = ScrollBars.Both;
+            txtEditor.WordWrap = false;
+            txtEditor.Font = new Font("Consolas", 9.5f);
+            txtEditor.BackColor = _surface;
+            txtEditor.ForeColor = _textPrimary;
+            txtEditor.BorderStyle = BorderStyle.FixedSingle;
+            txtEditor.Text = hasExisting ? existContent.Replace("\n", Environment.NewLine) : ("WEBVTT" + Environment.NewLine + Environment.NewLine);
+
+            Label lblStatus = new Label();
+            lblStatus.Text = "Edit WebVTT/SRT directly, click Auto-Generate, or import an .SRT / .VTT file.";
+            lblStatus.Font = new Font("Segoe UI", 8.5f);
+            lblStatus.ForeColor = _textSecondary;
+            lblStatus.Location = new Point(20, 492);
+            lblStatus.Size = new Size(730, 20);
+
+            btnAddCue.Click += delegate
+            {
+                string lineTxt = (txtLine.Text ?? "").Trim();
+                if (lineTxt.Length == 0) return;
+                string st = SubNormTsVtt(txtStart.Text);
+                string en = SubNormTsVtt(txtEnd.Text);
+                if (!st.Contains(".")) st += ".000";
+                if (!en.Contains(".")) en += ".000";
+                string cur = (txtEditor.Text ?? "").TrimEnd();
+                if (!cur.StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase)) cur = "WEBVTT\r\n\r\n" + cur;
+                txtEditor.Text = cur + Environment.NewLine + Environment.NewLine + st + " --> " + en + Environment.NewLine + lineTxt + Environment.NewLine;
+                txtLine.Text = "";
+                lblStatus.Text = "Added cue at " + st;
+                lblStatus.ForeColor = _cyan;
+            };
+
+            CyberPillButton btnAutoGen = CreatePillButton("Auto-Generate", _purple, _textPrimary, 144, 36, 18, _purple);
+            btnAutoGen.Location = new Point(20, 520);
+            btnAutoGen.Click += delegate
+            {
+                lblStatus.Text = "Inspecting embedded tracks & running speech recognition...";
+                lblStatus.ForeColor = _cyan;
+                btnAutoGen.Enabled = false;
+                Thread t = new Thread(delegate()
+                {
+                    Dictionary<string, object> res = GenerateItemSubtitles(item.Id);
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        btnAutoGen.Enabled = true;
+                        bool ok = res.ContainsKey("ok") && Convert.ToBoolean(res["ok"]);
+                        if (ok)
+                        {
+                            string vttRes = res.ContainsKey("vttContent") && res["vttContent"] != null ? res["vttContent"].ToString() : "";
+                            txtEditor.Text = vttRes.Replace("\n", Environment.NewLine);
+                            lblHeader.Text = "Active Subtitles: " + (res.ContainsKey("subtitleLabel") ? res["subtitleLabel"] : "Generated");
+                            lblHeader.ForeColor = _green;
+                            lblStatus.Text = res.ContainsKey("message") ? res["message"].ToString() : "Subtitles generated!";
+                            lblStatus.ForeColor = _green;
+                            RenderActiveTab();
+                        }
+                        else
+                        {
+                            lblStatus.Text = res.ContainsKey("error") ? res["error"].ToString() : "Auto-generation unavailable.";
+                            lblStatus.ForeColor = _gold;
+                        }
+                    });
+                });
+                t.IsBackground = true;
+                t.Start();
+            };
+
+            CyberPillButton btnImport = CreatePillButton("Import .SRT/.VTT", _surfaceAlt, _textPrimary, 148, 36, 18, _border);
+            btnImport.Location = new Point(172, 520);
+            btnImport.Click += delegate
+            {
+                using (OpenFileDialog ofd = new OpenFileDialog())
+                {
+                    ofd.Filter = "Subtitle Files (*.srt;*.vtt;*.ass;*.txt)|*.srt;*.vtt;*.ass;*.txt|All Files (*.*)|*.*";
+                    if (ofd.ShowDialog(dlg) == DialogResult.OK)
+                    {
+                        string raw = File.ReadAllText(ofd.FileName, Encoding.UTF8);
+                        string vtt;
+                        string srt;
+                        int cnt;
+                        NormalizeSubtitleContent(raw, Path.GetExtension(ofd.FileName).TrimStart('.'), out vtt, out srt, out cnt);
+                        txtEditor.Text = vtt.Replace("\n", Environment.NewLine);
+                        lblStatus.Text = "Loaded " + cnt + " cues from " + Path.GetFileName(ofd.FileName) + ". Click Save Subtitles.";
+                        lblStatus.ForeColor = _cyan;
+                    }
+                }
+            };
+
+            CyberPillButton btnSave = CreatePillButton("Save Subtitles", _green, _bg, 152, 36, 18, _green);
+            btnSave.Location = new Point(482, 520);
+            btnSave.Click += delegate
+            {
+                Dictionary<string, object> saved = SaveItemSubtitles(item.Id, txtEditor.Text, "auto", "Created Subtitles (VTT)");
+                bool ok = saved.ContainsKey("ok") && Convert.ToBoolean(saved["ok"]);
+                if (ok)
+                {
+                    lblStatus.Text = "Saved " + saved["cueCount"] + " cues!";
+                    lblStatus.ForeColor = _green;
+                    RenderActiveTab();
+                    dlg.Close();
+                }
+                else
+                {
+                    lblStatus.Text = saved.ContainsKey("error") ? saved["error"].ToString() : "Save failed.";
+                    lblStatus.ForeColor = _coral;
+                }
+            };
+
+            CyberPillButton btnClose = CreatePillButton("Close", _surfaceAlt, _textPrimary, 108, 36, 18, _border);
+            btnClose.Location = new Point(642, 520);
+            btnClose.Click += delegate { dlg.Close(); };
+
+            dlg.Controls.Add(lblHeader);
+            dlg.Controls.Add(lblCueHint);
+            dlg.Controls.Add(txtStart);
+            dlg.Controls.Add(txtEnd);
+            dlg.Controls.Add(txtLine);
+            dlg.Controls.Add(btnAddCue);
+            dlg.Controls.Add(txtEditor);
+            dlg.Controls.Add(lblStatus);
+            dlg.Controls.Add(btnAutoGen);
+            dlg.Controls.Add(btnImport);
+            dlg.Controls.Add(btnSave);
             dlg.Controls.Add(btnClose);
             dlg.ShowDialog(this);
         }
@@ -11730,7 +13874,19 @@ namespace LootStreamHost
 
             Label mLGen = MakeLabel("Genres (comma-separated):", 254, 128, _textSecondary);
             mLGen.BackColor = _surface;
-            TextBox mTxtGen = MakeTextBox((curMeta != null && curMeta.Genres != null) ? string.Join(", ", curMeta.Genres.ToArray()) : "", 254, 148, 466, _surfaceAlt, _textPrimary);
+            TextBox mTxtGen = MakeTextBox((curMeta != null && curMeta.Genres != null) ? string.Join(", ", curMeta.Genres.ToArray()) : "", 254, 148, 336, _surfaceAlt, _textPrimary);
+
+            Label mLCert = MakeLabel("Content Rating:", 606, 128, _textSecondary);
+            mLCert.BackColor = _surface;
+            ComboBox mCmbCert = new ComboBox();
+            mCmbCert.Location = new Point(606, 147);
+            mCmbCert.Size = new Size(114, 24);
+            mCmbCert.DropDownStyle = ComboBoxStyle.DropDownList;
+            mCmbCert.BackColor = _surfaceAlt;
+            mCmbCert.ForeColor = _textPrimary;
+            mCmbCert.Items.AddRange(new object[] { "Unrated", "G", "PG", "PG-13", "R", "NC-17" });
+            string curCertVal = curMeta != null ? NormalizeContentRating(curMeta.ContentRating) : "";
+            mCmbCert.SelectedItem = (!string.IsNullOrEmpty(curCertVal) && mCmbCert.Items.Contains(curCertVal)) ? curCertVal : "Unrated";
 
             Label mLCast = MakeLabel("Cast (comma-separated):", 18, 184, _textSecondary);
             mLCast.BackColor = _surface;
@@ -11757,6 +13913,8 @@ namespace LootStreamHost
                 p["mediaType"] = mCmbType.SelectedItem != null ? mCmbType.SelectedItem.ToString() : "MOVIE";
                 p["releaseYear"] = mTxtYear.Text.Trim();
                 p["communityRating"] = mTxtRating.Text.Trim();
+                string selCert = mCmbCert.SelectedItem != null ? mCmbCert.SelectedItem.ToString() : "";
+                p["contentRating"] = selCert == "Unrated" ? "" : selCert;
                 p["posterUrl"] = mTxtPoster.Text.Trim();
                 p["backdropUrl"] = mTxtBackdrop.Text.Trim();
                 p["director"] = mTxtDir.Text.Trim();
@@ -11785,6 +13943,8 @@ namespace LootStreamHost
             manualPanel.Controls.Add(mTxtDir);
             manualPanel.Controls.Add(mLGen);
             manualPanel.Controls.Add(mTxtGen);
+            manualPanel.Controls.Add(mLCert);
+            manualPanel.Controls.Add(mCmbCert);
             manualPanel.Controls.Add(mLCast);
             manualPanel.Controls.Add(mTxtCast);
             manualPanel.Controls.Add(mLPlot);

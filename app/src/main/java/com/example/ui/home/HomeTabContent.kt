@@ -25,8 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
@@ -39,11 +42,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -65,6 +71,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
+import com.example.data.model.formatByteSize
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.mediaTypeIcon
 import com.example.ui.components.rememberOptimizedImageRequest
@@ -80,6 +87,7 @@ import java.util.Locale
 fun HomeTabContent(
     continueWatchingItems: List<MediaItem>,
     servers: List<HostServerConfig>,
+    serverOnlineStatus: Map<String, Boolean> = emptyMap(),
     stats: MediaLibraryStats,
     isSyncing: Boolean,
     isAnimationsEnabled: Boolean,
@@ -94,6 +102,9 @@ fun HomeTabContent(
     onImportLocalMedia: () -> Unit,
     onOpenStreamUrlDialog: () -> Unit,
     onSyncAllServers: () -> Unit,
+    isOfflineModeEnabled: Boolean = false,
+    onToggleOfflineMode: () -> Unit = {},
+    onOpenWatchStats: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -121,6 +132,9 @@ fun HomeTabContent(
                     stats = stats,
                     onOpenLibrary = onOpenLibrary,
                     onOpenVault = onOpenVault,
+                    isOfflineModeEnabled = isOfflineModeEnabled,
+                    onToggleOfflineMode = onToggleOfflineMode,
+                    onOpenWatchStats = onOpenWatchStats,
                     enablePressScale = enablePressScale
                 )
             }
@@ -162,6 +176,7 @@ fun HomeTabContent(
             item(key = "home_sources_overview") {
                 HomeSourcesOverviewCard(
                     servers = servers,
+                    serverOnlineStatus = serverOnlineStatus,
                     stats = stats,
                     isSyncing = isSyncing,
                     onOpenHostDialog = onOpenHostDialog,
@@ -179,6 +194,9 @@ private fun HomeQuickStatsStrip(
     stats: MediaLibraryStats,
     onOpenLibrary: () -> Unit,
     onOpenVault: () -> Unit,
+    isOfflineModeEnabled: Boolean = false,
+    onToggleOfflineMode: () -> Unit = {},
+    onOpenWatchStats: () -> Unit = {},
     enablePressScale: Boolean = true
 ) {
     val s = LocalAppStrings.current
@@ -188,91 +206,192 @@ private fun HomeQuickStatsStrip(
             .testTag("home_quick_stats_strip"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+        border = BorderStroke(
+            1.dp,
+            if (isOfflineModeEnabled) NeonGreen.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+        )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val libraryInteraction = remember { MutableInteractionSource() }
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .expressivePressScale(libraryInteraction, enabled = enablePressScale, pressedScale = 0.94f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(interactionSource = libraryInteraction, indication = null, onClick = onOpenLibrary)
-                    .padding(4.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                val libraryInteraction = remember { MutableInteractionSource() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .expressivePressScale(libraryInteraction, enabled = enablePressScale, pressedScale = 0.94f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(interactionSource = libraryInteraction, indication = null, onClick = onOpenLibrary)
+                        .padding(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(NeonCyan.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
+                    }
+                    Column {
+                        Text(
+                            "${stats.totalItems} ${s.statTotalMedia}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "${s.tabLibrary} ➔",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NeonCyan
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(NeonCyan.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
+                        .width(1.dp)
+                        .height(30.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                )
+
+                val vaultInteraction = remember { MutableInteractionSource() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .expressivePressScale(vaultInteraction, enabled = enablePressScale, pressedScale = 0.94f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(interactionSource = vaultInteraction, indication = null, onClick = onOpenVault)
+                        .padding(4.dp)
                 ) {
-                    Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
-                }
-                Column {
-                    Text(
-                        "${stats.totalItems} ${s.statTotalMedia}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        "${s.tabLibrary} ➔",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NeonCyan
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(NeonGreen.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Bookmarks, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(18.dp))
+                    }
+                    Column {
+                        val watchedFormatted = String.format(Locale.US, "%.1fh", stats.watchedDurationHours)
+                        Text(
+                            "$watchedFormatted • ${stats.favoritesCount} ★",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonGreen
+                        )
+                        Text(
+                            "${s.tabVault} ➔",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(30.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            val vaultInteraction = remember { MutableInteractionSource() }
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .expressivePressScale(vaultInteraction, enabled = enablePressScale, pressedScale = 0.94f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(interactionSource = vaultInteraction, indication = null, onClick = onOpenVault)
-                    .padding(4.dp)
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleOfflineMode)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("home_offline_mode_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(NeonGreen.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Bookmarks, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(18.dp))
-                }
-                Column {
-                    val watchedFormatted = String.format(Locale.US, "%.1fh", stats.watchedDurationHours)
-                    Text(
-                        "$watchedFormatted • ${stats.favoritesCount} ★",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NeonGreen
+                    Icon(
+                        imageVector = if (isOfflineModeEnabled) Icons.Default.CloudOff else Icons.Default.DownloadDone,
+                        contentDescription = null,
+                        tint = if (isOfflineModeEnabled) NeonGreen else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        "${s.tabVault} ➔",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column {
+                        Text(
+                            text = s.offlineModeTitle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isOfflineModeEnabled) NeonGreen else MaterialTheme.colorScheme.onSurface
+                        )
+                        val sizePart = formatByteSize(stats.downloadedBytes).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                        Text(
+                            text = "${stats.downloadedCount} ${s.badgeDownloaded}$sizePart",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+                Switch(
+                    checked = isOfflineModeEnabled,
+                    onCheckedChange = { onToggleOfflineMode() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF052E16),
+                        checkedTrackColor = NeonGreen
+                    )
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenWatchStats)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("home_open_watch_stats_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.BarChart,
+                        contentDescription = null,
+                        tint = NeonCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = s.watchStatsTitle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = s.watchStatsSubtitle,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Text(
+                    text = "D3 ➔",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NeonCyan
+                )
             }
         }
     }
@@ -527,6 +646,7 @@ private fun ContinueWatchingCarouselCard(
 @Composable
 private fun HomeSourcesOverviewCard(
     servers: List<HostServerConfig>,
+    serverOnlineStatus: Map<String, Boolean>,
     stats: MediaLibraryStats,
     isSyncing: Boolean,
     onOpenHostDialog: () -> Unit,
@@ -582,6 +702,12 @@ private fun HomeSourcesOverviewCard(
                 )
             } else {
                 servers.forEach { srv ->
+                    val onlineState = serverOnlineStatus[srv.id]
+                    val dotColor = when (onlineState) {
+                        true -> NeonGreen
+                        false -> Color(0xFFEF4444)
+                        null -> MaterialTheme.colorScheme.outline
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -593,15 +719,31 @@ private fun HomeSourcesOverviewCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(srv.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                            Text(
-                                "${srv.hostPlatform} @ ${srv.serverUrl}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
                             )
+                            Column {
+                                Text(srv.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    text = if (onlineState == false) {
+                                        "${s.hostStatusOffline} • ${srv.serverUrl}"
+                                    } else {
+                                        "${srv.hostPlatform} @ ${srv.serverUrl}"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (onlineState == false) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         Text(
                             "${srv.itemCount} items",

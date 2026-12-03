@@ -113,6 +113,7 @@ fun CollectionsFilter.localizedLabel(language: AppLanguage): String = when (lang
         CollectionsFilter.WATCHED -> "Vistos"
         CollectionsFilter.HOST_ONLY -> "Host PC"
         CollectionsFilter.LOCAL_ONLY -> "Local"
+        CollectionsFilter.DOWNLOADED -> "Descargados"
     }
     AppLanguage.FRENCH -> when (this) {
         CollectionsFilter.ALL -> "Tout"
@@ -121,6 +122,7 @@ fun CollectionsFilter.localizedLabel(language: AppLanguage): String = when (lang
         CollectionsFilter.WATCHED -> "Vus"
         CollectionsFilter.HOST_ONLY -> "Hôte PC"
         CollectionsFilter.LOCAL_ONLY -> "Local"
+        CollectionsFilter.DOWNLOADED -> "Hors ligne"
     }
 }
 

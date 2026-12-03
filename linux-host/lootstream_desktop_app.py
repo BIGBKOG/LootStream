@@ -796,6 +796,181 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         radius=16,
     ).pack(side=tk.RIGHT, padx=4)
 
+    def get_active_profile() -> dict:
+        if hasattr(store, "get_active_profile"):
+            return store.get_active_profile()
+        return {"id": "main", "name": "Main", "maxRating": "NC-17"}
+
+    def get_profile_filtered_items() -> List[dict]:
+        all_items = store.get_public_items()
+        prof = get_active_profile()
+        max_r = str(prof.get("maxRating") or "NC-17").upper()
+        ranks = {"G": 1, "PG": 2, "PG-13": 3, "R": 4, "NC-17": 5}
+        lim = ranks.get(max_r, 5)
+        if lim >= 5:
+            return all_items
+
+        def norm_r(raw: object) -> str:
+            s = str(raw or "").strip().upper().replace(" ", "").replace("_", "-")
+            if s in ("G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "APPROVED", "PASSED"):
+                return "G"
+            if s in ("PG", "TV-PG", "GP", "M/PG"):
+                return "PG"
+            if s in ("PG-13", "PG13", "TV-14", "TV14"):
+                return "PG-13"
+            if s in ("R", "TV-MA", "TVMA", "M"):
+                return "R"
+            if s in ("NC-17", "NC17", "X", "AO"):
+                return "NC-17"
+            return ""
+
+        return [
+            it for it in all_items
+            if (not norm_r(it.get("contentRating"))) or ranks.get(norm_r(it.get("contentRating")), 0) <= lim
+        ]
+
+    def update_profile_header_button() -> None:
+        prof = get_active_profile()
+        lim = prof.get("maxRating") or "NC-17"
+        btn_profile_hdr.set_style(
+            text=f"{prof.get('name', 'Main')} ({lim})",
+            border_color=GOLD if lim != "NC-17" else BORDER,
+            fg_color=GOLD if lim != "NC-17" else CYAN,
+        )
+
+    def open_profiles_dialog(first_run: bool = False) -> None:
+        dlg = tk.Toplevel(root)
+        dlg.title("Set Up Computer Profile" if first_run else "Host Profiles & Content Ratings")
+        dlg.geometry("680x540")
+        dlg.minsize(580, 460)
+        dlg.configure(bg=BG)
+        dlg.transient(root)
+
+        hdr_box = tk.Frame(dlg, bg=SURFACE, padx=16, pady=12, highlightthickness=1, highlightbackground=BORDER)
+        hdr_box.pack(fill=tk.X, padx=14, pady=(14, 10))
+        tk.Label(
+            hdr_box,
+            text="Initial Computer Profile Setup" if first_run else "Host Profiles & Content Rating Limits",
+            bg=SURFACE,
+            fg=TEXT,
+            font=("Sans", 13, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            hdr_box,
+            text="Profiles created on this PC sync down to your Android phone. Limit any profile to G, PG, PG-13, R, or NC-17.",
+            bg=SURFACE,
+            fg=MUTED,
+            font=("Sans", 9),
+        ).pack(anchor="w", pady=(3, 0))
+
+        list_frame = tk.Frame(dlg, bg=SURFACE, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 10))
+
+        def rebuild_rows() -> None:
+            for child in list_frame.winfo_children():
+                child.destroy()
+            payload = store.get_profiles_payload() if hasattr(store, "get_profiles_payload") else {"profiles": [], "activeProfileId": "main"}
+            profiles = payload.get("profiles") or []
+            active_id = payload.get("activeProfileId") or ""
+            for p in profiles:
+                pid = p["id"]
+                is_act = pid == active_id
+                cur_lim = p.get("maxRating") or "NC-17"
+                row = tk.Frame(list_frame, bg=SURFACE_TINT_CYAN if is_act else SURFACE_ALT, padx=12, pady=8, highlightthickness=1, highlightbackground=CYAN if is_act else BORDER)
+                row.pack(fill=tk.X, pady=4)
+                left = tk.Frame(row, bg=row["bg"])
+                left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+                tk.Label(
+                    left,
+                    text=f"{p.get('name', 'Profile')}  {'[ACTIVE]  ' if is_act else ''}·  Max {cur_lim}",
+                    bg=row["bg"],
+                    fg=TEXT,
+                    font=("Sans", 10, "bold"),
+                ).pack(anchor="w")
+
+                btns = tk.Frame(row, bg=row["bg"])
+                btns.pack(side=tk.RIGHT)
+                if not is_act:
+                    PillButton(
+                        btns,
+                        text="Switch",
+                        command=lambda target_id=pid: (store.select_profile(target_id), update_profile_header_button(), rebuild_rows(), refresh_current_tab()),
+                        bg_color=CYAN,
+                        fg_color=BG,
+                        parent_bg=row["bg"],
+                        width=76,
+                        height=28,
+                        radius=14,
+                    ).pack(side=tk.LEFT, padx=(0, 6))
+                PillButton(
+                    btns,
+                    text="PG-13",
+                    command=lambda target_id=pid: (store.update_profile(target_id, max_rating="PG-13"), update_profile_header_button(), rebuild_rows(), refresh_current_tab()),
+                    bg_color=GOLD if cur_lim == "PG-13" else SURFACE,
+                    fg_color=BG if cur_lim == "PG-13" else GOLD,
+                    parent_bg=row["bg"],
+                    border_color=GOLD,
+                    width=68,
+                    height=28,
+                    radius=14,
+                ).pack(side=tk.LEFT, padx=(0, 6))
+                lim_var = tk.StringVar(value=cur_lim)
+                om = tk.OptionMenu(
+                    btns,
+                    lim_var,
+                    "G",
+                    "PG",
+                    "PG-13",
+                    "R",
+                    "NC-17",
+                    command=lambda val, target_id=pid: (store.update_profile(target_id, max_rating=val), update_profile_header_button(), rebuild_rows(), refresh_current_tab()),
+                )
+                om.configure(bg=SURFACE, fg=TEXT, highlightthickness=0)
+                om.pack(side=tk.LEFT, padx=(0, 6))
+                if len(profiles) > 1:
+                    PillButton(
+                        btns,
+                        text="Delete",
+                        command=lambda target_id=pid: (store.delete_profile(target_id), update_profile_header_button(), rebuild_rows(), refresh_current_tab()),
+                        bg_color=SURFACE,
+                        fg_color=CORAL,
+                        parent_bg=row["bg"],
+                        border_color=CORAL,
+                        width=68,
+                        height=28,
+                        radius=14,
+                    ).pack(side=tk.LEFT)
+
+        rebuild_rows()
+
+        add_box = tk.Frame(dlg, bg=SURFACE, padx=14, pady=12, highlightthickness=1, highlightbackground=BORDER)
+        add_box.pack(fill=tk.X, padx=14, pady=(0, 14))
+        tk.Label(add_box, text="Add & Sync New Profile", bg=SURFACE, fg=CYAN, font=("Sans", 10, "bold")).pack(anchor="w", pady=(0, 8))
+        add_row = tk.Frame(add_box, bg=SURFACE)
+        add_row.pack(fill=tk.X)
+        new_name = tk.StringVar()
+        new_rating = tk.StringVar(value="PG-13")
+        tk.Label(add_row, text="Name:", bg=SURFACE, fg=MUTED).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Entry(add_row, textvariable=new_name, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=22).pack(side=tk.LEFT, padx=(0, 10), ipady=4)
+        tk.Label(add_row, text="Max Rating:", bg=SURFACE, fg=MUTED).pack(side=tk.LEFT, padx=(0, 6))
+        om_new = tk.OptionMenu(add_row, new_rating, "G", "PG", "PG-13", "R", "NC-17")
+        om_new.configure(bg=SURFACE_ALT, fg=TEXT, highlightthickness=0)
+        om_new.pack(side=tk.LEFT, padx=(0, 10))
+
+        def do_create() -> None:
+            nm = new_name.get().strip()
+            if not nm:
+                messagebox.showinfo("Host Profiles", "Enter a profile name first.")
+                return
+            store.create_profile(nm, max_rating=new_rating.get(), select=True)
+            new_name.set("")
+            update_profile_header_button()
+            rebuild_rows()
+            refresh_current_tab()
+
+        PillButton(add_row, text="+ Create & Switch", command=do_create, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, width=148, height=32, radius=16).pack(side=tk.LEFT)
+        PillButton(add_row, text="Done", command=dlg.destroy, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, width=84, height=32, radius=16).pack(side=tk.RIGHT)
+
     btn_updates_hdr = PillButton(
         header,
         text="Updates",
@@ -809,6 +984,21 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         radius=16,
     )
     btn_updates_hdr.pack(side=tk.RIGHT, padx=4)
+
+    btn_profile_hdr = PillButton(
+        header,
+        text="Main (NC-17)",
+        command=lambda: open_profiles_dialog(False),
+        bg_color=SURFACE_ALT,
+        fg_color=CYAN,
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=136,
+        height=32,
+        radius=16,
+    )
+    btn_profile_hdr.pack(side=tk.RIGHT, padx=4)
+    update_profile_header_button()
 
     # Dismissible GitHub Update Banner Strip
     update_banner_outer = tk.Frame(right_col, bg=BG, padx=20, pady=(10, 0))
@@ -1213,6 +1403,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         ed_year = tk.StringVar(value=str(item.get("releaseYear") or ""))
         ed_rating = tk.StringVar(value=str(item.get("communityRating") if item.get("communityRating") is not None else ""))
         ed_director = tk.StringVar(value=item.get("director") or "")
+        ed_content_rating = tk.StringVar(value=item.get("contentRating") or "")
         ed_genres = tk.StringVar(value=", ".join(item.get("genres") or []))
         ed_cast = tk.StringVar(value=", ".join(item.get("cast") or []))
         is_ep_edit = item.get("mediaType") == "EPISODE"
@@ -1223,18 +1414,22 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         tk.Label(manual_box, text="Year:", bg=SURFACE, fg=MUTED).grid(row=1, column=2, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_year, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=18).grid(row=1, column=3, sticky="ew", padx=4, ipady=3)
 
-        tk.Label(manual_box, text="Rating (0-10):", bg=SURFACE, fg=MUTED).grid(row=2, column=0, sticky="w", pady=3)
+        tk.Label(manual_box, text="IMDb (0-10):", bg=SURFACE, fg=MUTED).grid(row=2, column=0, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_rating, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=32).grid(row=2, column=1, sticky="ew", padx=(4, 14), ipady=3)
         tk.Label(manual_box, text="Director:", bg=SURFACE, fg=MUTED).grid(row=2, column=2, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_director, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=18).grid(row=2, column=3, sticky="ew", padx=4, ipady=3)
 
         tk.Label(manual_box, text="Genres:", bg=SURFACE, fg=MUTED).grid(row=3, column=0, sticky="w", pady=3)
         tk.Entry(manual_box, textvariable=ed_genres, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=32).grid(row=3, column=1, sticky="ew", padx=(4, 14), ipady=3)
-        tk.Label(manual_box, text="Cast:", bg=SURFACE, fg=MUTED).grid(row=3, column=2, sticky="w", pady=3)
-        tk.Entry(manual_box, textvariable=ed_cast, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=18).grid(row=3, column=3, sticky="ew", padx=4, ipady=3)
+        tk.Label(manual_box, text="Content Rating:", bg=SURFACE, fg=MUTED).grid(row=3, column=2, sticky="w", pady=3)
+        om_cr = tk.OptionMenu(manual_box, ed_content_rating, "", "G", "PG", "PG-13", "R", "NC-17")
+        om_cr.configure(bg=SURFACE_ALT, fg=TEXT, highlightthickness=0)
+        om_cr.grid(row=3, column=3, sticky="ew", padx=4)
 
-        tk.Label(manual_box, text=("Episode Pic URL:" if is_ep_edit else "Poster URL:"), bg=SURFACE, fg=MUTED).grid(row=4, column=0, sticky="w", pady=3)
-        tk.Entry(manual_box, textvariable=ed_poster, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT).grid(row=4, column=1, columnspan=3, sticky="ew", padx=4, ipady=3)
+        tk.Label(manual_box, text="Cast:", bg=SURFACE, fg=MUTED).grid(row=4, column=0, sticky="w", pady=3)
+        tk.Entry(manual_box, textvariable=ed_cast, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=32).grid(row=4, column=1, sticky="ew", padx=(4, 14), ipady=3)
+        tk.Label(manual_box, text=("Episode Pic URL:" if is_ep_edit else "Poster URL:"), bg=SURFACE, fg=MUTED).grid(row=4, column=2, sticky="w", pady=3)
+        tk.Entry(manual_box, textvariable=ed_poster, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=18).grid(row=4, column=3, sticky="ew", padx=4, ipady=3)
 
         tk.Label(manual_box, text="Plot Overview:", bg=SURFACE, fg=MUTED).grid(row=5, column=0, sticky="nw", pady=4)
         ed_overview = tk.Text(manual_box, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, height=3, font=("Sans", 9), wrap=tk.WORD)
@@ -1251,6 +1446,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 "title": ed_title.get().strip() or item.get("title"),
                 "releaseYear": int(yr_s) if yr_s.isdigit() else None,
                 "communityRating": float(rat_s) if rat_s else None,
+                "contentRating": ed_content_rating.get().strip(),
                 "director": ed_director.get().strip(),
                 "genres": [x.strip() for x in ed_genres.get().split(",") if x.strip()],
                 "cast": [x.strip() for x in ed_cast.get().split(",") if x.strip()],
@@ -1272,6 +1468,114 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         btn_row.grid(row=6, column=0, columnspan=4, sticky="e", pady=(8, 0))
         PillButton(btn_row, text="Reset to Auto", command=reset_to_auto, bg_color=SURFACE_ALT, fg_color=MUTED, parent_bg=SURFACE, width=124, height=32, radius=16).pack(side=tk.LEFT, padx=(0, 8))
         PillButton(btn_row, text="Save Metadata", command=save_manual_meta, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, width=132, height=32, radius=16).pack(side=tk.LEFT)
+
+    def open_subtitle_creator_dialog(item: dict) -> None:
+        if not item:
+            return
+        dlg = tk.Toplevel(root)
+        dlg.title(f"Create & Manage Subtitles — {item.get('title', '')}")
+        dlg.geometry("780x620")
+        dlg.minsize(680, 520)
+        dlg.configure(bg=BG)
+        dlg.transient(root)
+
+        sub_res = store.get_item_subtitles(item["id"], fmt="vtt")
+        has_subs = sub_res is not None
+        init_txt = sub_res[0] if sub_res else "WEBVTT\n\n"
+        lbl_hdr = tk.Label(
+            dlg,
+            text=(f"Active Subtitles: {sub_res[2]}" if sub_res else "No Subtitles Found — Create, Auto-Generate, or Import (.SRT / .VTT)"),
+            bg=BG,
+            fg=GREEN if has_subs else PURPLE,
+            font=("Sans", 11, "bold"),
+        )
+        lbl_hdr.pack(anchor="w", padx=16, pady=(14, 8))
+
+        cue_bar = tk.Frame(dlg, bg=SURFACE, padx=12, pady=10, highlightthickness=1, highlightbackground=BORDER)
+        cue_bar.pack(fill=tk.X, padx=16, pady=(0, 10))
+        var_st = tk.StringVar(value="00:00:00.000")
+        var_en = tk.StringVar(value="00:00:04.000")
+        var_line = tk.StringVar(value="")
+        tk.Label(cue_bar, text="Start:", bg=SURFACE, fg=MUTED).pack(side=tk.LEFT)
+        tk.Entry(cue_bar, textvariable=var_st, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=13).pack(side=tk.LEFT, padx=(4, 10), ipady=4)
+        tk.Label(cue_bar, text="End:", bg=SURFACE, fg=MUTED).pack(side=tk.LEFT)
+        tk.Entry(cue_bar, textvariable=var_en, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT, width=13).pack(side=tk.LEFT, padx=(4, 10), ipady=4)
+        tk.Entry(cue_bar, textvariable=var_line, bg=SURFACE_ALT, fg=TEXT, relief=tk.FLAT).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10), ipady=4)
+
+        txt_ed = tk.Text(dlg, bg=SURFACE, fg=TEXT, insertbackground=CYAN, relief=tk.FLAT, font=("Monospace", 10), padx=12, pady=10)
+        txt_ed.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 8))
+        txt_ed.insert("1.0", init_txt)
+
+        lbl_status = tk.Label(dlg, text="Edit WebVTT/SRT cues, Auto-Generate, or import an .SRT / .VTT file.", bg=BG, fg=MUTED, font=("Sans", 9))
+        lbl_status.pack(anchor="w", padx=16, pady=(0, 8))
+
+        def add_cue() -> None:
+            line = var_line.get().strip()
+            if not line:
+                return
+            st = var_st.get().strip() or "00:00:00.000"
+            en = var_en.get().strip() or "00:00:04.000"
+            cur = txt_ed.get("1.0", tk.END).rstrip()
+            if not cur.upper().startswith("WEBVTT"):
+                cur = "WEBVTT\n\n" + cur
+            txt_ed.delete("1.0", tk.END)
+            txt_ed.insert("1.0", f"{cur}\n\n{st} --> {en}\n{line}\n")
+            var_line.set("")
+            lbl_status.configure(text=f"Added cue at {st}", fg=CYAN)
+
+        PillButton(cue_bar, text="+ Add Cue", command=add_cue, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, width=96, height=30, radius=15).pack(side=tk.RIGHT)
+
+        def auto_gen() -> None:
+            lbl_status.configure(text="Inspecting embedded subtitle tracks & speech-to-text...", fg=CYAN)
+
+            def worker() -> None:
+                ok, res = store.generate_item_subtitles(item["id"])
+
+                def finish() -> None:
+                    if ok and res.get("vttContent"):
+                        txt_ed.delete("1.0", tk.END)
+                        txt_ed.insert("1.0", res["vttContent"])
+                        lbl_hdr.configure(text=f"Active Subtitles: {res.get('subtitleLabel', 'Generated')}", fg=GREEN)
+                        lbl_status.configure(text=res.get("message") or "Generated subtitles!", fg=GREEN)
+                        refresh_current_tab()
+                    else:
+                        lbl_status.configure(text=res.get("error") or "Auto-generation unavailable.", fg=GOLD)
+
+                root.after(0, finish)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def import_file() -> None:
+            from tkinter import filedialog
+            picked = filedialog.askopenfilename(
+                parent=dlg,
+                title="Import .SRT or .VTT Subtitles",
+                filetypes=[("Subtitle Files", "*.srt *.vtt *.ass *.ssa *.txt"), ("All Files", "*.*")],
+            )
+            if not picked:
+                return
+            try:
+                raw = Path(picked).read_text(encoding="utf-8", errors="replace")
+                txt_ed.delete("1.0", tk.END)
+                txt_ed.insert("1.0", raw)
+                lbl_status.configure(text=f"Loaded {Path(picked).name}. Click Save Subtitles.", fg=CYAN)
+            except Exception as exc:
+                lbl_status.configure(text=f"Import failed: {exc}", fg=GOLD)
+
+        def save_subs() -> None:
+            ok, res = store.save_item_subtitles(item["id"], txt_ed.get("1.0", tk.END), fmt="auto", label="Created Subtitles (VTT)")
+            if ok:
+                refresh_current_tab()
+                dlg.destroy()
+            else:
+                lbl_status.configure(text=res.get("error") or "Failed to save subtitles.", fg=GOLD)
+
+        foot = tk.Frame(dlg, bg=BG)
+        foot.pack(fill=tk.X, padx=16, pady=(0, 14))
+        PillButton(foot, text="Auto-Generate", command=auto_gen, bg_color=PURPLE, fg_color=TEXT, parent_bg=BG, width=132, height=34, radius=17).pack(side=tk.LEFT, padx=(0, 8))
+        PillButton(foot, text="Import .SRT/.VTT", command=import_file, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=BG, border_color=BORDER, width=136, height=34, radius=17).pack(side=tk.LEFT)
+        PillButton(foot, text="Close", command=dlg.destroy, bg_color=SURFACE_ALT, fg_color=MUTED, parent_bg=BG, border_color=BORDER, width=88, height=34, radius=17).pack(side=tk.RIGHT, padx=(8, 0))
+        PillButton(foot, text="Save Subtitles", command=save_subs, bg_color=GREEN, fg_color=BG, parent_bg=BG, width=134, height=34, radius=17).pack(side=tk.RIGHT)
 
     def draw_cinema_card_canvas(
         parent,
@@ -1478,7 +1782,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         ).pack(side=tk.LEFT)
 
         sub_btn_row2 = tk.Frame(prev_actions, bg=SURFACE)
-        sub_btn_row2.pack(fill=tk.X)
+        sub_btn_row2.pack(fill=tk.X, pady=(0, 6))
         PillButton(
             sub_btn_row2,
             text="Favorite",
@@ -1518,6 +1822,20 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             height=30,
             radius=15,
         ).pack(side=tk.LEFT)
+
+        btn_subs_insp = PillButton(
+            prev_actions,
+            text="Create / Manage Subtitles",
+            command=lambda: get_selected() and open_subtitle_creator_dialog(get_selected()),
+            bg_color=SURFACE_ALT,
+            fg_color=PURPLE,
+            parent_bg=SURFACE,
+            border_color=PURPLE,
+            width=256,
+            height=30,
+            radius=15,
+        )
+        btn_subs_insp.pack(fill=tk.X)
 
         if not items:
             empty_box = tk.Frame(grid_shell, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=24, pady=36)
@@ -1587,7 +1905,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     def render_home() -> None:
         clear_content()
-        items = store.get_public_items()
+        items = get_profile_filtered_items()
         movies_cnt = sum(1 for x in items if x["mediaType"] in ("MOVIE", "VIDEO"))
         tv_cnt = sum(1 for x in items if x["mediaType"] in ("EPISODE", "SERIES"))
         games_cnt = sum(1 for x in items if x["mediaType"] == "GAME")
@@ -1695,7 +2013,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     def render_category(title: str, predicate: Callable[[dict], bool], accent: str = CYAN) -> None:
         clear_content()
-        items = [x for x in store.get_public_items() if predicate(x)]
+        items = [x for x in get_profile_filtered_items() if predicate(x)]
         hdr = tk.Frame(content, bg=BG)
         hdr.pack(fill=tk.X, pady=(0, 10))
         tk.Label(hdr, text=f"{title}  ({len(items)})", bg=BG, fg=TEXT, font=("Sans", 16, "bold")).pack(side=tk.LEFT)
@@ -2017,7 +2335,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         upd_cfg.pack(fill=tk.X)
         tk.Label(
             upd_cfg,
-            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '1.2.0')} ({upd_info.get('installKind', 'run')})",
+            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '1.4.0')} ({upd_info.get('installKind', 'run')})",
             bg=SURFACE,
             fg=GREEN if not upd_info.get("updateAvailable") else GOLD,
             font=("Sans", 10, "bold"),
@@ -2070,6 +2388,54 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             radius=15,
         ).pack(side=tk.LEFT)
 
+        # Card 6: Host Profiles & Content Rating Limits (G, PG, PG-13, R, NC-17)
+        active_prof = get_active_profile()
+        prof_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        prof_shell.pack(fill=tk.X, pady=(0, 12))
+        prof_cfg = tk.Frame(prof_shell, bg=SURFACE, padx=18, pady=14)
+        prof_cfg.pack(fill=tk.X)
+        tk.Label(
+            prof_cfg,
+            text=f"Host Profiles & Content Ratings   ·   Active: {active_prof.get('name', 'Main')} (Max {active_prof.get('maxRating', 'NC-17')})",
+            bg=SURFACE,
+            fg=CYAN,
+            font=("Sans", 10.5, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            prof_cfg,
+            text="Profiles created on this PC sync down to paired Android devices. Limit any profile to G, PG, PG-13, R, or NC-17.",
+            bg=SURFACE,
+            fg=MUTED,
+            font=("Sans", 9),
+        ).pack(anchor="w", pady=(3, 8))
+        prof_btns = tk.Frame(prof_cfg, bg=SURFACE)
+        prof_btns.pack(fill=tk.X)
+        PillButton(
+            prof_btns,
+            text="Manage / Add Profiles",
+            command=lambda: open_profiles_dialog(False),
+            bg_color=CYAN,
+            fg_color=BG,
+            parent_bg=SURFACE,
+            width=168,
+            height=30,
+            radius=15,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        for rating_opt in ("G", "PG", "PG-13", "R", "NC-17"):
+            is_sel = (active_prof.get("maxRating") or "NC-17") == rating_opt
+            PillButton(
+                prof_btns,
+                text=rating_opt,
+                command=lambda r_val=rating_opt, pid=active_prof["id"]: (store.update_profile(pid, max_rating=r_val), update_profile_header_button(), refresh_current_tab()),
+                bg_color=GOLD if is_sel else SURFACE_ALT,
+                fg_color=BG if is_sel else TEXT,
+                parent_bg=SURFACE,
+                border_color=GOLD if is_sel else BORDER,
+                width=64,
+                height=30,
+                radius=15,
+            ).pack(side=tk.LEFT, padx=(0, 6))
+
     nav_buttons: Dict[str, PillButton] = {}
     nav_accents: Dict[str, Tuple[str, str]] = {
         "home": (CYAN, SURFACE_TINT_CYAN),
@@ -2083,7 +2449,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     def render_tv_shows() -> None:
         clear_content()
-        all_eps = [x for x in store.get_public_items() if x["mediaType"] in ("EPISODE", "SERIES")]
+        all_eps = [x for x in get_profile_filtered_items() if x["mediaType"] in ("EPISODE", "SERIES")]
         query = state_ui["search"].get().strip().lower()
         if query:
             all_eps = [
@@ -2303,6 +2669,8 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     refresh_current_tab()
     refresh_update_ui()
     root.after(2800, refresh_update_ui)
+    if not getattr(store, "profile_setup_completed", True):
+        root.after(450, lambda: open_profiles_dialog(True))
 
     def on_close() -> None:
         stop_local_player()

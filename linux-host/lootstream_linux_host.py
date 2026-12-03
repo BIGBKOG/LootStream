@@ -37,7 +37,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.4.0"
 DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
 UPDATE_CHECK_INTERVAL_SEC = 60
 DISCOVERY_PORT = 8766
@@ -79,7 +79,211 @@ MIME_MAP = {
     ".jpeg": "image/jpeg",
     ".png": "image/png",
     ".webp": "image/webp",
+    ".vtt": "text/vtt; charset=utf-8",
+    ".srt": "application/x-subrip; charset=utf-8",
 }
+
+SUBTITLE_EXTS = (".vtt", ".srt", ".ass", ".ssa")
+
+CONTENT_RATING_LIMITS = ("G", "PG", "PG-13", "R", "NC-17")
+CONTENT_RATING_RANKS = {
+    "G": 1,
+    "PG": 2,
+    "PG-13": 3,
+    "R": 4,
+    "NC-17": 5,
+}
+PROFILE_AVATAR_PALETTE = (
+    "#00E5FF",
+    "#A855F7",
+    "#FF6B6B",
+    "#34D399",
+    "#FBBF24",
+    "#38BDF8",
+    "#F472B6",
+)
+
+
+def normalize_content_rating(raw: object) -> str:
+    s = str(raw or "").strip().upper()
+    if not s or s in ("N/A", "NA", "NONE", "UNRATED", "NOT RATED", "NR", "UNKNOWN"):
+        return ""
+    compact = s.replace(" ", "").replace("_", "-")
+    if compact in ("G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "APPROVED", "PASSED"):
+        return "G"
+    if compact in ("PG", "TV-PG", "GP", "M/PG"):
+        return "PG"
+    if compact in ("PG-13", "PG13", "TV-14", "TV14"):
+        return "PG-13"
+    if compact in ("R", "TV-MA", "TVMA", "M"):
+        return "R"
+    if compact in ("NC-17", "NC17", "X", "AO"):
+        return "NC-17"
+    return ""
+
+
+def normalize_profile_max_rating(raw: object, default: str = "NC-17") -> str:
+    norm = normalize_content_rating(raw)
+    return norm if norm in CONTENT_RATING_RANKS else default
+
+
+def is_rating_allowed_for_profile(item_rating: object, max_rating: object) -> bool:
+    limit_norm = normalize_profile_max_rating(max_rating, default="NC-17")
+    item_norm = normalize_content_rating(item_rating)
+    if not item_norm:
+        return True
+    return CONTENT_RATING_RANKS[item_norm] <= CONTENT_RATING_RANKS[limit_norm]
+
+
+def _sub_ts_norm_vtt(ts: str) -> str:
+    s = str(ts or "").strip().replace(",", ".")
+    parts = s.split(":")
+    if len(parts) == 2:
+        m, sec = parts
+        return f"00:{m.zfill(2)}:{sec}"
+    if len(parts) == 3:
+        h, m, sec = parts
+        return f"{h.zfill(2)}:{m.zfill(2)}:{sec}"
+    return s
+
+
+def _sub_ts_norm_srt(ts: str) -> str:
+    s = _sub_ts_norm_vtt(ts).replace(".", ",")
+    if "," not in s:
+        s += ",000"
+    else:
+        head, tail = s.split(",", 1)
+        s = f"{head},{tail.ljust(3, '0')[:3]}"
+    return s
+
+
+def _srt_to_vtt(raw_text: str) -> str:
+    lines = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").split("\n")
+    out = ["WEBVTT", ""]
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            continue
+        if line.isdigit() and i + 1 < n and "-->" in lines[i + 1]:
+            i += 1
+            line = lines[i].strip()
+        if "-->" in line:
+            parts = line.split("-->", 1)
+            start = _sub_ts_norm_vtt(parts[0].strip().split()[0])
+            end_part = parts[1].strip().split()
+            end_ts = _sub_ts_norm_vtt(end_part[0]) if end_part else start
+            settings = " ".join(end_part[1:]) if len(end_part) > 1 else ""
+            out.append(f"{start} --> {end_ts}" + (f" {settings}" if settings else ""))
+            i += 1
+            cue_lines = []
+            while i < n and lines[i].strip():
+                cue_lines.append(lines[i].rstrip())
+                i += 1
+            if cue_lines:
+                out.extend(cue_lines)
+            out.append("")
+        else:
+            i += 1
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _ass_time_to_vtt(ts: str) -> str:
+    parts = str(ts or "").strip().split(":")
+    if len(parts) != 3:
+        return "00:00:00.000"
+    h = parts[0].zfill(2)
+    m = parts[1].zfill(2)
+    sec_part = parts[2].replace(",", ".")
+    if "." in sec_part:
+        s, cs = sec_part.split(".", 1)
+        ms = cs.ljust(3, "0")[:3]
+        return f"{h}:{m}:{s.zfill(2)}.{ms}"
+    return f"{h}:{m}:{sec_part.zfill(2)}.000"
+
+
+def _ass_to_vtt(raw_text: str) -> str:
+    out = ["WEBVTT", ""]
+    for raw_line in str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not raw_line.startswith("Dialogue:"):
+            continue
+        body = raw_line[len("Dialogue:") :]
+        cols = body.split(",", 9)
+        if len(cols) < 10:
+            continue
+        start = _ass_time_to_vtt(cols[1])
+        end = _ass_time_to_vtt(cols[2])
+        txt = re.sub(r"\{[^}]*\}", "", cols[9]).replace("\\N", "\n").replace("\\n", "\n").strip()
+        if txt:
+            out.append(f"{start} --> {end}")
+            out.append(txt)
+            out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _vtt_to_srt(vtt_text: str) -> str:
+    lines = str(vtt_text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").split("\n")
+    out = []
+    idx = 1
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i].strip()
+        if "-->" in line:
+            parts = line.split("-->", 1)
+            start = _sub_ts_norm_srt(parts[0].strip().split()[0])
+            end = _sub_ts_norm_srt(parts[1].strip().split()[0])
+            i += 1
+            cue_lines = []
+            while i < n and lines[i].strip():
+                cue_lines.append(re.sub(r"</?[^>]+>", "", lines[i].rstrip()))
+                i += 1
+            if cue_lines:
+                out.append(str(idx))
+                out.append(f"{start} --> {end}")
+                out.extend(cue_lines)
+                out.append("")
+                idx += 1
+        else:
+            i += 1
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _normalize_subtitle_to_vtt_and_srt(raw_text: str, fmt_hint: str = "auto") -> Tuple[str, str, int]:
+    cleaned = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    hint = str(fmt_hint or "auto").strip().lower()
+    if not cleaned.strip():
+        return "WEBVTT\n\n", "", 0
+    if hint == "ass" or ("[Script Info]" in cleaned and "Dialogue:" in cleaned):
+        vtt = _ass_to_vtt(cleaned)
+    elif hint == "vtt" or cleaned.lstrip().upper().startswith("WEBVTT"):
+        # Ensure normalized timestamps
+        lines = cleaned.split("\n")
+        norm_lines = ["WEBVTT", ""]
+        in_body = False
+        for raw_ln in lines:
+            st = raw_ln.strip()
+            if not in_body:
+                if st.upper().startswith("WEBVTT"):
+                    in_body = True
+                continue
+            if "-->" in st:
+                parts = st.split("-->", 1)
+                s_ts = _sub_ts_norm_vtt(parts[0].strip().split()[0])
+                e_tokens = parts[1].strip().split()
+                e_ts = _sub_ts_norm_vtt(e_tokens[0]) if e_tokens else s_ts
+                extra = " ".join(e_tokens[1:]) if len(e_tokens) > 1 else ""
+                norm_lines.append(f"{s_ts} --> {e_ts}" + (f" {extra}" if extra else ""))
+            else:
+                norm_lines.append(raw_ln.rstrip())
+        vtt = "\n".join(norm_lines).rstrip() + "\n"
+    else:
+        vtt = _srt_to_vtt(cleaned)
+    srt = _vtt_to_srt(vtt)
+    cue_count = sum(1 for ln in vtt.split("\n") if "-->" in ln)
+    return vtt, srt, cue_count
 
 def inspect_rom_file(full_path: str) -> Optional[Tuple[str, str, str]]:
     """Return (romSystem, codecBadge, innerRomName) if file is a NES/SNES ROM or ZIP containing one."""
@@ -706,6 +910,10 @@ class LinuxHostStore:
         self.season_episodes_cache: Dict[str, Dict[int, dict]] = {}
         self._season_fetch_locks: Dict[str, threading.Lock] = {}
         self.metadata_by_id: Dict[str, dict] = {}
+        self.profiles: List[dict] = []
+        self.active_profile_id: str = ""
+        self.profile_setup_completed: bool = False
+        self.watch_events: List[dict] = []
         self._enrich_thread: Optional[threading.Thread] = None
         self.quick_code: str = f"{secrets.randbelow(1000000):06d}"
 
@@ -757,6 +965,8 @@ class LinuxHostStore:
             self.update_state["autoCheckUpdates"] = self.auto_check_updates
             self.update_state["lastCheckedAt"] = self.last_update_check_at
 
+        self._ensure_profiles_initialized()
+
         for f in folders:
             abs_f = os.path.abspath(os.path.expanduser(f))
             if os.path.isdir(abs_f) and abs_f not in self.folders:
@@ -805,6 +1015,34 @@ class LinuxHostStore:
                 self.metadata_by_id = {
                     str(k): dict(v) for k, v in raw_meta.items() if isinstance(v, dict)
                 }
+            raw_profiles = data.get("profiles")
+            if isinstance(raw_profiles, list):
+                cleaned_profiles = []
+                for idx, p in enumerate(raw_profiles):
+                    if not isinstance(p, dict):
+                        continue
+                    pid = str(p.get("id") or "").strip() or uuid.uuid4().hex[:10]
+                    pname = str(p.get("name") or "").strip() or f"Profile {idx + 1}"
+                    pcolor = str(p.get("avatarColorHex") or "").strip() or PROFILE_AVATAR_PALETTE[idx % len(PROFILE_AVATAR_PALETTE)]
+                    cleaned_profiles.append({
+                        "id": pid,
+                        "name": pname[:32],
+                        "maxRating": normalize_profile_max_rating(p.get("maxRating"), default="NC-17"),
+                        "avatarColorHex": pcolor,
+                        "isDefault": bool(p.get("isDefault", idx == 0)),
+                        "createdAt": int(p.get("createdAt") or int(time.time() * 1000)),
+                        "updatedAt": int(p.get("updatedAt") or int(time.time() * 1000)),
+                    })
+                self.profiles = cleaned_profiles
+            self.active_profile_id = str(data.get("activeProfileId") or "").strip()
+            self.profile_setup_completed = bool(data.get("profileSetupCompleted", False))
+            raw_watch_events = data.get("watchEvents")
+            if isinstance(raw_watch_events, list):
+                cleaned_events = []
+                for ev in raw_watch_events[-4000:]:
+                    if isinstance(ev, dict) and int(ev.get("watchedMs") or 0) > 0:
+                        cleaned_events.append(dict(ev))
+                self.watch_events = cleaned_events
             if "autoCheckUpdates" in data:
                 self.auto_check_updates = bool(data.get("autoCheckUpdates", True))
             self.last_update_check_at = int(data.get("lastUpdateCheckAt") or 0)
@@ -859,6 +1097,10 @@ class LinuxHostStore:
                         "pairedDevices": self.paired_devices[-25:],
                         "durationCache": self.duration_cache,
                         "metadataById": self.metadata_by_id,
+                        "profiles": self.profiles,
+                        "activeProfileId": self.active_profile_id,
+                        "profileSetupCompleted": self.profile_setup_completed,
+                        "watchEvents": self.watch_events[-4000:],
                         "autoCheckUpdates": self.auto_check_updates,
                         "lastUpdateCheckAt": self.last_update_check_at,
                         "installedUpdateStamp": self.installed_update_stamp,
@@ -870,6 +1112,253 @@ class LinuxHostStore:
             _enforce_owner_only(self.state_path, is_dir=False)
         except Exception:
             pass
+
+    def _ensure_profiles_initialized(self) -> None:
+        with self.lock:
+            now_ms = int(time.time() * 1000)
+            if not self.profiles:
+                self.profiles = [
+                    {
+                        "id": "main",
+                        "name": "Main",
+                        "maxRating": "NC-17",
+                        "avatarColorHex": PROFILE_AVATAR_PALETTE[0],
+                        "isDefault": True,
+                        "createdAt": now_ms,
+                        "updatedAt": now_ms,
+                    }
+                ]
+                self.active_profile_id = "main"
+            else:
+                if not any(p.get("isDefault") for p in self.profiles):
+                    self.profiles[0]["isDefault"] = True
+                if not any(p.get("id") == self.active_profile_id for p in self.profiles):
+                    self.active_profile_id = self.profiles[0]["id"]
+
+    def get_profiles_payload(self) -> dict:
+        with self.lock:
+            self._ensure_profiles_initialized()
+            return {
+                "profiles": [dict(p) for p in self.profiles],
+                "activeProfileId": self.active_profile_id,
+                "profileSetupCompleted": self.profile_setup_completed,
+            }
+
+    def get_active_profile(self) -> dict:
+        with self.lock:
+            self._ensure_profiles_initialized()
+            for p in self.profiles:
+                if p.get("id") == self.active_profile_id:
+                    return dict(p)
+            return dict(self.profiles[0])
+
+    def create_profile(
+        self,
+        name: str,
+        max_rating: str = "NC-17",
+        avatar_color_hex: str = "",
+        select: bool = True,
+    ) -> Tuple[bool, dict]:
+        clean_name = str(name or "").strip()[:32]
+        if not clean_name:
+            return False, {"ok": False, "error": "Profile name is required"}
+        norm_rating = normalize_profile_max_rating(max_rating, default="NC-17")
+        with self.lock:
+            self._ensure_profiles_initialized()
+            now_ms = int(time.time() * 1000)
+            slug_base = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-") or "profile"
+            pid = f"{slug_base[:16]}-{uuid.uuid4().hex[:6]}"
+            color = str(avatar_color_hex or "").strip() or PROFILE_AVATAR_PALETTE[len(self.profiles) % len(PROFILE_AVATAR_PALETTE)]
+            prof = {
+                "id": pid,
+                "name": clean_name,
+                "maxRating": norm_rating,
+                "avatarColorHex": color,
+                "isDefault": False,
+                "createdAt": now_ms,
+                "updatedAt": now_ms,
+            }
+            self.profiles.append(prof)
+            if select:
+                self.active_profile_id = pid
+            self.profile_setup_completed = True
+            self._save_state()
+            payload = {
+                "ok": True,
+                "profile": dict(prof),
+                "profiles": [dict(p) for p in self.profiles],
+                "activeProfileId": self.active_profile_id,
+                "profileSetupCompleted": self.profile_setup_completed,
+            }
+        self.log_event(f"Created profile '{clean_name}' (max {norm_rating})")
+        return True, payload
+
+    def select_profile(self, profile_id: str) -> Tuple[bool, dict]:
+        pid = str(profile_id or "").strip()
+        with self.lock:
+            self._ensure_profiles_initialized()
+            match = next((p for p in self.profiles if p.get("id") == pid), None)
+            if not match:
+                return False, {"ok": False, "error": "Profile not found"}
+            self.active_profile_id = pid
+            self.profile_setup_completed = True
+            self._save_state()
+            payload = {
+                "ok": True,
+                "profile": dict(match),
+                "profiles": [dict(p) for p in self.profiles],
+                "activeProfileId": self.active_profile_id,
+                "profileSetupCompleted": self.profile_setup_completed,
+            }
+        self.log_event(f"Switched active profile to '{match['name']}' (max {match['maxRating']})")
+        return True, payload
+
+    def update_profile(
+        self,
+        profile_id: str,
+        name: Optional[str] = None,
+        max_rating: Optional[str] = None,
+        avatar_color_hex: Optional[str] = None,
+        mark_setup_complete: bool = True,
+    ) -> Tuple[bool, dict]:
+        pid = str(profile_id or "").strip()
+        with self.lock:
+            self._ensure_profiles_initialized()
+            match = next((p for p in self.profiles if p.get("id") == pid), None)
+            if not match:
+                return False, {"ok": False, "error": "Profile not found"}
+            if name is not None:
+                clean_name = str(name).strip()[:32]
+                if not clean_name:
+                    return False, {"ok": False, "error": "Profile name cannot be empty"}
+                match["name"] = clean_name
+            if max_rating is not None:
+                match["maxRating"] = normalize_profile_max_rating(max_rating, default=match.get("maxRating", "NC-17"))
+            if avatar_color_hex is not None and str(avatar_color_hex).strip():
+                match["avatarColorHex"] = str(avatar_color_hex).strip()
+            match["updatedAt"] = int(time.time() * 1000)
+            if mark_setup_complete:
+                self.profile_setup_completed = True
+            self._save_state()
+            payload = {
+                "ok": True,
+                "profile": dict(match),
+                "profiles": [dict(p) for p in self.profiles],
+                "activeProfileId": self.active_profile_id,
+                "profileSetupCompleted": self.profile_setup_completed,
+            }
+        self.log_event(f"Updated profile '{match['name']}' (max {match['maxRating']})")
+        return True, payload
+
+    def delete_profile(self, profile_id: str) -> Tuple[bool, dict]:
+        pid = str(profile_id or "").strip()
+        with self.lock:
+            self._ensure_profiles_initialized()
+            if len(self.profiles) <= 1:
+                return False, {"ok": False, "error": "At least one profile must remain on the host"}
+            remaining = [p for p in self.profiles if p.get("id") != pid]
+            if len(remaining) == len(self.profiles):
+                return False, {"ok": False, "error": "Profile not found"}
+            self.profiles = remaining
+            if not any(p.get("isDefault") for p in self.profiles):
+                self.profiles[0]["isDefault"] = True
+            if self.active_profile_id == pid:
+                self.active_profile_id = self.profiles[0]["id"]
+            self._save_state()
+            payload = {
+                "ok": True,
+                "profiles": [dict(p) for p in self.profiles],
+                "activeProfileId": self.active_profile_id,
+                "profileSetupCompleted": self.profile_setup_completed,
+            }
+        self.log_event(f"Deleted profile '{pid}'")
+        return True, payload
+
+    def record_watch_event(
+        self,
+        item_id: str,
+        watched_delta_ms: int,
+        profile_id: str = "",
+        profile_name: str = "",
+        hour_of_day: Optional[int] = None,
+        day_of_week: Optional[int] = None,
+        client_event_id: str = "",
+        genres: Optional[List[str]] = None,
+        title: str = "",
+        media_type: str = "",
+    ) -> None:
+        delta = max(0, int(watched_delta_ms or 0))
+        if delta <= 0:
+            return
+        with self.lock:
+            self._ensure_profiles_initialized()
+            now_dt = datetime.now()
+            now_ms = int(time.time() * 1000)
+            date_bucket = now_dt.strftime("%Y-%m-%d")
+            eff_hour = int(hour_of_day) if hour_of_day is not None and 0 <= int(hour_of_day) <= 23 else now_dt.hour
+            eff_dow = int(day_of_week) if day_of_week is not None and 0 <= int(day_of_week) <= 6 else ((now_dt.weekday() + 1) % 7)
+
+            pid = str(profile_id or "").strip()
+            pname = str(profile_name or "").strip()
+            matched_prof = next((p for p in self.profiles if p.get("id") == pid), None) if pid else None
+            if matched_prof is None:
+                matched_prof = next((p for p in self.profiles if p.get("id") == self.active_profile_id), None) or self.profiles[0]
+            if not pid:
+                pid = str(matched_prof.get("id") or "main")
+            if not pname:
+                pname = str(matched_prof.get("name") or "Main")
+
+            entry = self.by_id.get(item_id) or {}
+            meta = self.metadata_by_id.get(item_id) or {}
+            eff_title = str(title or "").strip() or str(meta.get("title") or entry.get("title") or "Untitled")
+            eff_mtype = str(media_type or "").strip() or str(meta.get("mediaType") or entry.get("mediaType") or "VIDEO")
+            eff_genres: List[str] = []
+            if isinstance(genres, list):
+                eff_genres = [str(g).strip() for g in genres if str(g).strip()]
+            if not eff_genres:
+                raw_meta_genres = meta.get("genres") or entry.get("genres") or []
+                if isinstance(raw_meta_genres, list):
+                    eff_genres = [str(g).strip() for g in raw_meta_genres if str(g).strip()]
+
+            clean_client_id = str(client_event_id or "").strip()
+            bucket_id = clean_client_id or f"evt_{pid}_{item_id}_{date_bucket}_{eff_dow}_{eff_hour}"
+
+            existing = None
+            for ev in reversed(self.watch_events):
+                if clean_client_id and ev.get("clientEventId") == clean_client_id:
+                    existing = ev
+                    break
+                if ev.get("id") == bucket_id:
+                    existing = ev
+                    break
+
+            if existing is not None:
+                existing["watchedMs"] = int(existing.get("watchedMs") or 0) + delta
+                existing["timestampMs"] = now_ms
+                existing["hourOfDay"] = eff_hour
+                existing["dayOfWeek"] = eff_dow
+                if eff_genres and not existing.get("genres"):
+                    existing["genres"] = eff_genres
+            else:
+                self.watch_events.append(
+                    {
+                        "id": bucket_id,
+                        "clientEventId": clean_client_id,
+                        "profileId": pid,
+                        "profileName": pname,
+                        "itemId": item_id,
+                        "title": eff_title,
+                        "mediaType": eff_mtype,
+                        "genres": eff_genres,
+                        "watchedMs": delta,
+                        "startedAtMs": max(0, now_ms - delta),
+                        "timestampMs": now_ms,
+                        "hourOfDay": eff_hour,
+                        "dayOfWeek": eff_dow,
+                    }
+                )
+                if len(self.watch_events) > 4000:
+                    self.watch_events = self.watch_events[-4000:]
 
     def add_folder(self, folder_path: str) -> Tuple[bool, str]:
         expanded = os.path.abspath(os.path.expanduser(folder_path.strip()))
@@ -1299,6 +1788,210 @@ class LinuxHostStore:
         except Exception as exc:
             return False, {"ok": False, "error": str(exc)}
 
+    def get_subtitle_cache_dir(self) -> str:
+        cache_dir = os.path.join(os.path.dirname(self.state_path), "subtitles")
+        os.makedirs(cache_dir, exist_ok=True)
+        _enforce_owner_only(cache_dir, is_dir=True)
+        return cache_dir
+
+    def _find_subtitle_for_item(self, item_id: str, file_path: str) -> Optional[Tuple[str, str]]:
+        """Return (subtitle_file_path, label) checking cache first then sidecar files."""
+        cache_dir = self.get_subtitle_cache_dir()
+        key = self._sanitize_game_cache_key(item_id)
+        for ext, lbl in ((".vtt", "Created Subtitles (VTT)"), (".srt", "Created Subtitles (SRT)")):
+            cand = os.path.join(cache_dir, f"{key}{ext}")
+            if os.path.isfile(cand) and os.path.getsize(cand) > 8:
+                return cand, lbl
+        if file_path:
+            p = Path(file_path)
+            parent = p.parent
+            stem = p.stem
+            for ext in SUBTITLE_EXTS:
+                cand = parent / f"{stem}{ext}"
+                if cand.is_file() and cand.stat().st_size > 8:
+                    return str(cand), f"Sidecar ({ext.lstrip('.').upper()})"
+            try:
+                prefix = stem.lower() + "."
+                for sib in sorted(parent.iterdir(), key=lambda x: x.name.lower()):
+                    if not sib.is_file():
+                        continue
+                    low_name = sib.name.lower()
+                    if low_name.startswith(prefix) and sib.suffix.lower() in SUBTITLE_EXTS and sib.stat().st_size > 8:
+                        lang_part = sib.stem[len(stem) :].strip("._- ")
+                        lbl = f"{lang_part.upper()} ({sib.suffix.lstrip('.').upper()})" if lang_part else f"Sidecar ({sib.suffix.lstrip('.').upper()})"
+                        return str(sib), lbl
+            except OSError:
+                pass
+        return None
+
+    def get_item_subtitles(self, item_id: str, fmt: str = "vtt") -> Optional[Tuple[str, str, str]]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+        if not entry:
+            return None
+        found = self._find_subtitle_for_item(item_id, entry.get("filePath", ""))
+        if not found:
+            return None
+        sub_path, label = found
+        try:
+            raw = Path(sub_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        src_ext = Path(sub_path).suffix.lower().lstrip(".")
+        vtt, srt, _cnt = _normalize_subtitle_to_vtt_and_srt(raw, fmt_hint=src_ext or "auto")
+        if str(fmt or "vtt").lower() == "srt":
+            return srt, "application/x-subrip; charset=utf-8", label
+        return vtt, "text/vtt; charset=utf-8", label
+
+    def save_item_subtitles(self, item_id: str, raw_content: str, fmt: str = "auto", label: str = "") -> Tuple[bool, dict]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+        if not entry:
+            return False, {"ok": False, "error": "Media item not found."}
+        vtt, srt, cue_count = _normalize_subtitle_to_vtt_and_srt(raw_content, fmt_hint=fmt)
+        if cue_count <= 0:
+            return False, {"ok": False, "error": "No valid subtitle cues found. Add at least one timestamped line."}
+        cache_dir = self.get_subtitle_cache_dir()
+        key = self._sanitize_game_cache_key(item_id)
+        vtt_cache = os.path.join(cache_dir, f"{key}.vtt")
+        srt_cache = os.path.join(cache_dir, f"{key}.srt")
+        try:
+            Path(vtt_cache).write_text(vtt, encoding="utf-8")
+            _enforce_owner_only(vtt_cache, is_dir=False)
+            Path(srt_cache).write_text(srt, encoding="utf-8")
+            _enforce_owner_only(srt_cache, is_dir=False)
+        except OSError as exc:
+            return False, {"ok": False, "error": f"Failed to write subtitle cache: {exc}"}
+
+        sidecar_saved = False
+        file_path = entry.get("filePath", "")
+        if file_path:
+            try:
+                p = Path(file_path)
+                if p.parent.is_dir():
+                    Path(p.parent / f"{p.stem}.vtt").write_text(vtt, encoding="utf-8")
+                    sidecar_saved = True
+            except OSError:
+                pass
+        self.log_event(f"Saved {cue_count} subtitle cues for {entry.get('title', item_id)}")
+        return True, {
+            "ok": True,
+            "hasSubtitles": True,
+            "subtitleUrl": f"/api/items/{quote(item_id, safe='')}/subtitles",
+            "subtitleLabel": label or "Created Subtitles (VTT)",
+            "cueCount": cue_count,
+            "sidecarSaved": sidecar_saved,
+            "vttContent": vtt,
+        }
+
+    def delete_item_subtitles(self, item_id: str) -> dict:
+        cache_dir = self.get_subtitle_cache_dir()
+        key = self._sanitize_game_cache_key(item_id)
+        removed = False
+        for ext in (".vtt", ".srt"):
+            p = os.path.join(cache_dir, f"{key}{ext}")
+            if os.path.isfile(p):
+                try:
+                    os.remove(p)
+                    removed = True
+                except OSError:
+                    pass
+        return {"ok": True, "removed": removed}
+
+    def generate_item_subtitles(self, item_id: str) -> Tuple[bool, dict]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+        if not entry or not os.path.isfile(entry.get("filePath", "")):
+            return False, {"ok": False, "error": "Video file not found on host."}
+        video_path = entry["filePath"]
+        ffmpeg_bin = shutil.which("ffmpeg")
+        whisper_bin = shutil.which("whisper") or shutil.which("whisper-ctranslate2")
+
+        # 1. Try extracting embedded subtitle track via ffmpeg (-map 0:s:0)
+        if ffmpeg_bin:
+            try:
+                with tempfile.TemporaryDirectory() as tmpd:
+                    tmp_vtt = os.path.join(tmpd, "extracted.vtt")
+                    proc = subprocess.run(
+                        [ffmpeg_bin, "-y", "-i", video_path, "-map", "0:s:0", "-f", "webvtt", tmp_vtt],
+                        capture_output=True,
+                        text=True,
+                        timeout=90,
+                    )
+                    if proc.returncode == 0 and os.path.isfile(tmp_vtt):
+                        raw = Path(tmp_vtt).read_text(encoding="utf-8", errors="replace")
+                        ok, res = self.save_item_subtitles(item_id, raw, fmt="vtt", label="Extracted Track (VTT)")
+                        if ok:
+                            res["method"] = "embedded_track"
+                            res["message"] = f"Extracted {res['cueCount']} embedded subtitle cues from video."
+                            return True, res
+            except Exception:
+                pass
+
+        # 2. Try faster-whisper Python module
+        try:
+            import faster_whisper  # type: ignore
+            model_name = os.environ.get("LOOTSTREAM_WHISPER_MODEL", "base")
+            model = faster_whisper.WhisperModel(model_name, device="cpu", compute_type="int8")
+            segments, _info = model.transcribe(video_path, beam_size=1)
+            lines = ["WEBVTT", ""]
+            for seg in segments:
+                txt = (seg.text or "").strip()
+                if not txt:
+                    continue
+                def _fmt_sec(sec_val: float) -> str:
+                    ms_tot = max(0, int(round(sec_val * 1000)))
+                    hh, rem = divmod(ms_tot, 3600000)
+                    mm, rem = divmod(rem, 60000)
+                    ss, ms = divmod(rem, 1000)
+                    return f"{hh:02d}:{mm:02d}:{ss:02d}.{ms:03d}"
+                lines.append(f"{_fmt_sec(seg.start)} --> {_fmt_sec(seg.end)}")
+                lines.append(txt)
+                lines.append("")
+            raw_vtt = "\n".join(lines)
+            ok, res = self.save_item_subtitles(item_id, raw_vtt, fmt="vtt", label="Transcribed (Whisper)")
+            if ok:
+                res["method"] = "faster_whisper"
+                res["message"] = f"Transcribed {res['cueCount']} cues using faster-whisper."
+                return True, res
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+        # 3. Try whisper CLI
+        if whisper_bin:
+            try:
+                with tempfile.TemporaryDirectory() as tmpd:
+                    proc = subprocess.run(
+                        [whisper_bin, video_path, "--model", "base", "--output_format", "vtt", "--output_dir", tmpd],
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                    )
+                    if proc.returncode == 0:
+                        vtts = list(Path(tmpd).glob("*.vtt"))
+                        if vtts:
+                            raw = vtts[0].read_text(encoding="utf-8", errors="replace")
+                            ok, res = self.save_item_subtitles(item_id, raw, fmt="vtt", label="Transcribed (Whisper)")
+                            if ok:
+                                res["method"] = "whisper_cli"
+                                res["message"] = f"Transcribed {res['cueCount']} cues using Whisper CLI."
+                                return True, res
+            except Exception:
+                pass
+
+        return False, {
+            "ok": False,
+            "hasFfmpeg": bool(ffmpeg_bin),
+            "hasWhisper": bool(whisper_bin),
+            "canUseManualEditor": True,
+            "error": (
+                "No embedded subtitle track was found in this video, and no local Whisper speech-to-text tool "
+                "(faster-whisper or whisper CLI) is installed on the host. Use Voice Dictate, Cue Builder, or Import .SRT/.VTT."
+            ),
+        }
+
     def refresh_quick_code(self) -> str:
         with self.lock:
             self.quick_code = f"{secrets.randbelow(1000000):06d}"
@@ -1604,6 +2297,7 @@ class LinuxHostStore:
             "genres": genres,
             "cast": _names_from_people(ld.get("actor"))[:10],
             "director": directors[0] if directors else "",
+            "contentRating": normalize_content_rating(ld.get("contentRating")),
             "providerName": "IMDb",
         }
 
@@ -2131,7 +2825,7 @@ class LinuxHostStore:
 
     def _fetch_tmdb_details(self, tmdb_key: str, kind: str, hit_id: str, data_saver: bool = False) -> Optional[dict]:
         details = _http_get_json_safe(
-            f"https://api.themoviedb.org/3/{kind}/{quote(str(hit_id))}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids"
+            f"https://api.themoviedb.org/3/{kind}/{quote(str(hit_id))}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids,release_dates,content_ratings"
         )
         if not details or not details.get("id"):
             return None
@@ -2151,6 +2845,32 @@ class LinuxHostStore:
                 director = str(created[0].get("name", "")).strip()
         date_str = str(details.get("release_date") or details.get("first_air_date") or "")
         vote_avg = details.get("vote_average")
+
+        content_rating = ""
+        if kind == "tv":
+            cr_list = (details.get("content_ratings") or {}).get("results") or []
+            for entry_cr in cr_list:
+                if str(entry_cr.get("iso_3166_1") or "").upper() == "US":
+                    content_rating = normalize_content_rating(entry_cr.get("rating"))
+                    if content_rating:
+                        break
+            if not content_rating:
+                for entry_cr in cr_list:
+                    content_rating = normalize_content_rating(entry_cr.get("rating"))
+                    if content_rating:
+                        break
+        else:
+            rd_list = (details.get("release_dates") or {}).get("results") or []
+            us_rd = next((r for r in rd_list if str(r.get("iso_3166_1") or "").upper() == "US"), None)
+            ordered_rd = ([us_rd] if us_rd else []) + rd_list
+            for r_country in ordered_rd:
+                for rel in (r_country or {}).get("release_dates") or []:
+                    content_rating = normalize_content_rating(rel.get("certification"))
+                    if content_rating:
+                        break
+                if content_rating:
+                    break
+
         return {
             "tmdbId": str(details.get("id") or hit_id),
             "title": str(details.get("title") or details.get("name") or "").strip(),
@@ -2164,6 +2884,7 @@ class LinuxHostStore:
             "cast": cast,
             "director": director,
             "imdbId": str((details.get("external_ids") or {}).get("imdb_id") or "").strip(),
+            "contentRating": content_rating,
             "providerName": "TMDb",
         }
 
@@ -2231,6 +2952,7 @@ class LinuxHostStore:
             "cast": [x.strip() for x in clean(res.get("Actors")).split(",") if x.strip()][:10],
             "director": clean(res.get("Director")),
             "imdbId": clean(res.get("imdbID")),
+            "contentRating": normalize_content_rating(clean(res.get("Rated"))),
             "providerName": "OMDb",
         }
 
@@ -2405,6 +3127,7 @@ class LinuxHostStore:
             "director": str(payload.get("director") if "director" in payload else existing.get("director") or "").strip(),
             "imdbId": str(payload.get("imdbId") if "imdbId" in payload else existing.get("imdbId") or "").strip(),
             "tmdbId": str(payload.get("tmdbId") if "tmdbId" in payload else existing.get("tmdbId") or "").strip(),
+            "contentRating": normalize_content_rating(payload.get("contentRating") if "contentRating" in payload else existing.get("contentRating")),
             "providerName": str(payload.get("providerName") or ("Manual Edit" if manual else "Auto")).strip(),
             "isManualOverride": bool(manual),
             "updatedAt": int(time.time() * 1000),
@@ -2433,6 +3156,7 @@ class LinuxHostStore:
             # Map seriesName -> shared show poster / overview so episodes share show art seamlessly
             series_poster_map: Dict[str, str] = {}
             series_overview_map: Dict[str, str] = {}
+            series_rating_map: Dict[str, str] = {}
             for e in self.catalog:
                 sn = (e.get("seriesName") or "").strip().lower()
                 if not sn:
@@ -2440,10 +3164,13 @@ class LinuxHostStore:
                 m = self.metadata_by_id.get(e["id"], {})
                 sp = (m.get("seriesPosterUrl") or m.get("posterUrl") or e.get("posterUrl") or "").strip()
                 so = (m.get("seriesOverview") or "").strip()
+                sr = normalize_content_rating(m.get("contentRating"))
                 if sp and sn not in series_poster_map:
                     series_poster_map[sn] = sp
                 if so and sn not in series_overview_map:
                     series_overview_map[sn] = so
+                if sr and sn not in series_rating_map:
+                    series_rating_map[sn] = sr
 
             items = []
             for entry in self.catalog:
@@ -2477,6 +3204,7 @@ class LinuxHostStore:
                         item_out["director"] = meta["director"]
                     if meta.get("imdbId"):
                         item_out["imdbId"] = meta["imdbId"]
+                    item_out["contentRating"] = normalize_content_rating(meta.get("contentRating"))
                     item_out["metadataProvider"] = meta.get("providerName", "")
                     item_out["isMetadataManual"] = bool(meta.get("isManualOverride", False))
                     item_out["metadataUpdatedAt"] = meta.get("updatedAt", 0)
@@ -2485,12 +3213,15 @@ class LinuxHostStore:
                     item_out["director"] = ""
                     item_out["imdbId"] = ""
                     item_out["communityRating"] = None
+                    item_out["contentRating"] = normalize_content_rating(entry.get("contentRating"))
                     item_out["metadataProvider"] = ""
                     item_out["isMetadataManual"] = False
                     item_out["metadataUpdatedAt"] = 0
 
                 sn_key = (entry.get("seriesName") or "").strip().lower()
                 if sn_key:
+                    if not item_out.get("contentRating") and series_rating_map.get(sn_key):
+                        item_out["contentRating"] = series_rating_map[sn_key]
                     item_out["seriesPosterUrl"] = (
                         (meta.get("seriesPosterUrl") if meta else "")
                         or series_poster_map.get(sn_key, "")
@@ -2505,6 +3236,11 @@ class LinuxHostStore:
                         ep_bd = (item_out.get("backdropUrl") or "").strip()
                         if s_ref and ep_bd.lower() == s_ref:
                             item_out["backdropUrl"] = f"/api/artwork/{entry['id']}?kind=backdrop" if entry.get("backdropPath") else ""
+
+                sub_found = self._find_subtitle_for_item(entry["id"], entry.get("filePath", ""))
+                item_out["hasSubtitles"] = sub_found is not None
+                item_out["subtitleUrl"] = f"/api/items/{quote(entry['id'], safe='')}/subtitles" if sub_found else ""
+                item_out["subtitleLabel"] = sub_found[1] if sub_found else ""
 
                 item_out["originalTitle"] = entry.get("title", "")
                 item_out["durationMs"] = prog.get("durationMs") or entry.get("durationMs", 0)
@@ -2601,7 +3337,7 @@ class LinuxHostStore:
             install_kind = _detect_linux_install_kind()
             preferred_asset = "LootStreamHost-Linux.deb" if install_kind == "deb" else "LootStreamHost-Linux.run"
             fallback_asset = "LootStreamHost-Linux.run" if install_kind == "deb" else "LootStreamHost-Linux.deb"
-            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 2, 0)
+            local_sem = _parse_semver_tuple(APP_VERSION) or (1, 4, 0)
             local_epoch = _local_host_build_epoch()
 
             chosen_rel = None
@@ -2937,6 +3673,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         if path == "/app.js":
             self._send_static_file(WEB_DIR / "app.js")
             return
+        if path == "/d3.v7.min.js":
+            self._send_static_file(WEB_DIR / "d3.v7.min.js")
+            return
         if path.startswith("/emulator/"):
             rel_sub = unquote(path[len("/emulator/") :]).lstrip("/")
             emu_root = (WEB_DIR / "emulator").resolve()
@@ -2959,6 +3698,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
 
         # Android + Host Shared API
         if path == "/api/info":
+            profiles_payload = self.store.get_profiles_payload()
             with self.store.lock:
                 self._send_json(
                     200,
@@ -2971,6 +3711,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "useHttps": self.store.https_active,
                         "requiresPin": bool(self.store.pin),
                         "itemCount": len(self.store.catalog),
+                        "profiles": profiles_payload["profiles"],
+                        "activeProfileId": profiles_payload["activeProfileId"],
+                        "profileSetupCompleted": profiles_payload["profileSetupCompleted"],
                     },
                 )
             return
@@ -2980,14 +3723,47 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             items = self.store.build_public_items()
+            profiles_payload = self.store.get_profiles_payload()
+            with self.store.lock:
+                watch_events = [dict(e) for e in self.store.watch_events]
             self._send_json(
                 200,
                 {
                     "serverId": self.store.server_id,
                     "serverName": self.store.server_name,
+                    "profiles": profiles_payload["profiles"],
+                    "activeProfileId": profiles_payload["activeProfileId"],
+                    "profileSetupCompleted": profiles_payload["profileSetupCompleted"],
+                    "watchEvents": watch_events,
                     "items": items,
                 },
             )
+            return
+
+        if path == "/api/stats":
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            profiles_payload = self.store.get_profiles_payload()
+            items = self.store.build_public_items()
+            with self.store.lock:
+                watch_events = [dict(e) for e in self.store.watch_events]
+            self._send_json(
+                200,
+                {
+                    "profiles": profiles_payload["profiles"],
+                    "activeProfileId": profiles_payload["activeProfileId"],
+                    "watchEvents": watch_events,
+                    "items": items,
+                },
+            )
+            return
+
+        if path == "/api/profiles":
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, self.store.get_profiles_payload())
             return
 
         if path.startswith("/api/stream/"):
@@ -3019,6 +3795,36 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             data = Path(art_path).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", MIME_MAP.get(ext, "image/jpeg"))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path.startswith("/api/items/") and path.endswith("/subtitles"):
+            raw_id = path[len("/api/items/") : -len("/subtitles")].strip("/")
+            item_id = unquote(raw_id)
+            qs = parse_qs(parsed.query)
+            fmt = (qs.get("format") or ["vtt"])[0]
+            as_json = (qs.get("json") or ["0"])[0] == "1"
+            sub_res = self.store.get_item_subtitles(item_id, fmt=fmt)
+            if sub_res is None:
+                if as_json:
+                    self._send_json(200, {"exists": False, "content": "", "label": ""})
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                return
+            sub_text, sub_mime, sub_label = sub_res
+            if as_json:
+                self._send_json(200, {"exists": True, "content": sub_text, "label": sub_label})
+                return
+            data = sub_text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", sub_mime)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -3114,6 +3920,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             tmdb_set, omdb_set = self.store.get_metadata_provider_status()
             upd_info = self.store.get_update_status()
             cert_resolved, key_resolved = self.store.resolve_tls_paths()
+            profiles_payload = self.store.get_profiles_payload()
             with self.store.lock:
                 quick_code = self.store.quick_code
                 quick_pair_uri = (
@@ -3157,6 +3964,10 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "activityLog": list(self.store.activity_log[-30:]),
                         "ffprobeAvailable": shutil.which("ffprobe") is not None,
                         "updateInfo": upd_info,
+                        "profiles": profiles_payload["profiles"],
+                        "activeProfileId": profiles_payload["activeProfileId"],
+                        "profileSetupCompleted": profiles_payload["profileSetupCompleted"],
+                        "watchEvents": [dict(e) for e in self.store.watch_events],
                         "items": items,
                     },
                 )
@@ -3250,6 +4061,20 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             item_id = unquote(item_id)
             action = action.strip("/")
             payload = self._read_json_body()
+            if action == "subtitles/generate":
+                ok, res = self.store.generate_item_subtitles(item_id)
+                self._send_json(200, res)
+                return
+            if action == "subtitles/save":
+                raw_content = str(payload.get("content") or "")
+                fmt = str(payload.get("format") or "auto")
+                label = str(payload.get("label") or "")
+                ok, res = self.store.save_item_subtitles(item_id, raw_content, fmt=fmt, label=label)
+                self._send_json(200 if ok else 400, res)
+                return
+            if action == "subtitles/delete":
+                self._send_json(200, self.store.delete_item_subtitles(item_id))
+                return
             with self.store.lock:
                 prog = self.store.progress.setdefault(item_id, {})
                 if action == "progress":
@@ -3260,6 +4085,22 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     if "watchStatus" in payload:
                         prog["watchStatus"] = str(payload["watchStatus"])
                     prog["lastPlayedAt"] = int(time.time() * 1000)
+                    delta_ms = int(payload.get("watchedDeltaMs") or 0)
+                    if delta_ms > 0:
+                        raw_hr = payload.get("hourOfDay")
+                        raw_dow = payload.get("dayOfWeek")
+                        self.store.record_watch_event(
+                            item_id=item_id,
+                            watched_delta_ms=delta_ms,
+                            profile_id=str(payload.get("profileId") or ""),
+                            profile_name=str(payload.get("profileName") or ""),
+                            hour_of_day=int(raw_hr) if raw_hr is not None else None,
+                            day_of_week=int(raw_dow) if raw_dow is not None else None,
+                            client_event_id=str(payload.get("clientEventId") or ""),
+                            genres=payload.get("genres") if isinstance(payload.get("genres"), list) else None,
+                            title=str(payload.get("title") or ""),
+                            media_type=str(payload.get("mediaType") or ""),
+                        )
                 elif action == "favorite":
                     if "isFavorite" in payload:
                         prog["isFavorite"] = bool(payload["isFavorite"])
@@ -3284,6 +4125,57 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             payload = self._read_json_body()
             ok, result = self.store.save_game_autosave(item_id, payload)
             self._send_json(200 if ok else 400, result)
+            return
+
+        if path == "/api/profiles":
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            payload = self._read_json_body()
+            ok, res = self.store.create_profile(
+                name=str(payload.get("name") or ""),
+                max_rating=str(payload.get("maxRating") or "NC-17"),
+                avatar_color_hex=str(payload.get("avatarColorHex") or ""),
+                select=bool(payload.get("select", True)),
+            )
+            self._send_json(200 if ok else 400, res)
+            return
+
+        if path == "/api/profiles/select":
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            payload = self._read_json_body()
+            ok, res = self.store.select_profile(str(payload.get("profileId") or ""))
+            self._send_json(200 if ok else 404, res)
+            return
+
+        if path.startswith("/api/profiles/"):
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            rest = path[len("/api/profiles/") :]
+            if "/" not in rest:
+                self._send_json(404, {"error": "Invalid profile action"})
+                return
+            profile_id, action = rest.split("/", 1)
+            profile_id = unquote(profile_id).strip()
+            action = action.strip("/")
+            payload = self._read_json_body()
+            if action == "update":
+                ok, res = self.store.update_profile(
+                    profile_id,
+                    name=payload.get("name") if "name" in payload else None,
+                    max_rating=payload.get("maxRating") if "maxRating" in payload else None,
+                    avatar_color_hex=payload.get("avatarColorHex") if "avatarColorHex" in payload else None,
+                )
+                self._send_json(200 if ok else 400, res)
+                return
+            if action == "delete":
+                ok, res = self.store.delete_profile(profile_id)
+                self._send_json(200 if ok else 400, res)
+                return
+            self._send_json(404, {"error": "Unknown profile action"})
             return
 
         if path.startswith("/api/host/") and not self._is_local_loopback():
@@ -3774,6 +4666,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=None, help="HTTP/HTTPS server port (default: saved or 8765)")
     parser.add_argument("--pin", default="", help="Optional pairing PIN")
     parser.add_argument("--name", default=f"{socket.gethostname()} Linux Host", help="Display name for this host")
+    parser.add_argument("--profile-name", default=None, help="Create or update the initial host profile name")
+    parser.add_argument(
+        "--profile-rating",
+        default=None,
+        choices=list(CONTENT_RATING_LIMITS),
+        help="Content rating limit for the initial host profile (G, PG, PG-13, R, NC-17)",
+    )
     parser.add_argument("--no-open", action="store_true", help="Run headless server without opening desktop app window")
     parser.add_argument("--open-browser", action="store_true", help="Explicitly open URL in web browser instead of native app")
     args = parser.parse_args()
@@ -3793,15 +4692,48 @@ def main() -> None:
         server_name=args.name,
         state_path=state_file,
     )
-    actual_port = srv.store.port  # type: ignore[attr-defined]
-    scheme = srv.store.active_scheme()  # type: ignore[attr-defined]
+    store_ref: LinuxHostStore = srv.store  # type: ignore[attr-defined]
+    if args.profile_name or args.profile_rating:
+        active_prof = store_ref.get_active_profile()
+        if args.profile_name and args.profile_name.strip().lower() != active_prof.get("name", "").lower() and store_ref.profile_setup_completed:
+            store_ref.create_profile(
+                name=args.profile_name.strip(),
+                max_rating=args.profile_rating or "NC-17",
+                select=True,
+            )
+        else:
+            store_ref.update_profile(
+                active_prof["id"],
+                name=args.profile_name.strip() if args.profile_name else None,
+                max_rating=args.profile_rating if args.profile_rating else None,
+            )
+    elif args.no_open and not store_ref.profile_setup_completed and sys.stdin.isatty():
+        try:
+            print("\n=== Initial Host Profile Setup ===")
+            entered_name = input("Profile name [Main]: ").strip() or "Main"
+            print("Content rating limit options: G, PG, PG-13, R, NC-17")
+            entered_rating = input("Max content rating [NC-17]: ").strip() or "NC-17"
+            active_prof = store_ref.get_active_profile()
+            store_ref.update_profile(
+                active_prof["id"],
+                name=entered_name,
+                max_rating=entered_rating,
+            )
+            print(f"Saved host profile '{entered_name}' (limit: {normalize_profile_max_rating(entered_rating)}).\n")
+        except (EOFError, KeyboardInterrupt):
+            pass
+
+    actual_port = store_ref.port
+    scheme = store_ref.active_scheme()
     lan_ips = get_lan_ipv4_addresses()
     lan_urls = [f"{scheme}://{ip}:{actual_port}" for ip in lan_ips]
     local_url = f"{scheme}://127.0.0.1:{actual_port}/"
     print(f"LootStream Linux Host running at {local_url}")
     for u in lan_urls:
         print(f"  Android LAN URL: {u}")
-    print(f"  Indexed items: {len(srv.store.catalog)}")  # type: ignore[attr-defined]
+    print(f"  Indexed items: {len(store_ref.catalog)}")
+    active_p = store_ref.get_active_profile()
+    print(f"  Active Profile: {active_p['name']} (Max Rating: {active_p['maxRating']})")
 
     relaunch_event = threading.Event()
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CollectionsFilter
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
+import com.example.data.remote.DownloadTaskProgress
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
@@ -68,6 +69,11 @@ fun CollectionsTabContent(
     onPlayClick: (MediaItem) -> Unit,
     onToggleFavorite: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    activeDownloads: Map<String, DownloadTaskProgress> = emptyMap(),
+    onDownloadItem: (MediaItem) -> Unit = {},
+    onCancelDownload: (MediaItem) -> Unit = {},
+    onRemoveDownload: (MediaItem) -> Unit = {},
+    onOpenWatchStats: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -76,7 +82,8 @@ fun CollectionsTabContent(
     Column(modifier = modifier.fillMaxSize()) {
         VaultSummaryBanner(
             stats = stats,
-            isAnimationsEnabled = isAnimationsEnabled && !isLowEndOptimization
+            isAnimationsEnabled = isAnimationsEnabled && !isLowEndOptimization,
+            onOpenWatchStats = onOpenWatchStats
         )
 
         LazyRow(
@@ -159,7 +166,12 @@ fun CollectionsTabContent(
                         onCardClick = onItemClick,
                         onPlayClick = onPlayClick,
                         onToggleFavorite = onToggleFavorite,
-                        onToggleWatchlist = onToggleWatchlist
+                        onToggleWatchlist = onToggleWatchlist,
+                        downloadProgress = activeDownloads[item.id],
+                        onDownloadClick = { target ->
+                            if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                        },
+                        onCancelDownload = onCancelDownload
                     )
                 }
             }
@@ -182,7 +194,12 @@ fun CollectionsTabContent(
                             onCardClick = onItemClick,
                             onPlayClick = onPlayClick,
                             onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist
+                            onToggleWatchlist = onToggleWatchlist,
+                            downloadProgress = activeDownloads[item.id],
+                            onDownloadClick = { target ->
+                                if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                            },
+                            onCancelDownload = onCancelDownload
                         )
                         CardDensity.COMPACT_CARDS -> CompactMediaCard(
                             item = item,
@@ -190,7 +207,12 @@ fun CollectionsTabContent(
                             showResumeBar = showResumeBar,
                             onCardClick = onItemClick,
                             onPlayClick = onPlayClick,
-                            onToggleFavorite = onToggleFavorite
+                            onToggleFavorite = onToggleFavorite,
+                            downloadProgress = activeDownloads[item.id],
+                            onDownloadClick = { target ->
+                                if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                            },
+                            onCancelDownload = onCancelDownload
                         )
                         CardDensity.MINIMAL_LIST -> MinimalMediaCard(
                             item = item,

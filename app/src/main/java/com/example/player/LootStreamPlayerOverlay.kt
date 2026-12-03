@@ -28,6 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ClosedCaptionOff
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
@@ -96,6 +99,8 @@ fun LootStreamPlayerOverlay(
     onCycleSpeed: () -> Unit,
     onCycleResizeMode: () -> Unit,
     onRetry: () -> Unit,
+    onToggleSubtitles: () -> Unit = {},
+    onOpenCreateSubtitles: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val item = state.currentItem ?: return
@@ -391,6 +396,81 @@ fun LootStreamPlayerOverlay(
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = Color.White
                                 )
+                            }
+                        }
+                    }
+
+                    if (item.supportsSubtitles) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (item.hasSubtitles) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (state.subtitlesEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color(0x88111827),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clickable(onClick = onToggleSubtitles)
+                                    .testTag("player_toggle_subtitles_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.subtitlesEnabled) Icons.Filled.ClosedCaption else Icons.Filled.ClosedCaptionOff,
+                                        contentDescription = "Toggle subtitles",
+                                        tint = if (state.subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (state.subtitlesEnabled) "CC ON" else "CC OFF",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            IconButton(
+                                onClick = onOpenCreateSubtitles,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000))
+                                    .testTag("player_edit_subtitles_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = strings.actionManageSubtitles,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0x88111827),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clickable(onClick = onOpenCreateSubtitles)
+                                    .testTag("player_create_subtitles_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ClosedCaptionOff,
+                                        contentDescription = strings.actionCreateSubtitles,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "+ CC",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }

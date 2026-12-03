@@ -17,6 +17,7 @@ mkdir -p "$TMP_STAGE/web"
 cp "$SCRIPT_DIR/web/index.html" "$TMP_STAGE/web/"
 cp "$SCRIPT_DIR/web/styles.css" "$TMP_STAGE/web/"
 cp "$SCRIPT_DIR/web/app.js" "$TMP_STAGE/web/"
+cp "$SCRIPT_DIR/web/d3.v7.min.js" "$TMP_STAGE/web/"
 cp -r "$SCRIPT_DIR/web/emulator" "$TMP_STAGE/web/"
 
 chmod +x "$TMP_STAGE/start-lootstream-host.sh" "$TMP_STAGE/lootstream_linux_host.py" "$TMP_STAGE/lootstream_desktop_app.py"
@@ -42,7 +43,7 @@ set -euo pipefail
 # Double-click in file manager OR run from terminal: ./LootStreamHost-Linux.run
 
 APP_ID="lootstream-host"
-APP_VERSION="1.2.0"
+APP_VERSION="1.4.0"
 PAYLOAD_SHA256="__PAYLOAD_SHA256__"
 
 PREFIX_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$APP_ID"

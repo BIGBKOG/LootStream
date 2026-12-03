@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Watch Statistics</title>
+  <script src="./d3.v7.min.js"></script>
+  <style>
+    :root {
+      --bg: #0B0D14;
+      --surface: #141824;
+      --surface-var: #1E2436;
+      --primary: #00E5FF;
+      --secondary: #A855F7;
+      --tertiary: #00FF87;
+      --text: #F8FAFC;
+      --text-sec: #94A3B8;
+      --outline: #2A324B;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      padding: 12px 14px 28px 14px;
+      line-height: 1.4;
+      overflow-x: hidden;
+    }
+
+    .stats-root {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (min-width: 680px) {
+      .kpi-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .kpi-card::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--primary), transparent);
+      opacity: 0.7;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--text-sec);
+    }
+
+    .kpi-value {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 820px) {
+      .charts-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .chart-card.full-span {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: 18px;
+      padding: 14px 16px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .chart-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chart-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+      letter-spacing: -0.2px;
+    }
+
+    .chart-subtitle {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-sec);
+    }
+
+    .chart-svg-wrap {
+      width: 100%;
+      position: relative;
+    }
+
+    .chart-svg-wrap svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      overflow: visible;
+    }
+
+    .genre-split {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      align-items: center;
+    }
+
+    @media (min-width: 520px) {
+      .genre-split {
+        grid-template-columns: 200px 1fr;
+      }
+    }
+
+    .genre-legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .genre-legend-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: var(--surface-var);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+
+    .genre-legend-row:active {
+      transform: scale(0.985);
+    }
+
+    .genre-legend-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 700;
+      gap: 8px;
+    }
+
+    .genre-legend-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .genre-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .genre-bar-track {
+      height: 6px;
+      width: 100%;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .genre-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+
+    .baseline-pill {
+      align-self: flex-start;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-sec);
+      background: var(--surface-var);
+      border: 1px solid var(--outline);
+      border-radius: 999px;
+      padding: 4px 10px;
+    }
+
+    .empty-state {
+      background: var(--surface);
+      border: 1px dashed var(--outline);
+      border-radius: 18px;
+      padding: 36px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .empty-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 229, 255, 0.14);
+      color: var(--primary);
+      font-size: 20px;
+      font-weight: 800;
+    }
+
+    .d3-tooltip {
+      position: fixed;
+      z-index: 999;
+      pointer-events: none;
+      background: var(--surface-var);
+      color: var(--text);
+      border: 1px solid var(--primary);
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transition: opacity 0.12s ease;
+      max-width: 240px;
+    }
+  </style>
+</head>
+<body>
+  <div id="stats-root" class="stats-root"></div>
+  <div id="d3-tooltip" class="d3-tooltip"></div>
+
+  <script>
+    (function () {
+      const rootEl = document.getElementById("stats-root");
+      const tooltipEl = document.getElementById("d3-tooltip");
+
+      const GENRE_COLORS = [
+        "#00E5FF", "#A855F7", "#00FF87", "#F59E0B",
+        "#38BDF8", "#FB7185", "#34D399", "#C084FC"
+      ];
+      const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+      function fmtDuration(ms) {
+        if (!ms || ms <= 0) return "0m";
+        const mins = Math.max(1, Math.round(ms / 60000));
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        if (h > 0 && m > 0) return h + "h " + m + "m";
+        if (h > 0) return h + "h";
+        return m + "m";
+      }
+
+      function fmtHour(h) {
+        const hr = ((Number(h) || 0) % 24 + 24) % 24;
+        if (hr === 0) return "12 AM";
+        if (hr < 12) return hr + " AM";
+        if (hr === 12) return "12 PM";
+        return (hr - 12) + " PM";
+      }
+
+      function fmtHourShort(h) {
+        const hr = ((Number(h) || 0) % 24 + 24) % 24;
+        if (hr === 0) return "12a";
+        if (hr < 12) return hr + "a";
+        if (hr === 12) return "12p";
+        return (hr - 12) + "p";
+      }
+
+      function showTooltip(evt, html) {
+        if (!tooltipEl) return;
+        tooltipEl.innerHTML = html;
+        tooltipEl.style.opacity = "1";
+        const x = evt && evt.clientX != null ? evt.clientX : window.innerWidth / 2;
+        const y = evt && evt.clientY != null ? evt.clientY : 80;
+        const left = Math.min(window.innerWidth - 220, Math.max(10, x + 12));
+        const top = Math.max(10, y - 42);
+        tooltipEl.style.left = left + "px";
+        tooltipEl.style.top = top + "px";
+      }
+
+      function hideTooltip() {
+        if (tooltipEl) tooltipEl.style.opacity = "0";
+      }
+
+      function applyTheme(theme) {
+        if (!theme) return;
+        const s = document.documentElement.style;
+        if (theme.backgroundHex) s.setProperty("--bg", theme.backgroundHex);
+        if (theme.surfaceHex) s.setProperty("--surface", theme.surfaceHex);
+        if (theme.surfaceVariantHex) s.setProperty("--surface-var", theme.surfaceVariantHex);
+        if (theme.primaryHex) s.setProperty("--primary", theme.primaryHex);
+        if (theme.secondaryHex) s.setProperty("--secondary", theme.secondaryHex);
+        if (theme.tertiaryHex) s.setProperty("--tertiary", theme.tertiaryHex);
+        if (theme.onSurfaceHex) s.setProperty("--text", theme.onSurfaceHex);
+        if (theme.onSurfaceVariantHex) s.setProperty("--text-sec", theme.onSurfaceVariantHex);
+        if (theme.outlineHex) s.setProperty("--outline", theme.outlineHex);
+      }
+
+      function buildKpiCard(label, value, sub, accentHex) {
+        const card = document.createElement("div");
+        card.className = "kpi-card";
+        card.innerHTML =
+          '<div class="kpi-label">' + escapeHtml(label) + '</div>' +
+          '<div class="kpi-value" style="color:' + (accentHex || "var(--text)") + '">' + escapeHtml(value) + '</div>' +
+          '<div class="kpi-sub">' + escapeHtml(sub || "") + '</div>';
+        return card;
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderDailyAndProfileCharts(container, bucket, comparison, labels, theme) {
+        const primary = (theme && theme.primaryHex) || "#00E5FF";
+        const secondary = (theme && theme.secondaryHex) || "#A855F7";
+        const textSec = (theme && theme.onSurfaceVariantHex) || "#94A3B8";
+        const textMain = (theme && theme.onSurfaceHex) || "#F8FAFC";
+        const outline = (theme && theme.outlineHex) || "#2A324B";
+
+        // 1A: 14-Day Viewing Activity Bar Chart
+        const cardDaily = document.createElement("div");
+        cardDaily.className = "chart-card";
+        cardDaily.innerHTML =
+          '<div class="chart-head">' +
+            '<div class="chart-title">' + escapeHtml(labels.dailyActivity || "14-Day Viewing Activity") + '</div>' +
+            '<div class="chart-subtitle">' + escapeHtml(bucket.profileName || "") + ' · ' + fmtDuration(bucket.totalViewingTimeMs) + '</div>' +
+          '</div>' +
+          '<div class="chart-svg-wrap" id="chart-daily-wrap"></div>';
+        container.appendChild(cardDaily);
+
+        const dailyData = bucket.dailyRecent || [];
+        const width = 460;
+        const height = 200;
+        const margin = { top: 14, right: 12, bottom: 32, left: 40 };
+        const iw = width - margin.left - margin.right;
+        const ih = height - margin.top - margin.bottom;
+
+        const svg = d3.select(cardDaily.querySelector("#chart-daily-wrap"))
+          .append("svg")
+          .attr("viewBox", "0 0 " + width + " " + height);
+
+        const defs = svg.append("defs");
+        const grad = defs.append("linearGradient")
+          .attr("id", "dailyGrad")
+          .attr("x1", "0%").attr("y1", "0%")
+          .attr("x2", "0%").attr("y2", "100%");
+        grad.append("stop").attr("offset", "0%").attr("stop-color", primary).attr("stop-opacity", 0.95);
+        grad.append("stop").attr("offset", "100%").attr("stop-color", secondary).attr("stop-opacity", 0.55);
+
+        const g = svg.append("g").attr("transform", "translate(" + margin.left + "," + margin.top + ")");
+
+        const x = d3.scaleBand()
+          .domain(dailyData.map(d => d.label))
+          .range([0, iw])
+          .padding(0.28);
+
+        const maxMins = Math.max(30, d3.max(dailyData, d => (d.totalMs || 0) / 60000) || 30);
+        const y = d3.scaleLinear()
+          .domain([0, maxMins])
+          .nice()
+          .range([ih, 0]);
+
+        g.append("g")
+          .selectAll("line")
+          .data(y.ticks(4))
+          .join("line")
+          .attr("x1", 0).attr("x2", iw)
+          .attr("y1", d => y(d)).attr("y2", d => y(d))
+          .attr("stroke", outline).attr("stroke-dasharray", "3,3").attr("stroke-opacity", 0.65);
+
+        g.append("g")
+          .call(d3.axisLeft(y).ticks(4).tickFormat(d => d >= 60 ? (Math.round(d / 6) / 10) + "h" : Math.round(d) + "m"))
+          .call(ax => ax.select(".domain").remove())
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textSec).attr("font-size", "10px"));
+
+        g.append("g")
+          .attr("transform", "translate(0," + ih + ")")
+          .call(d3.axisBottom(x).tickValues(dailyData.filter((_, i) => i % 2 === 0).map(d => d.label)))
+          .call(ax => ax.select(".domain").attr("stroke", outline))
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textSec).attr("font-size", "10px"));
+
+        g.selectAll("rect.bar")
+          .data(dailyData)
+          .join("rect")
+          .attr("class", "bar")
+          .attr("x", d => x(d.label))
+          .attr("y", d => y((d.totalMs || 0) / 60000))
+          .attr("width", x.bandwidth())
+          .attr("height", d => Math.max(2, ih - y((d.totalMs || 0) / 60000)))
+          .attr("rx", 4)
+          .attr("fill", d => (d.totalMs > 0 ? "url(#dailyGrad)" : outline))
+          .attr("opacity", d => (d.totalMs > 0 ? 1 : 0.45))
+          .on("pointerenter click", (evt, d) => {
+            showTooltip(evt, "<strong>" + escapeHtml(d.label) + "</strong><br/>Watched: " + fmtDuration(d.totalMs));
+          })
+          .on("pointerleave", hideTooltip);
+
+        // 1B: Profile Viewing Time Comparison Bar Chart
+        const cardProf = document.createElement("div");
+        cardProf.className = "chart-card";
+        cardProf.innerHTML =
+          '<div class="chart-head">' +
+            '<div class="chart-title">' + escapeHtml(labels.profileComparison || "Viewing Time by Profile") + '</div>' +
+            '<div class="chart-subtitle">' + (comparison.length || 0) + ' profiles</div>' +
+          '</div>' +
+          '<div class="chart-svg-wrap" id="chart-profile-comp-wrap"></div>';
+        container.appendChild(cardProf);
+
+        const profData = comparison.length ? comparison : [{
+          profileName: bucket.profileName || "Main",
+          maxRating: "NC-17",
+          avatarColorHex: primary,
+          totalViewingTimeMs: bucket.totalViewingTimeMs || 0,
+          sessionsCount: bucket.sessionsCount || 0
+        }];
+
+        const pw = 460;
+        const rowH = 38;
+        const ph = Math.max(150, profData.length * rowH + 34);
+        const pm = { top: 10, right: 64, bottom: 20, left: 104 };
+        const piw = pw - pm.left - pm.right;
+        const pih = ph - pm.top - pm.bottom;
+
+        const psvg = d3.select(cardProf.querySelector("#chart-profile-comp-wrap"))
+          .append("svg")
+          .attr("viewBox", "0 0 " + pw + " " + ph);
+
+        const pg = psvg.append("g").attr("transform", "translate(" + pm.left + "," + pm.top + ")");
+        const py = d3.scaleBand()
+          .domain(profData.map(d => d.profileName + " (" + (d.maxRating || "NC-17") + ")"))
+          .range([0, pih])
+          .padding(0.32);
+
+        const maxProfMs = Math.max(60000, d3.max(profData, d => d.totalViewingTimeMs || 0) || 60000);
+        const px = d3.scaleLinear().domain([0, maxProfMs]).range([0, piw]);
+
+        pg.append("g")
+          .call(d3.axisLeft(py))
+          .call(ax => ax.select(".domain").remove())
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textMain).attr("font-size", "11px").attr("font-weight", "700"));
+
+        pg.selectAll("rect.track")
+          .data(profData)
+          .join("rect")
+          .attr("x", 0)
+          .attr("y", d => py(d.profileName + " (" + (d.maxRating || "NC-17") + ")"))
+          .attr("width", piw)
+          .attr("height", py.bandwidth())
+          .attr("rx", 6)
+          .attr("fill", outline)
+          .attr("opacity", 0.35);
+
+        pg.selectAll("rect.fill")
+          .data(profData)
+          .join("rect")
+          .attr("x", 0)
+          .attr("y", d => py(d.profileName + " (" + (d.maxRating || "NC-17") + ")"))
+          .attr("width", d => d.totalViewingTimeMs > 0 ? Math.max(8, px(d.totalViewingTimeMs)) : 0)
+          .attr("height", py.bandwidth())
+          .attr("rx", 6)
+          .attr("fill", (d, i) => d.avatarColorHex || GENRE_COLORS[i % GENRE_COLORS.length])
+          .on("pointerenter click", (evt, d) => {
+            showTooltip(
+              evt,
+              "<strong>" + escapeHtml(d.profileName) + "</strong><br/>Total: " + fmtDuration(d.totalViewingTimeMs) +
+              "<br/>Sessions: " + (d.sessionsCount || 0)
+            );
+          })
+          .on("pointerleave", hideTooltip);
+
+        pg.selectAll("text.val")
+          .data(profData)
+          .join("text")
+          .attr("x", d => Math.min(piw + 6, px(d.totalViewingTimeMs || 0) + 8))
+          .attr("y", d => py(d.profileName + " (" + (d.maxRating || "NC-17") + ")") + py.bandwidth() / 2 + 4)
+          .attr("fill", textSec)
+          .attr("font-size", "11px")
+          .attr("font-weight", "700")
+          .text(d => fmtDuration(d.totalViewingTimeMs));
+      }
+
+      function renderGenreBreakdownCard(container, bucket, labels, theme) {
+        const textMain = (theme && theme.onSurfaceHex) || "#F8FAFC";
+        const textSec = (theme && theme.onSurfaceVariantHex) || "#94A3B8";
+        const primary = (theme && theme.primaryHex) || "#00E5FF";
+
+        const genres = (bucket.genreBreakdown || []).slice(0, 7);
+        const card = document.createElement("div");
+        card.className = "chart-card full-span";
+        card.innerHTML =
+          '<div class="chart-head">' +
+            '<div class="chart-title">' + escapeHtml(labels.genreBreakdown || "Genre Breakdown") + '</div>' +
+            '<div class="chart-subtitle">' + genres.length + ' categories · ' + fmtDuration(bucket.totalViewingTimeMs) + '</div>' +
+          '</div>' +
+          '<div class="genre-split">' +
+            '<div class="chart-svg-wrap" id="genre-donut-wrap"></div>' +
+            '<div class="genre-legend-list" id="genre-legend-list"></div>' +
+          '</div>';
+        container.appendChild(card);
+
+        const size = 200;
+        const radius = 84;
+        const innerRadius = 52;
+        const svg = d3.select(card.querySelector("#genre-donut-wrap"))
+          .append("svg")
+          .attr("viewBox", "0 0 " + size + " " + size)
+          .append("g")
+          .attr("transform", "translate(" + (size / 2) + "," + (size / 2) + ")");
+
+        const color = d3.scaleOrdinal()
+          .domain(genres.map(d => d.genre))
+          .range([primary, ...GENRE_COLORS.slice(1)]);
+
+        const pie = d3.pie()
+          .sort(null)
+          .padAngle(0.03)
+          .value(d => Math.max(1, d.totalMs || 0));
+
+        const arc = d3.arc().innerRadius(innerRadius).outerRadius(radius).cornerRadius(5);
+        const arcHover = d3.arc().innerRadius(innerRadius).outerRadius(radius + 6).cornerRadius(5);
+
+        const centerTop = svg.append("text")
+          .attr("text-anchor", "middle")
+          .attr("dy", "-0.15em")
+          .attr("fill", textMain)
+          .attr("font-size", "16px")
+          .attr("font-weight", "800")
+          .text(fmtDuration(bucket.totalViewingTimeMs));
+
+        const centerSub = svg.append("text")
+          .attr("text-anchor", "middle")
+          .attr("dy", "1.25em")
+          .attr("fill", textSec)
+          .attr("font-size", "10.5px")
+          .attr("font-weight", "600")
+          .text(bucket.topGenre || "All Genres");
+
+        svg.selectAll("path.slice")
+          .data(pie(genres))
+          .join("path")
+          .attr("class", "slice")
+          .attr("d", arc)
+          .attr("fill", d => color(d.data.genre))
+          .style("cursor", "pointer")
+          .on("pointerenter click", function (evt, d) {
+            d3.select(this).transition().duration(120).attr("d", arcHover);
+            centerTop.text(Math.round(d.data.sharePct || 0) + "%");
+            centerSub.text(d.data.genre);
+            showTooltip(
+              evt,
+              "<strong>" + escapeHtml(d.data.genre) + "</strong><br/>" +
+              fmtDuration(d.data.totalMs) + " (" + (d.data.sharePct || 0).toFixed(1) + "%)<br/>" +
+              (d.data.sessions || 0) + " sessions"
+            );
+          })
+          .on("pointerleave", function () {
+            d3.select(this).transition().duration(120).attr("d", arc);
+            centerTop.text(fmtDuration(bucket.totalViewingTimeMs));
+            centerSub.text(bucket.topGenre || "All Genres");
+            hideTooltip();
+          });
+
+        const legendEl = card.querySelector("#genre-legend-list");
+        const maxGenreMs = Math.max(1, genres.length ? genres[0].totalMs : 1);
+        genres.forEach((gItem) => {
+          const c = color(gItem.genre);
+          const pctWidth = Math.max(4, Math.round(((gItem.totalMs || 0) / maxGenreMs) * 100));
+          const row = document.createElement("div");
+          row.className = "genre-legend-row";
+          row.innerHTML =
+            '<div class="genre-legend-top">' +
+              '<span class="genre-legend-name"><span class="genre-dot" style="background:' + c + '"></span><span>' + escapeHtml(gItem.genre) + '</span></span>' +
+              '<span style="color:' + c + '">' + fmtDuration(gItem.totalMs) + ' · ' + Math.round(gItem.sharePct || 0) + '%</span>' +
+            '</div>' +
+            '<div class="genre-bar-track"><div class="genre-bar-fill" style="width:' + pctWidth + '%;background:' + c + '"></div></div>';
+          row.addEventListener("click", (evt) => {
+            showTooltip(evt, "<strong>" + escapeHtml(gItem.genre) + "</strong><br/>" + fmtDuration(gItem.totalMs) + " (" + (gItem.sharePct || 0).toFixed(1) + "%)");
+          });
+          legendEl.appendChild(row);
+        });
+      }
+
+      function renderTimeCharts(container, bucket, labels, theme) {
+        const primary = (theme && theme.primaryHex) || "#00E5FF";
+        const tertiary = (theme && theme.tertiaryHex) || "#00FF87";
+        const textSec = (theme && theme.onSurfaceVariantHex) || "#94A3B8";
+        const textMain = (theme && theme.onSurfaceHex) || "#F8FAFC";
+        const outline = (theme && theme.outlineHex) || "#2A324B";
+        const surfaceVar = (theme && theme.surfaceVariantHex) || "#1E2436";
+
+        // 3A: 24-Hour Histogram
+        const cardHourly = document.createElement("div");
+        cardHourly.className = "chart-card";
+        cardHourly.innerHTML =
+          '<div class="chart-head">' +
+            '<div class="chart-title">' + escapeHtml(labels.hourlyActivity || "Viewing by Time of Day") + '</div>' +
+            '<div class="chart-subtitle">Peak: ' + fmtHour(bucket.peakHour) + '</div>' +
+          '</div>' +
+          '<div class="chart-svg-wrap" id="chart-hourly-wrap"></div>';
+        container.appendChild(cardHourly);
+
+        const hoursData = bucket.hourlyFrequency || [];
+        const hw = 460;
+        const hh = 210;
+        const hm = { top: 14, right: 10, bottom: 32, left: 38 };
+        const hiw = hw - hm.left - hm.right;
+        const hih = hh - hm.top - hm.bottom;
+
+        const hsvg = d3.select(cardHourly.querySelector("#chart-hourly-wrap"))
+          .append("svg")
+          .attr("viewBox", "0 0 " + hw + " " + hh);
+
+        const hg = hsvg.append("g").attr("transform", "translate(" + hm.left + "," + hm.top + ")");
+        const hx = d3.scaleBand().domain(hoursData.map(d => d.hour)).range([0, hiw]).padding(0.2);
+        const maxHourMins = Math.max(15, d3.max(hoursData, d => (d.totalMs || 0) / 60000) || 15);
+        const hy = d3.scaleLinear().domain([0, maxHourMins]).nice().range([hih, 0]);
+
+        hg.append("g")
+          .selectAll("line")
+          .data(hy.ticks(4))
+          .join("line")
+          .attr("x1", 0).attr("x2", hiw)
+          .attr("y1", d => hy(d)).attr("y2", d => hy(d))
+          .attr("stroke", outline).attr("stroke-dasharray", "3,3").attr("stroke-opacity", 0.65);
+
+        hg.append("g")
+          .call(d3.axisLeft(hy).ticks(4).tickFormat(d => d >= 60 ? (Math.round(d / 6) / 10) + "h" : Math.round(d) + "m"))
+          .call(ax => ax.select(".domain").remove())
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textSec).attr("font-size", "10px"));
+
+        hg.append("g")
+          .attr("transform", "translate(0," + hih + ")")
+          .call(d3.axisBottom(hx).tickValues([0, 3, 6, 9, 12, 15, 18, 21]).tickFormat(d => fmtHourShort(d)))
+          .call(ax => ax.select(".domain").attr("stroke", outline))
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textSec).attr("font-size", "10px"));
+
+        hg.selectAll("rect.hbar")
+          .data(hoursData)
+          .join("rect")
+          .attr("class", "hbar")
+          .attr("x", d => hx(d.hour))
+          .attr("y", d => hy((d.totalMs || 0) / 60000))
+          .attr("width", hx.bandwidth())
+          .attr("height", d => Math.max(2, hih - hy((d.totalMs || 0) / 60000)))
+          .attr("rx", 3)
+          .attr("fill", d => d.hour === bucket.peakHour && d.totalMs > 0 ? tertiary : (d.totalMs > 0 ? primary : outline))
+          .attr("opacity", d => d.totalMs > 0 ? 0.95 : 0.4)
+          .on("pointerenter click", (evt, d) => {
+            showTooltip(
+              evt,
+              "<strong>" + fmtHour(d.hour) + "</strong><br/>Watched: " + fmtDuration(d.totalMs) +
+              "<br/>Sessions: " + (d.sessions || 0)
+            );
+          })
+          .on("pointerleave", hideTooltip);
+
+        // 3B: 7-Day x 24-Hour Heatmap
+        const cardHeat = document.createElement("div");
+        cardHeat.className = "chart-card";
+        cardHeat.innerHTML =
+          '<div class="chart-head">' +
+            '<div class="chart-title">' + escapeHtml(labels.weeklyHeatmap || "Day & Hour Heatmap") + '</div>' +
+            '<div class="chart-subtitle">Busiest: ' + (DAY_NAMES[bucket.peakDay] || "Fri") + " · " + fmtHour(bucket.peakHour) + '</div>' +
+          '</div>' +
+          '<div class="chart-svg-wrap" id="chart-heatmap-wrap"></div>';
+        container.appendChild(cardHeat);
+
+        const cells = bucket.timeHeatmap || [];
+        const cw = 460;
+        const ch = 210;
+        const cm = { top: 10, right: 8, bottom: 28, left: 36 };
+        const ciw = cw - cm.left - cm.right;
+        const cih = ch - cm.top - cm.bottom;
+
+        const csvg = d3.select(cardHeat.querySelector("#chart-heatmap-wrap"))
+          .append("svg")
+          .attr("viewBox", "0 0 " + cw + " " + ch);
+
+        const cg = csvg.append("g").attr("transform", "translate(" + cm.left + "," + cm.top + ")");
+        const cx = d3.scaleBand().domain(d3.range(24)).range([0, ciw]).padding(0.14);
+        const cy = d3.scaleBand().domain(d3.range(7)).range([0, cih]).padding(0.16);
+        const maxCellMs = Math.max(1, d3.max(cells, c => c.totalMs || 0) || 1);
+        const cColor = d3.scaleLinear().domain([0, maxCellMs * 0.45, maxCellMs]).range([surfaceVar, primary, tertiary]);
+
+        cg.append("g")
+          .call(d3.axisLeft(cy).tickFormat(d => DAY_NAMES[d] || ""))
+          .call(ax => ax.select(".domain").remove())
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textMain).attr("font-size", "10.5px").attr("font-weight", "600"));
+
+        cg.append("g")
+          .attr("transform", "translate(0," + cih + ")")
+          .call(d3.axisBottom(cx).tickValues([0, 4, 8, 12, 16, 20]).tickFormat(d => fmtHourShort(d)))
+          .call(ax => ax.select(".domain").remove())
+          .call(ax => ax.selectAll("line").remove())
+          .call(ax => ax.selectAll("text").attr("fill", textSec).attr("font-size", "10px"));
+
+        cg.selectAll("rect.cell")
+          .data(cells)
+          .join("rect")
+          .attr("class", "cell")
+          .attr("x", d => cx(d.hour))
+          .attr("y", d => cy(d.day))
+          .attr("width", cx.bandwidth())
+          .attr("height", cy.bandwidth())
+          .attr("rx", 3)
+          .attr("fill", d => d.totalMs > 0 ? cColor(d.totalMs) : surfaceVar)
+          .attr("stroke", outline)
+          .attr("stroke-opacity", 0.4)
+          .on("pointerenter click", (evt, d) => {
+            showTooltip(
+              evt,
+              "<strong>" + (DAY_NAMES[d.day] || "") + " at " + fmtHour(d.hour) + "</strong><br/>Watched: " + fmtDuration(d.totalMs) +
+              "<br/>Sessions: " + (d.sessions || 0)
+            );
+          })
+          .on("pointerleave", hideTooltip);
+      }
+
+      window.renderWatchStats = function (rawJson) {
+        let data = null;
+        try {
+          data = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
+        } catch (err) {
+          rootEl.innerHTML = '<div class="empty-state"><div class="empty-icon">!</div><div>Unable to parse statistics payload.</div></div>';
+          return;
+        }
+        if (!data || !data.activeBucket) return;
+
+        applyTheme(data.theme || {});
+        const bucket = data.activeBucket;
+        const labels = data.labels || {};
+        const theme = data.theme || {};
+        const comparison = data.profileComparison || [];
+        hideTooltip();
+        rootEl.innerHTML = "";
+
+        if (!bucket.totalViewingTimeMs || bucket.totalViewingTimeMs <= 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.innerHTML =
+            '<div class="empty-icon">&#9654;</div>' +
+            '<div style="font-size:16px;font-weight:800">' + escapeHtml(labels.noDataTitle || "No Watch History Yet") + '</div>' +
+            '<div style="font-size:13px;color:var(--text-sec);max-width:340px">' + escapeHtml(labels.noDataSubtitle || "Play movies, shows, music, or games to populate viewing charts.") + '</div>';
+          rootEl.appendChild(empty);
+          return;
+        }
+
+        const kpiGrid = document.createElement("div");
+        kpiGrid.className = "kpi-grid";
+        kpiGrid.appendChild(buildKpiCard(
+          labels.totalViewingTime || "Total Viewing Time",
+          fmtDuration(bucket.totalViewingTimeMs),
+          (bucket.sessionsCount || 0) + " " + (labels.sessionsLabel || "sessions"),
+          theme.primaryHex
+        ));
+        kpiGrid.appendChild(buildKpiCard(
+          labels.titlesWatchedLabel || "Titles Watched",
+          String(bucket.uniqueTitlesCount || 0),
+          "Avg " + fmtDuration(bucket.averageSessionMs || 0),
+          theme.secondaryHex
+        ));
+        kpiGrid.appendChild(buildKpiCard(
+          labels.topGenreLabel || "Top Genre",
+          bucket.topGenre || "—",
+          (bucket.genreBreakdown && bucket.genreBreakdown[0]) ? (Math.round(bucket.genreBreakdown[0].sharePct || 0) + "% share") : "",
+          theme.tertiaryHex
+        ));
+        kpiGrid.appendChild(buildKpiCard(
+          labels.peakTimeLabel || "Peak Watch Time",
+          fmtHour(bucket.peakHour),
+          DAY_NAMES[bucket.peakDay] || "",
+          theme.primaryHex
+        ));
+        rootEl.appendChild(kpiGrid);
+
+        const chartsGrid = document.createElement("div");
+        chartsGrid.className = "charts-grid";
+        rootEl.appendChild(chartsGrid);
+
+        renderDailyAndProfileCharts(chartsGrid, bucket, comparison, labels, theme);
+        renderGenreBreakdownCard(chartsGrid, bucket, labels, theme);
+        renderTimeCharts(chartsGrid, bucket, labels, theme);
+
+        if (bucket.includesEstimatedBaseline) {
+          const note = document.createElement("div");
+          note.className = "baseline-pill";
+          note.textContent = labels.estimatedBaselineNote || "Includes existing watched history baseline";
+          rootEl.appendChild(note);
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

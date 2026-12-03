@@ -26,6 +26,7 @@ data class HostMetadataPayload(
     val cast: List<String>? = null,
     val director: String? = null,
     val imdbId: String? = null,
+    val contentRating: String? = null,
     val providerName: String? = null
 )
 

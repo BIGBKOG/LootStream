@@ -372,8 +372,7 @@ class AppPreferences(context: Context) {
         context.getSharedPreferences("lootstream_app_settings", Context.MODE_PRIVATE)
 
     companion object {
-        private const val KEY_USER_PROFILE_NAME = "key_user_profile_name"
-        private const val KEY_USER_PROFILE_AVATAR_PATH = "key_user_profile_avatar_path"
+        private const val KEY_ACTIVE_HOST_PROFILE_KEY = "key_active_host_profile_key"
         private const val KEY_LOW_END_OPTIMIZATION = "key_low_end_optimization"
         private const val KEY_THEME_MODE = "key_theme_mode"
         private const val KEY_ACCENT_THEME = "key_accent_theme"
@@ -417,6 +416,7 @@ class AppPreferences(context: Context) {
         private const val KEY_EMULATOR_FF_RATIO = "key_emulator_ff_ratio"
         private const val KEY_EMULATOR_REWIND_ENABLED = "key_emulator_rewind_enabled"
         private const val KEY_EMULATOR_SAVE_SLOT = "key_emulator_save_slot"
+        private const val KEY_OFFLINE_DOWNLOAD_MODE = "key_offline_download_mode"
     }
 
     var themeMode: ThemeMode
@@ -550,13 +550,9 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_DATA_SAVER_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_DATA_SAVER_MODE, value).apply()
 
-    var userProfileName: String
-        get() = prefs.getString(KEY_USER_PROFILE_NAME, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_USER_PROFILE_NAME, value).apply()
-
-    var userProfileAvatarPath: String
-        get() = prefs.getString(KEY_USER_PROFILE_AVATAR_PATH, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_USER_PROFILE_AVATAR_PATH, value).apply()
+    var activeHostProfileKey: String
+        get() = prefs.getString(KEY_ACTIVE_HOST_PROFILE_KEY, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_ACTIVE_HOST_PROFILE_KEY, value).apply()
 
     var appLanguage: AppLanguage
         get() = AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.ENGLISH.code))
@@ -633,4 +629,8 @@ class AppPreferences(context: Context) {
     var emulatorSaveSlot: Int
         get() = prefs.getInt(KEY_EMULATOR_SAVE_SLOT, 0).coerceIn(0, 3)
         set(value) = prefs.edit().putInt(KEY_EMULATOR_SAVE_SLOT, value.coerceIn(0, 3)).apply()
+
+    var isOfflineModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OFFLINE_DOWNLOAD_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_OFFLINE_DOWNLOAD_MODE, value).apply()
 }

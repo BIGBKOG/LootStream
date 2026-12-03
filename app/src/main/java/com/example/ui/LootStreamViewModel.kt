@@ -8,6 +8,8 @@ import com.example.BuildConfig
 import com.example.LootDropApplication
 import com.example.data.local.AppDatabase
 import com.example.data.model.CollectionsFilter
+import com.example.data.model.ContentRatingLimit
+import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MainTab
 import com.example.data.model.MediaItem
@@ -16,16 +18,24 @@ import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.PlayerResizeMode
-import com.example.data.model.UserProfile
+import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
+import com.example.data.stats.WatchStatisticsAggregator
+import com.example.data.stats.WatchStatisticsSnapshot
 import com.example.data.remote.ApiClient
 import com.example.data.remote.DiscoveredHost
+import com.example.data.remote.DownloadTaskProgress
 import com.example.data.remote.GitHubAppUpdateInfo
 import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.remote.LootStreamHostClient
+import com.example.data.remote.isOfflineHostError
 import com.example.data.repository.MediaRepository
 import com.example.i18n.AppLanguage
+import com.example.i18n.AppStrings
 import com.example.i18n.LocaleSyncHelper
+import com.example.i18n.StringsEn
+import com.example.i18n.StringsEs
+import com.example.i18n.StringsFr
 import com.example.emulator.EmulationEngineMode
 import com.example.emulator.LibretroCore
 import com.example.emulator.RetroArchConfig
@@ -42,13 +52,13 @@ import com.example.preferences.TargetFrameRate
 import com.example.preferences.ThemeMode
 import com.example.util.CustomFontHelper
 import com.example.util.MediaBackupManager
-import com.example.util.UserProfileManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,18 +66,22 @@ import kotlinx.coroutines.withContext
 data class MediaStorageMetrics(
     val diskCacheBytes: Long = 0L,
     val httpCacheBytes: Long = 0L,
-    val databaseBytes: Long = 0L
+    val databaseBytes: Long = 0L,
+    val offlineDownloadsBytes: Long = 0L
 ) {
-    val totalBytes: Long get() = diskCacheBytes + httpCacheBytes + databaseBytes
+    val totalBytes: Long get() = diskCacheBytes + httpCacheBytes + databaseBytes + offlineDownloadsBytes
     val formattedTotal: String get() = formatBytes(totalBytes)
     val formattedImageCache: String get() = formatBytes(diskCacheBytes)
     val formattedHttpCache: String get() = formatBytes(httpCacheBytes)
     val formattedDatabase: String get() = formatBytes(databaseBytes)
+    val formattedOfflineDownloads: String get() = formatBytes(offlineDownloadsBytes)
 
     private fun formatBytes(bytes: Long): String {
         val kb = bytes / 1024.0
         val mb = kb / 1024.0
+        val gb = mb / 1024.0
         return when {
+            gb >= 1.0 -> String.format(java.util.Locale.US, "%.2f GB", gb)
             mb >= 1.0 -> String.format(java.util.Locale.US, "%.1f MB", mb)
             kb >= 1.0 -> String.format(java.util.Locale.US, "%.0f KB", kb)
             else -> "$bytes B"
@@ -108,9 +122,65 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     val servers: StateFlow<List<HostServerConfig>> = repository.observeServers()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val stats: StateFlow<MediaLibraryStats> = combine(allMediaItems, servers) { items, srvList ->
+    val serverOnlineStatus: StateFlow<Map<String, Boolean>> = repository.serverOnlineStatus
+
+    val hostProfiles: StateFlow<List<HostProfile>> = repository.observeHostProfiles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _activeHostProfileKey = MutableStateFlow(preferences.activeHostProfileKey)
+
+    val activeHostProfile: StateFlow<HostProfile?> = combine(
+        hostProfiles,
+        _activeHostProfileKey
+    ) { profiles, key ->
+        profiles.firstOrNull { it.compositeKey == key }
+            ?: profiles.firstOrNull { it.isActiveOnHost }
+            ?: profiles.firstOrNull { it.isDefault }
+            ?: profiles.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    val activeRatingLimit: StateFlow<ContentRatingLimit> = activeHostProfile
+        .map { it?.maxRating ?: ContentRatingLimit.NC_17 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ContentRatingLimit.NC_17)
+
+    private val ratingScopedMediaItems: StateFlow<List<MediaItem>> = combine(
+        allMediaItems,
+        activeRatingLimit
+    ) { items, maxRating ->
+        if (maxRating == ContentRatingLimit.NC_17) {
+            items
+        } else {
+            items.filter { ContentRatingLimit.isAllowed(it.contentRating, maxRating) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val stats: StateFlow<MediaLibraryStats> = combine(ratingScopedMediaItems, servers) { items, srvList ->
         repository.computeStats(items, srvList)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), MediaLibraryStats())
+
+    val watchSessions: StateFlow<List<WatchSession>> = repository.observeWatchSessions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _statsSelectedProfileKey = MutableStateFlow(WatchStatisticsAggregator.ALL_PROFILES_KEY)
+    val statsSelectedProfileKey: StateFlow<String> = _statsSelectedProfileKey.asStateFlow()
+
+    val watchStatisticsSnapshot: StateFlow<WatchStatisticsSnapshot> = combine(
+        hostProfiles,
+        watchSessions,
+        allMediaItems,
+        _statsSelectedProfileKey
+    ) { profiles, sessions, items, selKey ->
+        WatchStatisticsAggregator.aggregate(
+            profiles = profiles,
+            sessions = sessions,
+            libraryItems = items,
+            selectedProfileKey = selKey
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000L),
+        WatchStatisticsAggregator.aggregate(emptyList(), emptyList(), emptyList())
+    )
 
     // Navigation & Filtering
     private val _selectedTab = MutableStateFlow(preferences.defaultTab)
@@ -140,8 +210,17 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _collectionsFilter = MutableStateFlow(preferences.collectionsFilter)
     val collectionsFilter: StateFlow<CollectionsFilter> = _collectionsFilter.asStateFlow()
 
+    private val _isOfflineModeEnabled = MutableStateFlow(preferences.isOfflineModeEnabled)
+    val isOfflineModeEnabled: StateFlow<Boolean> = _isOfflineModeEnabled.asStateFlow()
+
+    val activeDownloads: StateFlow<Map<String, DownloadTaskProgress>> = repository.activeDownloads
+
+    val offlineLibraryItems: StateFlow<List<MediaItem>> = ratingScopedMediaItems.combine(_isOfflineModeEnabled) { items, _ ->
+        items.filter { it.isAvailableOffline }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     val filteredLibraryItems: StateFlow<List<MediaItem>> = combine(
-        allMediaItems,
+        ratingScopedMediaItems,
         _searchQuery,
         _sourceFilter,
         _mediaTypeFilter,
@@ -149,13 +228,16 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     ) { items, query, src, type, status ->
         FilterParams(items, query, src, type, status)
     }.combine(_sortOption) { params, sort ->
+        params to sort
+    }.combine(_isOfflineModeEnabled) { (params, sort), offlineOnly ->
         MediaFilterEngine.filterAndSort(
             items = params.items,
             searchQuery = params.query,
             sourceFilter = params.source,
             mediaTypeFilter = params.type,
             watchStatusFilter = params.status,
-            sortOption = sort
+            sortOption = sort,
+            offlineModeOnly = offlineOnly
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
@@ -167,37 +249,59 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         val status: WatchStatus?
     )
 
-    val continueWatchingItems: StateFlow<List<MediaItem>> = allMediaItems.combine(_searchQuery) { items, _ ->
-        items.filter { it.isResumeAvailable || it.watchStatus == WatchStatus.IN_PROGRESS }
-            .sortedByDescending { it.lastPlayedAt }
+    val continueWatchingItems: StateFlow<List<MediaItem>> = combine(
+        ratingScopedMediaItems,
+        _isOfflineModeEnabled
+    ) { items, offlineOnly ->
+        items.filter {
+            (!offlineOnly || it.isAvailableOffline) &&
+                (it.isResumeAvailable || it.watchStatus == WatchStatus.IN_PROGRESS)
+        }.sortedByDescending { it.lastPlayedAt }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val recentlyAddedItems: StateFlow<List<MediaItem>> = allMediaItems.combine(_searchQuery) { items, _ ->
-        items.sortedByDescending { it.addedAt }.take(20)
+    val recentlyAddedItems: StateFlow<List<MediaItem>> = combine(
+        ratingScopedMediaItems,
+        _isOfflineModeEnabled
+    ) { items, offlineOnly ->
+        items.filter { !offlineOnly || it.isAvailableOffline }
+            .sortedByDescending { it.addedAt }
+            .take(20)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val upNextQueueItems: StateFlow<List<MediaItem>> = allMediaItems.combine(_searchQuery) { items, query ->
+    val upNextQueueItems: StateFlow<List<MediaItem>> = combine(
+        ratingScopedMediaItems,
+        _searchQuery,
+        _isOfflineModeEnabled
+    ) { items, query, offlineOnly ->
         val q = query.trim().lowercase()
         items.filter {
-            (it.isWatchlist && it.watchStatus != WatchStatus.WATCHED) &&
+            (!offlineOnly || it.isAvailableOffline) &&
+                (it.isWatchlist && it.watchStatus != WatchStatus.WATCHED) &&
                 (q.isEmpty() || it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q))
         }.sortedByDescending { it.addedAt }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val recentlyWatchedItems: StateFlow<List<MediaItem>> = allMediaItems.combine(_searchQuery) { items, query ->
+    val recentlyWatchedItems: StateFlow<List<MediaItem>> = combine(
+        ratingScopedMediaItems,
+        _searchQuery,
+        _isOfflineModeEnabled
+    ) { items, query, offlineOnly ->
         val q = query.trim().lowercase()
         items.filter {
-            it.watchStatus == WatchStatus.WATCHED &&
+            (!offlineOnly || it.isAvailableOffline) &&
+                it.watchStatus == WatchStatus.WATCHED &&
                 (q.isEmpty() || it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q))
         }.sortedByDescending { it.lastPlayedAt }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val collectionsItems: StateFlow<List<MediaItem>> = combine(
-        allMediaItems,
+        ratingScopedMediaItems,
         _collectionsFilter,
-        _searchQuery
-    ) { items, filter, query ->
-        MediaFilterEngine.filterCollections(items, filter, query)
+        _searchQuery,
+        _isOfflineModeEnabled
+    ) { items, filter, query, offlineOnly ->
+        val scoped = if (offlineOnly) items.filter { it.isAvailableOffline } else items
+        MediaFilterEngine.filterCollections(scoped, filter, query)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     // Status & Dialogs
@@ -224,6 +328,24 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _selectedMediaDetail = MutableStateFlow<MediaItem?>(null)
     val selectedMediaDetail: StateFlow<MediaItem?> = _selectedMediaDetail.asStateFlow()
+
+    private val _subtitleDialogItem = MutableStateFlow<MediaItem?>(null)
+    val subtitleDialogItem: StateFlow<MediaItem?> = _subtitleDialogItem.asStateFlow()
+
+    private val _subtitleDialogInitialPosMs = MutableStateFlow(0L)
+    val subtitleDialogInitialPosMs: StateFlow<Long> = _subtitleDialogInitialPosMs.asStateFlow()
+
+    private val _subtitleDraftText = MutableStateFlow("WEBVTT\n\n")
+    val subtitleDraftText: StateFlow<String> = _subtitleDraftText.asStateFlow()
+
+    private val _isSubtitleBusy = MutableStateFlow(false)
+    val isSubtitleBusy: StateFlow<Boolean> = _isSubtitleBusy.asStateFlow()
+
+    private val _subtitleDialogStatus = MutableStateFlow<String?>(null)
+    val subtitleDialogStatus: StateFlow<String?> = _subtitleDialogStatus.asStateFlow()
+
+    private val _subtitleDialogError = MutableStateFlow<String?>(null)
+    val subtitleDialogError: StateFlow<String?> = _subtitleDialogError.asStateFlow()
 
     private val _activeEmulatorItem = MutableStateFlow<MediaItem?>(null)
     val activeEmulatorItem: StateFlow<MediaItem?> = _activeEmulatorItem.asStateFlow()
@@ -266,6 +388,9 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _showProfileDialog = MutableStateFlow(false)
     val showProfileDialog: StateFlow<Boolean> = _showProfileDialog.asStateFlow()
+
+    private val _showWatchStatisticsDialog = MutableStateFlow(false)
+    val showWatchStatisticsDialog: StateFlow<Boolean> = _showWatchStatisticsDialog.asStateFlow()
 
     private val _showInitialLanguageDialog = MutableStateFlow(!preferences.hasSelectedInitialLanguage)
     val showInitialLanguageDialog: StateFlow<Boolean> = _showInitialLanguageDialog.asStateFlow()
@@ -340,8 +465,11 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _appLanguage = MutableStateFlow(preferences.appLanguage)
     val appLanguage: StateFlow<AppLanguage> = _appLanguage.asStateFlow()
 
-    private val _userProfile = MutableStateFlow(UserProfileManager.getProfile(preferences))
-    val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
+    private val _isProfileActionBusy = MutableStateFlow(false)
+    val isProfileActionBusy: StateFlow<Boolean> = _isProfileActionBusy.asStateFlow()
+
+    private val _profileDialogError = MutableStateFlow<String?>(null)
+    val profileDialogError: StateFlow<String?> = _profileDialogError.asStateFlow()
 
     private val _storageMetrics = MutableStateFlow(MediaStorageMetrics())
     val storageMetrics: StateFlow<MediaStorageMetrics> = _storageMetrics.asStateFlow()
@@ -367,6 +495,20 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
 
+    private fun currentStrings(): AppStrings = when (preferences.appLanguage) {
+        AppLanguage.SPANISH -> StringsEs
+        AppLanguage.FRENCH -> StringsFr
+        AppLanguage.ENGLISH -> StringsEn
+    }
+
+    private fun formatHostError(err: Throwable, fallback: String): String {
+        return if (err.isOfflineHostError()) {
+            currentStrings().hostOfflineError
+        } else {
+            err.message?.takeIf { it.isNotBlank() } ?: fallback
+        }
+    }
+
     fun setDetectedRefreshRate(hz: Int) {
         if (hz > 0) _detectedRefreshRate.value = hz
     }
@@ -387,15 +529,33 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
-            if (preferences.autoSyncServersOnOpen) {
-                val existingServers = repository.getAllServersOnce()
-                if (existingServers.isNotEmpty()) {
-                    repository.syncAllServers()
+            repository.downloadEvents.collect { evt ->
+                if (evt.success) {
+                    _statusMessage.value = evt.message
+                    refreshStorageMetrics()
+                } else {
+                    _errorMessage.value = evt.message
                 }
             }
-            enrichMissingMetadata(silent = true)
         }
-        if (preferences.autoCheckUpdates) {
+        viewModelScope.launch {
+            if (!preferences.isOfflineModeEnabled) {
+                val existingServers = repository.getAllServersOnce()
+                if (existingServers.isNotEmpty()) {
+                    if (preferences.autoSyncServersOnOpen) {
+                        repository.syncAllServers().onFailure { err ->
+                            if (err.isOfflineHostError()) {
+                                _errorMessage.value = currentStrings().hostOfflineError
+                            }
+                        }
+                    } else {
+                        repository.probeServersStatus()
+                    }
+                }
+                enrichMissingMetadata(silent = true)
+            }
+        }
+        if (preferences.autoCheckUpdates && !preferences.isOfflineModeEnabled) {
             val now = System.currentTimeMillis()
             val twelveHoursMs = 12L * 3600L * 1000L
             if (now - preferences.lastUpdateCheckMs >= twelveHoursMs) {
@@ -469,11 +629,124 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _selectedMediaDetail.value = null
     }
 
+    fun openCreateSubtitles(item: MediaItem, positionMs: Long? = null) {
+        if (!item.supportsSubtitles) return
+        val activePos = if (playbackState.value.currentItem?.id == item.id) {
+            playbackState.value.positionMs
+        } else {
+            item.playbackPositionMs
+        }
+        _subtitleDialogInitialPosMs.value = (positionMs ?: activePos).coerceAtLeast(0L)
+        _subtitleDialogStatus.value = null
+        _subtitleDialogError.value = null
+        _subtitleDraftText.value = "WEBVTT\n\n"
+        _subtitleDialogItem.value = item
+
+        if (item.hasSubtitles) {
+            viewModelScope.launch {
+                _isSubtitleBusy.value = true
+                val existing = repository.readSubtitlesForItem(item)
+                _isSubtitleBusy.value = false
+                if (!existing.isNullOrBlank()) {
+                    _subtitleDraftText.value = existing
+                }
+            }
+        }
+    }
+
+    fun dismissCreateSubtitles() {
+        _subtitleDialogItem.value = null
+        _subtitleDialogStatus.value = null
+        _subtitleDialogError.value = null
+        _isSubtitleBusy.value = false
+    }
+
+    fun updateSubtitleDraft(text: String) {
+        _subtitleDraftText.value = text
+    }
+
+    fun autoGenerateSubtitlesForDialog() {
+        val target = _subtitleDialogItem.value ?: return
+        if (_isSubtitleBusy.value) return
+        viewModelScope.launch {
+            _isSubtitleBusy.value = true
+            _subtitleDialogError.value = null
+            _subtitleDialogStatus.value = "Checking embedded tracks & speech transcription..."
+            val res = repository.generateSubtitlesForItem(target)
+            _isSubtitleBusy.value = false
+            res.onSuccess { outcome ->
+                _subtitleDialogItem.value = outcome.updatedItem
+                if (outcome.content.isNotBlank()) {
+                    _subtitleDraftText.value = outcome.content
+                }
+                if (_selectedMediaDetail.value?.id == outcome.updatedItem.id) {
+                    _selectedMediaDetail.value = outcome.updatedItem
+                }
+                playbackController.updateActiveItemSubtitles(outcome.updatedItem)
+                _subtitleDialogStatus.value = outcome.message
+                _statusMessage.value = outcome.message
+            }.onFailure { err ->
+                _subtitleDialogStatus.value = null
+                _subtitleDialogError.value = err.message ?: "Unable to auto-generate subtitles"
+            }
+        }
+    }
+
+    fun saveSubtitlesFromDialog(rawContent: String) {
+        val target = _subtitleDialogItem.value ?: return
+        if (_isSubtitleBusy.value) return
+        viewModelScope.launch {
+            _isSubtitleBusy.value = true
+            _subtitleDialogError.value = null
+            _subtitleDialogStatus.value = "Saving subtitles..."
+            val res = repository.saveSubtitlesForItem(target, rawContent)
+            _isSubtitleBusy.value = false
+            res.onSuccess { outcome ->
+                _subtitleDialogItem.value = outcome.updatedItem
+                _subtitleDraftText.value = outcome.content
+                if (_selectedMediaDetail.value?.id == outcome.updatedItem.id) {
+                    _selectedMediaDetail.value = outcome.updatedItem
+                }
+                playbackController.updateActiveItemSubtitles(outcome.updatedItem)
+                _statusMessage.value = outcome.message
+                dismissCreateSubtitles()
+            }.onFailure { err ->
+                _subtitleDialogStatus.value = null
+                _subtitleDialogError.value = err.message ?: "Unable to save subtitles"
+            }
+        }
+    }
+
+    fun deleteSubtitlesFromDialog() {
+        val target = _subtitleDialogItem.value ?: return
+        if (_isSubtitleBusy.value) return
+        viewModelScope.launch {
+            _isSubtitleBusy.value = true
+            _subtitleDialogError.value = null
+            val res = repository.deleteSubtitlesForItem(target)
+            _isSubtitleBusy.value = false
+            res.onSuccess { updated ->
+                if (_selectedMediaDetail.value?.id == updated.id) {
+                    _selectedMediaDetail.value = updated
+                }
+                playbackController.updateActiveItemSubtitles(updated)
+                _statusMessage.value = "Removed subtitles for \"${updated.title}\""
+                dismissCreateSubtitles()
+            }.onFailure { err ->
+                _subtitleDialogError.value = err.message ?: "Unable to delete subtitles"
+            }
+        }
+    }
+
     fun setShowAddMediaSheet(show: Boolean) { _showAddMediaSheet.value = show }
     fun setShowHostDialog(show: Boolean) { _showHostDialog.value = show }
     fun setShowStreamUrlDialog(show: Boolean) { _showStreamUrlDialog.value = show }
     fun setShowFilterSheet(show: Boolean) { _showFilterSheet.value = show }
     fun setShowProfileDialog(show: Boolean) { _showProfileDialog.value = show }
+    fun setShowWatchStatisticsDialog(show: Boolean) { _showWatchStatisticsDialog.value = show }
+    fun setStatsSelectedProfileKey(profileKey: String) {
+        _statsSelectedProfileKey.value = profileKey.ifBlank { WatchStatisticsAggregator.ALL_PROFILES_KEY }
+    }
 
     fun dismissStatusMessage() { _statusMessage.value = null }
     fun dismissErrorMessage() { _errorMessage.value = null }
@@ -592,7 +865,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
-                val msg = err.message ?: "Unable to connect to LootStream PC Host"
+                val msg = formatHostError(err, "Unable to connect to LootStream PC Host")
                 _errorMessage.value = msg
                 onComplete(false, msg)
             }
@@ -619,7 +892,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
-                val msg = err.message ?: "Unable to connect using 6-digit code"
+                val msg = formatHostError(err, "Unable to connect using 6-digit code")
                 _errorMessage.value = msg
                 onComplete(false, msg)
             }
@@ -652,7 +925,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
-                val msg = err.message ?: "Unable to pair from QR code"
+                val msg = formatHostError(err, "Unable to pair from QR code")
                 _errorMessage.value = msg
                 onComplete(false, msg)
             }
@@ -669,7 +942,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
-                _errorMessage.value = err.message ?: "Server sync failed"
+                _errorMessage.value = formatHostError(err, "Server sync failed")
             }
         }
     }
@@ -686,8 +959,17 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
-                if (!silent) _errorMessage.value = err.message ?: "Sync failed"
+                val msg = formatHostError(err, "Sync failed")
+                if (!silent || err.isOfflineHostError()) {
+                    _errorMessage.value = msg
+                }
             }
+        }
+    }
+
+    fun probeServersStatus() {
+        viewModelScope.launch {
+            repository.probeServersStatus()
         }
     }
 
@@ -868,6 +1150,68 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setOfflineModeEnabled(enabled: Boolean) {
+        preferences.isOfflineModeEnabled = enabled
+        _isOfflineModeEnabled.value = enabled
+        if (enabled) {
+            _statusMessage.value = "Download Mode active — showing offline & local media"
+        } else {
+            _statusMessage.value = "Online Mode restored — showing full library"
+            if (preferences.autoSyncServersOnOpen) {
+                syncAllServers(silent = true)
+            }
+        }
+    }
+
+    fun downloadMediaItem(item: MediaItem) {
+        if (item.isDownloadedOffline) {
+            _statusMessage.value = "\"${item.title}\" is already saved offline"
+            return
+        }
+        if (!item.supportsDownload) {
+            _errorMessage.value = "Cannot download this media type"
+            return
+        }
+        val queued = repository.enqueueDownload(item)
+        if (queued) {
+            _statusMessage.value = "Downloading \"${item.title}\" for offline viewing..."
+        }
+    }
+
+    fun downloadMediaItems(items: List<MediaItem>, label: String = "episodes") {
+        val candidates = items.filter { it.supportsDownload && !it.isDownloadedOffline }
+        if (candidates.isEmpty()) {
+            _statusMessage.value = "All $label are already saved offline"
+            return
+        }
+        val queued = repository.enqueueBatchDownload(candidates)
+        if (queued > 0) {
+            _statusMessage.value = "Queued $queued $label for offline download"
+        }
+    }
+
+    fun cancelMediaDownload(itemId: String) {
+        repository.cancelDownload(itemId)
+        _statusMessage.value = "Download cancelled"
+    }
+
+    fun removeOfflineDownload(item: MediaItem) {
+        viewModelScope.launch {
+            repository.removeDownloadedMedia(item)
+            refreshStorageMetrics()
+            _statusMessage.value = "Removed offline download for \"${item.title}\""
+        }
+    }
+
+    fun removeAllOfflineDownloads() {
+        viewModelScope.launch {
+            val freed = repository.removeAllDownloadedMedia()
+            refreshStorageMetrics()
+            val freedMb = String.format(java.util.Locale.US, "%.1f MB", freed / (1024.0 * 1024.0))
+            _statusMessage.value = "Removed all offline downloads ($freedMb freed)"
+        }
+    }
+
     fun clearImageAndHttpCaches() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -886,21 +1230,105 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             _storageMetrics.value = MediaStorageMetrics(
                 diskCacheBytes = LootDropApplication.getDiskCacheSizeBytes(app),
                 httpCacheBytes = LootDropApplication.getHttpCacheSizeBytes(app),
-                databaseBytes = LootDropApplication.getDatabaseSizeBytes(app)
+                databaseBytes = LootDropApplication.getDatabaseSizeBytes(app),
+                offlineDownloadsBytes = LootDropApplication.getOfflineDownloadsSizeBytes(app)
             )
         }
     }
 
-    fun saveProfile(name: String, avatarUri: Uri?, removeAvatar: Boolean) {
-        val updated = UserProfileManager.saveProfile(
-            context = getApplication(),
-            preferences = preferences,
-            name = name,
-            avatarUri = avatarUri,
-            removeAvatar = removeAvatar
-        )
-        _userProfile.value = updated
-        _statusMessage.value = "Profile updated"
+    fun clearProfileDialogError() {
+        _profileDialogError.value = null
+    }
+
+    fun selectHostProfile(profile: HostProfile) {
+        preferences.activeHostProfileKey = profile.compositeKey
+        _activeHostProfileKey.value = profile.compositeKey
+        _profileDialogError.value = null
+        viewModelScope.launch {
+            _isProfileActionBusy.value = true
+            val res = repository.selectHostProfile(profile)
+            _isProfileActionBusy.value = false
+            res.onFailure { err ->
+                if (err.isOfflineHostError()) {
+                    _statusMessage.value = "Switched to ${profile.name} (${currentStrings().hostOfflineError})"
+                } else {
+                    _profileDialogError.value = formatHostError(err, "Unable to switch profile on host")
+                }
+            }.onSuccess {
+                _statusMessage.value = "Profile: ${profile.name} (${profile.maxRating.label})"
+            }
+        }
+    }
+
+    fun createHostProfile(serverId: String, name: String, maxRating: ContentRatingLimit) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            _isProfileActionBusy.value = true
+            _profileDialogError.value = null
+            val res = repository.createHostProfile(serverId, trimmed, maxRating)
+            _isProfileActionBusy.value = false
+            res.onSuccess { payload ->
+                val created = payload.profiles.firstOrNull { it.id == payload.activeProfileId }
+                    ?: payload.profiles.lastOrNull()
+                if (created != null) {
+                    preferences.activeHostProfileKey = created.compositeKey
+                    _activeHostProfileKey.value = created.compositeKey
+                }
+                _statusMessage.value = "Added profile \"$trimmed\" (${maxRating.label})"
+            }.onFailure { err ->
+                val msg = formatHostError(err, "Unable to create profile on host")
+                _profileDialogError.value = msg
+                _errorMessage.value = msg
+            }
+        }
+    }
+
+    fun updateHostProfile(
+        profile: HostProfile,
+        newName: String? = null,
+        maxRating: ContentRatingLimit
+    ) {
+        viewModelScope.launch {
+            _isProfileActionBusy.value = true
+            _profileDialogError.value = null
+            val res = repository.updateHostProfile(profile, newName, maxRating)
+            _isProfileActionBusy.value = false
+            res.onSuccess {
+                _statusMessage.value = "${newName ?: profile.name}: ${maxRating.label}"
+            }.onFailure { err ->
+                val msg = formatHostError(err, "Unable to update profile")
+                _profileDialogError.value = msg
+                _errorMessage.value = msg
+            }
+        }
+    }
+
+    fun limitProfileToPg13(profile: HostProfile) {
+        updateHostProfile(profile = profile, maxRating = ContentRatingLimit.PG_13)
+    }
+
+    fun deleteHostProfile(profile: HostProfile) {
+        viewModelScope.launch {
+            _isProfileActionBusy.value = true
+            _profileDialogError.value = null
+            val res = repository.deleteHostProfile(profile)
+            _isProfileActionBusy.value = false
+            res.onSuccess { payload ->
+                if (preferences.activeHostProfileKey == profile.compositeKey) {
+                    val next = payload.profiles.firstOrNull { it.id == payload.activeProfileId }
+                        ?: payload.profiles.firstOrNull()
+                    val nextKey = next?.compositeKey.orEmpty()
+                    preferences.activeHostProfileKey = nextKey
+                    _activeHostProfileKey.value = nextKey
+                }
+                _statusMessage.value = "Removed profile \"${profile.name}\""
+            }.onFailure { err ->
+                val msg = formatHostError(err, "Unable to delete profile")
+                _profileDialogError.value = msg
+                _errorMessage.value = msg
+            }
+        }
     }
 
     fun importCustomFont(uri: Uri) {
@@ -1195,10 +1623,11 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _dpiScaleMode.value = preferences.dpiScaleMode
         _isDataSaverMode.value = preferences.isDataSaverMode
         _appLanguage.value = preferences.appLanguage
+        _isOfflineModeEnabled.value = preferences.isOfflineModeEnabled
         _autoCheckUpdates.value = preferences.autoCheckUpdates
         _lastUpdateCheckMs.value = preferences.lastUpdateCheckMs
         _dismissedUpdateVersion.value = preferences.dismissedUpdateVersion
-        _userProfile.value = UserProfileManager.getProfile(preferences)
+        _activeHostProfileKey.value = preferences.activeHostProfileKey
         _retroArchConfig.value = readRetroArchConfigFromPrefs()
     }
 

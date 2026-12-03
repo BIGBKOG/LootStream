@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MediaItem
+import com.example.data.remote.DownloadTaskProgress
 import com.example.i18n.LocalAppStrings
 import com.example.preferences.CardDensity
 import com.example.ui.components.CompactMediaCard
@@ -68,6 +69,10 @@ fun UpNextTimelineTabContent(
     onPlayClick: (MediaItem, List<MediaItem>) -> Unit,
     onToggleFavorite: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    activeDownloads: Map<String, DownloadTaskProgress> = emptyMap(),
+    onDownloadItem: (MediaItem) -> Unit = {},
+    onCancelDownload: (MediaItem) -> Unit = {},
+    onRemoveDownload: (MediaItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -148,7 +153,11 @@ fun UpNextTimelineTabContent(
                             onItemClick = onItemClick,
                             onPlayClick = { onPlayClick(it, continueWatchingItems) },
                             onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist
+                            onToggleWatchlist = onToggleWatchlist,
+                            downloadProgress = activeDownloads[item.id],
+                            onDownloadItem = onDownloadItem,
+                            onCancelDownload = onCancelDownload,
+                            onRemoveDownload = onRemoveDownload
                         )
                     }
                 }
@@ -174,7 +183,11 @@ fun UpNextTimelineTabContent(
                             onItemClick = onItemClick,
                             onPlayClick = { onPlayClick(it, queueItems) },
                             onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist
+                            onToggleWatchlist = onToggleWatchlist,
+                            downloadProgress = activeDownloads[item.id],
+                            onDownloadItem = onDownloadItem,
+                            onCancelDownload = onCancelDownload,
+                            onRemoveDownload = onRemoveDownload
                         )
                     }
                 }
@@ -200,7 +213,11 @@ fun UpNextTimelineTabContent(
                             onItemClick = onItemClick,
                             onPlayClick = { onPlayClick(it, recentlyWatchedItems) },
                             onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist
+                            onToggleWatchlist = onToggleWatchlist,
+                            downloadProgress = activeDownloads[item.id],
+                            onDownloadItem = onDownloadItem,
+                            onCancelDownload = onCancelDownload,
+                            onRemoveDownload = onRemoveDownload
                         )
                     }
                 }
@@ -265,7 +282,11 @@ private fun TimelineMediaCardSlot(
     onItemClick: (MediaItem) -> Unit,
     onPlayClick: (MediaItem) -> Unit,
     onToggleFavorite: (MediaItem) -> Unit,
-    onToggleWatchlist: (MediaItem) -> Unit
+    onToggleWatchlist: (MediaItem) -> Unit,
+    downloadProgress: DownloadTaskProgress? = null,
+    onDownloadItem: (MediaItem) -> Unit = {},
+    onCancelDownload: (MediaItem) -> Unit = {},
+    onRemoveDownload: (MediaItem) -> Unit = {}
 ) {
     when (cardDensity) {
         CardDensity.RICH_CARDS -> RichMediaCard(
@@ -278,7 +299,12 @@ private fun TimelineMediaCardSlot(
             onCardClick = onItemClick,
             onPlayClick = onPlayClick,
             onToggleFavorite = onToggleFavorite,
-            onToggleWatchlist = onToggleWatchlist
+            onToggleWatchlist = onToggleWatchlist,
+            downloadProgress = downloadProgress,
+            onDownloadClick = { target ->
+                if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+            },
+            onCancelDownload = onCancelDownload
         )
         CardDensity.COMPACT_CARDS -> CompactMediaCard(
             item = item,
@@ -286,7 +312,12 @@ private fun TimelineMediaCardSlot(
             showResumeBar = showResumeBar,
             onCardClick = onItemClick,
             onPlayClick = onPlayClick,
-            onToggleFavorite = onToggleFavorite
+            onToggleFavorite = onToggleFavorite,
+            downloadProgress = downloadProgress,
+            onDownloadClick = { target ->
+                if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+            },
+            onCancelDownload = onCancelDownload
         )
         CardDensity.MINIMAL_LIST -> MinimalMediaCard(
             item = item,

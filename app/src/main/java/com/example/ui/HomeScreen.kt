@@ -120,10 +120,16 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val showResumeBar by viewModel.showResumeBar.collectAsState()
     val isAnimationsEnabled by viewModel.isAnimationsEnabled.collectAsState()
     val isLowEndOptimization by viewModel.isLowEndOptimization.collectAsState()
-    val userProfile by viewModel.userProfile.collectAsState()
+    val hostProfiles by viewModel.hostProfiles.collectAsState()
+    val activeHostProfile by viewModel.activeHostProfile.collectAsState()
+    val serverOnlineStatus by viewModel.serverOnlineStatus.collectAsState()
+    val isProfileActionBusy by viewModel.isProfileActionBusy.collectAsState()
+    val profileDialogError by viewModel.profileDialogError.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
     val appUpdateState by viewModel.appUpdateState.collectAsState()
     val dismissedUpdateVersion by viewModel.dismissedUpdateVersion.collectAsState()
+    val isOfflineModeEnabled by viewModel.isOfflineModeEnabled.collectAsState()
+    val activeDownloads by viewModel.activeDownloads.collectAsState()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -319,7 +325,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
             ) {
                 HomeTopBarChrome(
                     currentTab = currentTab,
-                    userProfile = userProfile,
+                    activeHostProfile = activeHostProfile,
                     reducedMotion = reducedMotion,
                     collapsibleHeaderState = collapsibleHeaderState,
                     isSearchExpanded = isSearchVisible,
@@ -362,7 +368,10 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl)))
                         }
                     },
-                    onDismissUpdateBanner = { tag -> viewModel.dismissAvailableUpdate(tag) }
+                    onDismissUpdateBanner = { tag -> viewModel.dismissAvailableUpdate(tag) },
+                    isOfflineModeEnabled = isOfflineModeEnabled,
+                    downloadedCount = stats.downloadedCount,
+                    onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) }
                 )
 
                 AnimatedVisibility(
@@ -449,6 +458,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             MainTab.HOME -> HomeTabContent(
                                 continueWatchingItems = continueWatchingItems,
                                 servers = servers,
+                                serverOnlineStatus = serverOnlineStatus,
                                 stats = stats,
                                 isSyncing = isSyncing,
                                 isAnimationsEnabled = isAnimationsEnabled,
@@ -464,7 +474,10 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 onOpenHostDialog = { viewModel.setShowHostDialog(true) },
                                 onImportLocalMedia = { viewModel.setShowAddMediaSheet(true) },
                                 onOpenStreamUrlDialog = { viewModel.setShowStreamUrlDialog(true) },
-                                onSyncAllServers = { viewModel.syncAllServers() }
+                                onSyncAllServers = { viewModel.syncAllServers() },
+                                isOfflineModeEnabled = isOfflineModeEnabled,
+                                onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) },
+                                onOpenWatchStats = { viewModel.setShowWatchStatisticsDialog(true) }
                             )
 
                             MainTab.LIBRARY -> MediaLibraryTabContent(
@@ -504,7 +517,15 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 onToggleWatchlist = { viewModel.toggleWatchlist(it) },
                                 retroArchConfig = retroArchConfig,
                                 onSelectEngineMode = { viewModel.setEmulatorEngineMode(it) },
-                                onOpenRetroArchLoader = { viewModel.openRetroArchCoreLoader(it) }
+                                onOpenRetroArchLoader = { viewModel.openRetroArchCoreLoader(it) },
+                                onCreateSubtitles = { viewModel.openCreateSubtitles(it) },
+                                activeDownloads = activeDownloads,
+                                isOfflineModeEnabled = isOfflineModeEnabled,
+                                onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) },
+                                onDownloadItem = { viewModel.downloadMediaItem(it) },
+                                onDownloadSeason = { viewModel.downloadMediaItems(it, "episodes") },
+                                onCancelDownload = { viewModel.cancelMediaDownload(it.id) },
+                                onRemoveDownload = { viewModel.removeOfflineDownload(it) }
                             )
 
                             MainTab.UP_NEXT -> UpNextTimelineTabContent(
@@ -525,7 +546,11 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                     viewModel.playMedia(item = item, queue = queue)
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                onToggleWatchlist = { viewModel.toggleWatchlist(it) }
+                                onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                                activeDownloads = activeDownloads,
+                                onDownloadItem = { viewModel.downloadMediaItem(it) },
+                                onCancelDownload = { viewModel.cancelMediaDownload(it.id) },
+                                onRemoveDownload = { viewModel.removeOfflineDownload(it) }
                             )
 
                             MainTab.COLLECTIONS -> CollectionsTabContent(
@@ -547,7 +572,12 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                     viewModel.playMedia(item = item, queue = collectionsItems)
                                 },
                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                onToggleWatchlist = { viewModel.toggleWatchlist(it) }
+                                onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                                activeDownloads = activeDownloads,
+                                onDownloadItem = { viewModel.downloadMediaItem(it) },
+                                onCancelDownload = { viewModel.cancelMediaDownload(it.id) },
+                                onRemoveDownload = { viewModel.removeOfflineDownload(it) },
+                                onOpenWatchStats = { viewModel.setShowWatchStatisticsDialog(true) }
                             )
 
                             MainTab.SETTINGS -> SettingsScreen(
@@ -572,7 +602,11 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
             showStreamUrlDialog = showStreamUrlDialog,
             showFilterSheet = showFilterSheet,
             selectedMediaDetail = selectedMediaDetail,
-            userProfile = userProfile,
+            hostProfiles = hostProfiles,
+            activeHostProfile = activeHostProfile,
+            serverOnlineStatus = serverOnlineStatus,
+            isProfileActionBusy = isProfileActionBusy,
+            profileDialogError = profileDialogError,
             stats = stats,
             servers = servers,
             isSyncing = isSyncing,
@@ -601,7 +635,13 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                 onSkipPrevious = { viewModel.playbackController.skipPrevious() },
                 onCycleSpeed = { viewModel.playbackController.cyclePlaybackSpeed() },
                 onCycleResizeMode = { viewModel.playbackController.cycleResizeMode() },
-                onRetry = { viewModel.playbackController.retryCurrent() }
+                onRetry = { viewModel.playbackController.retryCurrent() },
+                onToggleSubtitles = { viewModel.playbackController.toggleSubtitles() },
+                onOpenCreateSubtitles = {
+                    playbackState.currentItem?.let { current ->
+                        viewModel.openCreateSubtitles(current, playbackState.positionMs)
+                    }
+                }
             )
         }
 

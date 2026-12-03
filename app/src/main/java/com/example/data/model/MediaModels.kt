@@ -58,7 +58,8 @@ enum class CollectionsFilter(val label: String) {
     IN_PROGRESS("Continue"),
     WATCHED("Watched"),
     HOST_ONLY("PC Host"),
-    LOCAL_ONLY("Local")
+    LOCAL_ONLY("Local"),
+    DOWNLOADED("Offline")
 }
 
 enum class PlayerResizeMode(val label: String) {
@@ -85,6 +86,7 @@ data class MediaItem(
     val cast: List<String> = emptyList(),
     val director: String = "",
     val imdbId: String = "",
+    val contentRating: String = "",
     val metadataFetchedAt: Long = 0L,
     val codecBadge: String = "",
     val serverId: String? = null,
@@ -98,8 +100,31 @@ data class MediaItem(
     val playCount: Int = 0,
     val lastPlayedAt: Long = 0L,
     val addedAt: Long = System.currentTimeMillis(),
-    val fileSizeBytes: Long = 0L
+    val fileSizeBytes: Long = 0L,
+    val subtitleUrl: String = "",
+    val offlineFilePath: String = "",
+    val offlineSubtitlePath: String = "",
+    val downloadedBytes: Long = 0L,
+    val downloadedAt: Long = 0L
 ) {
+    val isDownloadedOffline: Boolean
+        get() = offlineFilePath.isNotBlank()
+
+    val isAvailableOffline: Boolean
+        get() = sourceType == MediaSourceType.LOCAL || isDownloadedOffline
+
+    val supportsDownload: Boolean
+        get() = (sourceType == MediaSourceType.PC_HOST || sourceType == MediaSourceType.STREAM_URL) &&
+            streamUrl.isNotBlank() &&
+            !isEmulatedGame &&
+            mediaType != MediaType.LIVE_STREAM
+
+    val hasSubtitles: Boolean
+        get() = subtitleUrl.isNotBlank() || offlineSubtitlePath.isNotBlank()
+
+    val supportsSubtitles: Boolean
+        get() = mediaType == MediaType.MOVIE || mediaType == MediaType.EPISODE || mediaType == MediaType.VIDEO
+
     val progressFraction: Float
         get() = if (durationMs > 0L && playbackPositionMs > 0L) {
             (playbackPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -158,16 +183,10 @@ data class MediaItem(
             )
 
     val formattedFileSize: String
-        get() {
-            if (fileSizeBytes <= 0L) return ""
-            val mb = fileSizeBytes / (1024.0 * 1024.0)
-            val gb = mb / 1024.0
-            return when {
-                gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
-                mb >= 1.0 -> String.format(Locale.US, "%.0f MB", mb)
-                else -> "${fileSizeBytes / 1024L} KB"
-            }
-        }
+        get() = formatByteSize(fileSizeBytes)
+
+    val formattedDownloadedSize: String
+        get() = formatByteSize(downloadedBytes.takeIf { it > 0L } ?: fileSizeBytes)
 }
 
 data class HostServerConfig(
@@ -199,8 +218,38 @@ data class MediaLibraryStats(
     val totalDurationHours: Double = 0.0,
     val watchedDurationHours: Double = 0.0,
     val connectedServersCount: Int = 0,
-    val gameCount: Int = 0
+    val gameCount: Int = 0,
+    val downloadedCount: Int = 0,
+    val downloadedBytes: Long = 0L
 )
+
+data class WatchSession(
+    val id: String,
+    val mediaId: String,
+    val serverId: String? = null,
+    val profileKey: String,
+    val profileId: String,
+    val profileName: String,
+    val mediaTitle: String,
+    val mediaType: String = "VIDEO",
+    val genres: List<String> = emptyList(),
+    val watchedMs: Long = 0L,
+    val startedAtMs: Long = 0L,
+    val recordedAtMs: Long = 0L,
+    val hourOfDay: Int = 0,
+    val dayOfWeek: Int = 0
+)
+
+fun formatByteSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val mb = bytes / (1024.0 * 1024.0)
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+        mb >= 1.0 -> String.format(Locale.US, "%.0f MB", mb)
+        else -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    }
+}
 
 fun formatMediaDuration(durationMs: Long): String {
     if (durationMs <= 0L) return ""

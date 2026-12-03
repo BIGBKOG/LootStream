@@ -99,5 +99,9 @@ class LootDropApplication : Application(), ImageLoaderFactory {
             if (shmFile.exists()) total += shmFile.length()
             return total
         }
+
+        fun getOfflineDownloadsSizeBytes(application: Application): Long {
+            return com.example.data.remote.OfflineDownloadManager.getOfflineDownloadsSizeBytes(application)
+        }
     }
 }

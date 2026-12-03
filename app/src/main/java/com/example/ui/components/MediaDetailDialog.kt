@@ -24,7 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Memory
@@ -65,11 +68,15 @@ import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.WatchStatus
+import com.example.data.model.formatByteSize
 import com.example.data.model.formatPlayerTimestamp
+import com.example.data.remote.DownloadStateStatus
+import com.example.data.remote.DownloadTaskProgress
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
 import com.example.ui.theme.NeonGold
+import com.example.ui.theme.NeonGreen
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -85,7 +92,12 @@ fun MediaDetailDialog(
     onToggleFavorite: () -> Unit,
     onToggleWatchlist: () -> Unit,
     onUpdateWatchStatus: (WatchStatus) -> Unit,
-    onDeleteItem: () -> Unit
+    onDeleteItem: () -> Unit,
+    onOpenCreateSubtitles: (() -> Unit)? = null,
+    downloadProgress: DownloadTaskProgress? = null,
+    onDownloadOffline: (() -> Unit)? = null,
+    onCancelDownload: (() -> Unit)? = null,
+    onRemoveOfflineDownload: (() -> Unit)? = null
 ) {
     val s = LocalAppStrings.current
     val language = LocalAppLanguage.current
@@ -189,6 +201,21 @@ fun MediaDetailDialog(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
+                        if (item.contentRating.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xCC111827),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = item.contentRating,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         if (item.codecBadge.isNotBlank()) {
                             Surface(shape = RoundedCornerShape(8.dp), color = Color(0xCC131926)) {
                                 Text(
@@ -198,6 +225,50 @@ fun MediaDetailDialog(
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
+                            }
+                        }
+                        if (item.supportsSubtitles) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (item.hasSubtitles) Color(0xCC064E3B) else Color(0xCC1F2937),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (item.hasSubtitles) Color(0xFF34D399) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                )
+                            ) {
+                                Text(
+                                    text = if (item.hasSubtitles) s.subtitlesReadyLabel else s.subtitlesNoneLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (item.hasSubtitles) Color(0xFF6EE7B7) else Color(0xFFD1D5DB),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (item.isDownloadedOffline) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xCC064E3B),
+                                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.8f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DownloadDone,
+                                        contentDescription = s.badgeDownloaded,
+                                        tint = NeonGreen,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = s.badgeDownloaded,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = NeonGreen
+                                    )
+                                }
                             }
                         }
                     }
@@ -346,6 +417,126 @@ fun MediaDetailDialog(
                         }
                     }
 
+                    if (downloadProgress != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    val sizeProgress = if (downloadProgress.totalBytes > 0L) {
+                                        "${formatByteSize(downloadProgress.bytesDownloaded).ifBlank { "0 KB" }} / ${formatByteSize(downloadProgress.totalBytes)}"
+                                    } else {
+                                        formatByteSize(downloadProgress.bytesDownloaded)
+                                    }
+                                    Text(
+                                        text = if (downloadProgress.status == DownloadStateStatus.QUEUED) {
+                                            s.actionQueued
+                                        } else {
+                                            "${s.actionDownloading} ${downloadProgress.percent}% ${if (sizeProgress.isNotBlank()) "• $sizeProgress" else ""}"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NeonGreen
+                                    )
+                                    if (onCancelDownload != null) {
+                                        Text(
+                                            text = s.actionCancelDownload,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFEF4444),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable(onClick = onCancelDownload)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .testTag("detail_cancel_download_button")
+                                        )
+                                    }
+                                }
+                                if (downloadProgress.totalBytes > 0L && downloadProgress.status == DownloadStateStatus.DOWNLOADING) {
+                                    LinearProgressIndicator(
+                                        progress = { downloadProgress.fraction },
+                                        color = NeonGreen,
+                                        trackColor = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = NeonGreen,
+                                        trackColor = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                    )
+                                }
+                            }
+                        }
+                    } else if (item.isDownloadedOffline && onRemoveOfflineDownload != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onRemoveOfflineDownload,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_remove_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadDone,
+                                contentDescription = s.actionRemoveDownload,
+                                tint = NeonGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val sz = item.formattedDownloadedSize
+                            Text(
+                                text = if (sz.isNotBlank()) "${s.actionRemoveDownload} ($sz)" else s.actionRemoveDownload,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else if (item.supportsDownload && onDownloadOffline != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onDownloadOffline,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadForOffline,
+                                contentDescription = s.actionDownloadOffline,
+                                tint = NeonGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val sz = item.formattedFileSize
+                            Text(
+                                text = if (sz.isNotBlank()) "${s.actionDownloadOffline} ($sz)" else s.actionDownloadOffline,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
                     if (item.isEmulatedGame && onOpenRetroArch != null) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
@@ -472,6 +663,35 @@ fun MediaDetailDialog(
                         }
                     }
 
+                    if (item.supportsSubtitles && onOpenCreateSubtitles != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onOpenCreateSubtitles,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (!item.hasSubtitles) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag(if (item.hasSubtitles) "detail_manage_subtitles_button" else "detail_create_subtitles_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ClosedCaption,
+                                contentDescription = if (item.hasSubtitles) s.actionManageSubtitles else s.actionCreateSubtitles,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (item.hasSubtitles) s.actionManageSubtitles else s.actionCreateSubtitles,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     if (item.genres.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(14.dp))
                         FlowRow(
@@ -591,11 +811,22 @@ fun MediaDetailDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             DetailInfoRow(s.detailServer, item.sourceType.localizedLabel(language))
+                            if (item.contentRating.isNotBlank()) {
+                                val ratingLabel = when (language) {
+                                    com.example.i18n.AppLanguage.SPANISH -> "Clasificación"
+                                    com.example.i18n.AppLanguage.FRENCH -> "Classification"
+                                    com.example.i18n.AppLanguage.ENGLISH -> "Rating"
+                                }
+                                DetailInfoRow(ratingLabel, item.contentRating)
+                            }
                             if (item.director.isNotBlank()) DetailInfoRow(s.detailDirector, item.director)
                             if (item.imdbId.isNotBlank()) DetailInfoRow(s.detailImdbId, item.imdbId)
                             if (item.codecBadge.isNotBlank()) DetailInfoRow(s.detailCodec, item.codecBadge)
                             if (item.formattedDuration.isNotBlank()) DetailInfoRow(s.detailDuration, item.formattedDuration)
                             if (item.formattedFileSize.isNotBlank()) DetailInfoRow(s.detailFileSize, item.formattedFileSize)
+                            if (item.isDownloadedOffline) {
+                                DetailInfoRow(s.badgeDownloaded, item.formattedDownloadedSize.ifBlank { "Ready" })
+                            }
                         }
                     }
 

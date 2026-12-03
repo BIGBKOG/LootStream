@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +69,9 @@ fun ExpressiveTopActionBar(
     connectedServersCount: Int,
     isSyncing: Boolean,
     onAddMediaClick: () -> Unit,
+    isOfflineModeEnabled: Boolean = false,
+    downloadedCount: Int = 0,
+    onToggleOfflineMode: () -> Unit = {},
     isLowEndOptimization: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -149,6 +154,25 @@ fun ExpressiveTopActionBar(
                 testTag = "filter_menu_button",
                 badgeCount = if (activeFilterCount > 0) activeFilterCount else null,
                 isLowEndOptimization = effectiveLowEnd
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(20.dp)
+                    .background(dividerColor)
+            )
+
+            TopCornerActionItem(
+                icon = if (isOfflineModeEnabled) Icons.Default.CloudOff else Icons.Default.DownloadForOffline,
+                contentDescription = s.offlineModeTitle,
+                isActive = isOfflineModeEnabled,
+                activeColor = NeonGreen,
+                onClick = onToggleOfflineMode,
+                testTag = "toggle_offline_mode_button",
+                badgeCount = if (downloadedCount > 0) downloadedCount else null,
+                isLowEndOptimization = effectiveLowEnd,
+                badgeColor = if (isOfflineModeEnabled) NeonGreen else themePrimary
             )
 
             Box(

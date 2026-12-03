@@ -83,6 +83,12 @@
           <span>Games</span>
           <span class="nav-count" id="count-games">0</span>
         </button>
+        <button class="nav-btn" data-view="stats">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/></svg>
+          </span>
+          <span>Watch Stats</span>
+        </button>
 
         <div class="nav-group-label" style="margin-top:10px;">SERVER</div>
         <button class="nav-btn" data-view="host">
@@ -131,6 +137,11 @@
           <kbd class="search-kbd">/</kbd>
         </div>
         <div class="topbar-actions">
+          <button class="btn-glass btn-pill profile-top-btn" id="btn-profile-top" title="Switch, Add, or Limit Host Profiles">
+            <span class="profile-dot" id="top-profile-dot">M</span>
+            <span id="top-profile-name">Main</span>
+            <span class="profile-rating-pill" id="top-profile-rating">NC-17</span>
+          </button>
           <button class="btn-ghost btn-pill" id="btn-updates-top" title="Check GitHub Releases for updates">Updates</button>
           <button class="btn-ghost btn-pill" id="btn-enrich-top" title="Auto-fetch posters &amp; IMDb info">Match Art</button>
           <button class="btn-ghost btn-pill" id="btn-rescan" title="Rescan media folders">Rescan</button>
@@ -210,6 +221,8 @@
           <option value="1.5">1.5x</option>
           <option value="2">2.0x</option>
         </select>
+        <button class="btn-ghost btn-pill btn-sm" id="theater-cc-btn" title="Subtitles / Closed Captions">CC</button>
+        <button class="btn-ghost btn-pill btn-sm hidden" id="theater-edit-subs-btn" title="Edit or Create Subtitles">Edit CC</button>
         <button class="btn-ghost btn-pill btn-sm" id="theater-fit-btn">Fit</button>
         <button class="btn-ghost btn-pill btn-sm" id="theater-next-btn">Next</button>
         <button class="btn-danger btn-pill btn-sm" id="theater-close-btn">Close</button>
@@ -364,6 +377,7 @@
               <button class="btn-ghost btn-pill btn-sm" id="detail-watched-btn">Watched</button>
               <button class="btn-glass btn-pill btn-sm" id="detail-fix-match-btn">Fix Match</button>
               <button class="btn-ghost btn-pill btn-sm" id="detail-auto-pick-btn">Auto-Pick</button>
+              <button class="btn-glass btn-pill btn-sm hidden" id="detail-create-subs-btn">Create Subtitles</button>
             </div>
           </div>
         </div>
@@ -457,10 +471,21 @@
               <input type="text" id="meta-edit-director" />
             </div>
             <div class="field-group">
-              <label>Rating (0 - 10)</label>
+              <label>IMDb Score (0 - 10)</label>
               <input type="text" id="meta-edit-rating" placeholder="e.g. 8.4" />
             </div>
-            <div class="field-group" style="grid-column:span 2">
+            <div class="field-group">
+              <label>Content Rating Limit</label>
+              <select id="meta-edit-content-rating">
+                <option value="">Unrated</option>
+                <option value="G">G</option>
+                <option value="PG">PG</option>
+                <option value="PG-13">PG-13</option>
+                <option value="R">R</option>
+                <option value="NC-17">NC-17</option>
+              </select>
+            </div>
+            <div class="field-group">
               <label>Genres (comma-separated)</label>
               <input type="text" id="meta-edit-genres" placeholder="Sci-Fi, Action, Thriller" />
             </div>
@@ -504,8 +529,101 @@
     </div>
   </div>
 
+  <!-- Create & Edit Subtitles Modal -->
+  <div class="modal-backdrop hidden" id="subtitle-modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="sub-modal-title">Create Subtitles</h3>
+          <div class="modal-sub" id="sub-modal-subtitle">Generate, dictate, build cues, or import .SRT / .VTT subtitles</div>
+        </div>
+        <button class="icon-btn" id="sub-modal-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="sub-toolbar">
+          <button class="btn-primary btn-pill btn-sm" id="sub-auto-gen-btn">Auto-Generate from Video</button>
+          <button class="btn-glass btn-pill btn-sm" id="sub-dictate-btn">Voice Dictate Cue</button>
+          <label class="btn-ghost btn-pill btn-sm sub-import-label">
+            Import .SRT / .VTT
+            <input type="file" id="sub-file-input" accept=".srt,.vtt,.ass,.txt" class="hidden" />
+          </label>
+          <button class="btn-ghost btn-pill btn-sm" id="sub-use-time-btn" title="Capture current video player time">Use Current Time</button>
+        </div>
+        <div id="sub-status-text" class="meta-status-text">Add timestamped cues, auto-generate from video audio, or import an .SRT / .VTT file.</div>
+        <div class="sub-cue-builder">
+          <div class="field-group" style="width:110px">
+            <label>Start</label>
+            <input type="text" id="sub-cue-start" value="00:00:00.000" placeholder="00:00:00" />
+          </div>
+          <div class="field-group" style="width:110px">
+            <label>End</label>
+            <input type="text" id="sub-cue-end" value="00:00:04.000" placeholder="00:00:04" />
+          </div>
+          <div class="field-group" style="flex:1;min-width:190px">
+            <label>Subtitle Dialogue</label>
+            <input type="text" id="sub-cue-text" placeholder="Type dialogue line or click Voice Dictate..." />
+          </div>
+          <button class="btn-primary btn-pill btn-sm" id="sub-add-cue-btn" style="align-self:flex-end;height:38px">+ Add Cue</button>
+        </div>
+        <div class="field-group" style="margin-top:8px">
+          <label>WebVTT / SRT Subtitles Script</label>
+          <textarea id="sub-editor-textarea" rows="10" class="sub-textarea" placeholder="WEBVTT&#10;&#10;00:00:01.000 --> 00:00:04.000&#10;Hello world"></textarea>
+        </div>
+        <div class="meta-search-actions" style="justify-content:space-between;margin-top:10px">
+          <button class="btn-danger btn-pill btn-sm hidden" id="sub-delete-btn">Delete Subtitles</button>
+          <div style="display:flex;gap:8px;margin-left:auto">
+            <button class="btn-ghost btn-pill btn-sm" id="sub-cancel-btn">Cancel</button>
+            <button class="btn-primary btn-pill" id="sub-save-btn">Save &amp; Apply Subtitles</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Host Profiles & Content Rating Limits Modal -->
+  <div class="modal-backdrop hidden" id="profile-modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="profile-modal-title">Host Profiles &amp; Content Ratings</h3>
+          <div class="modal-sub" id="profile-modal-subtitle">Profiles created on this PC sync automatically down to paired Android phones</div>
+        </div>
+        <button class="icon-btn" id="profile-modal-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="profile-cards-list" id="profile-modal-list"></div>
+        <div class="profile-add-panel">
+          <div class="profile-add-head">
+            <h4>Create &amp; Sync New Profile</h4>
+            <button class="btn-glass btn-pill btn-sm" id="profile-quick-pg13-btn" type="button">Quick Preset: Kids / Teen (PG-13)</button>
+          </div>
+          <div class="meta-search-grid" style="margin-top:8px">
+            <div class="field-group" style="flex:2;min-width:170px">
+              <label>Profile Name</label>
+              <input type="text" id="profile-new-name" placeholder="e.g. Family, Teen, Alex" maxlength="32" />
+            </div>
+            <div class="field-group" style="width:150px">
+              <label>Max Content Rating</label>
+              <select id="profile-new-rating">
+                <option value="G">G (All Ages)</option>
+                <option value="PG">PG</option>
+                <option value="PG-13" selected>PG-13</option>
+                <option value="R">R</option>
+                <option value="NC-17">NC-17 (Unrestricted)</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:flex-end">
+              <button class="btn-primary btn-pill" id="profile-create-btn" type="button">+ Create &amp; Switch</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toast"></div>
 
+  <script src="/d3.v7.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

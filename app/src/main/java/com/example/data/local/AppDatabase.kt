@@ -10,14 +10,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         MediaItemEntity::class,
-        MediaServerEntity::class
+        MediaServerEntity::class,
+        HostProfileEntity::class,
+        WatchSessionEntity::class
     ],
-    version = 3,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun mediaItemDao(): MediaItemDao
     abstract fun mediaServerDao(): MediaServerDao
+    abstract fun hostProfileDao(): HostProfileDao
+    abstract fun watchSessionDao(): WatchSessionDao
 
     companion object {
         const val DB_NAME = "lootstream_media.db"
@@ -31,6 +35,72 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_items ADD COLUMN subtitleUrl TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_items ADD COLUMN offlineFilePath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN offlineSubtitlePath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN downloadedBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN downloadedAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_items ADD COLUMN contentRating TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `host_profiles` (
+                        `compositeKey` TEXT NOT NULL,
+                        `serverId` TEXT NOT NULL,
+                        `profileId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `maxRating` TEXT NOT NULL DEFAULT 'NC-17',
+                        `avatarColorHex` TEXT NOT NULL DEFAULT '#00E5FF',
+                        `isDefault` INTEGER NOT NULL DEFAULT 0,
+                        `isActiveOnHost` INTEGER NOT NULL DEFAULT 0,
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`compositeKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_sessions` (
+                        `id` TEXT NOT NULL,
+                        `mediaId` TEXT NOT NULL,
+                        `serverId` TEXT,
+                        `profileKey` TEXT NOT NULL,
+                        `profileId` TEXT NOT NULL,
+                        `profileName` TEXT NOT NULL,
+                        `mediaTitle` TEXT NOT NULL,
+                        `mediaType` TEXT NOT NULL DEFAULT 'VIDEO',
+                        `genresCsv` TEXT NOT NULL DEFAULT '',
+                        `watchedMs` INTEGER NOT NULL DEFAULT 0,
+                        `startedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        `recordedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        `hourOfDay` INTEGER NOT NULL DEFAULT 0,
+                        `dayOfWeek` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_watch_sessions_profileKey` ON `watch_sessions` (`profileKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_watch_sessions_recordedAtMs` ON `watch_sessions` (`recordedAtMs`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -40,7 +110,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     DB_NAME
-                ).addMigrations(MIGRATION_2_3)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(true)
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : RoomDatabase.Callback() {

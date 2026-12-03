@@ -19,6 +19,9 @@
     audioQueue: [],
     activeDetailItem: null,
     activeMetaItem: null,
+    activeSubItem: null,
+    ccEnabled: true,
+    subRecognition: null,
     metaTab: "search",
     browseCurrentPath: "",
     browseParentPath: null,
@@ -33,7 +36,49 @@
     arcadeStarted: false,
     arcadeClosing: false,
     arcadeAutoSaveTimer: null,
+    profileSetupPrompted: false,
+    statsProfileId: "ALL",
+    webVideoSessionId: "",
+    lastVideoSampleMs: 0,
   };
+
+  const CONTENT_RATING_OPTIONS = ["G", "PG", "PG-13", "R", "NC-17"];
+  const CONTENT_RATING_RANKS = { G: 1, PG: 2, "PG-13": 3, R: 4, "NC-17": 5 };
+
+  function normalizeContentRating(raw) {
+    const s = String(raw || "").trim().toUpperCase();
+    if (!s || ["N/A", "NA", "NONE", "UNRATED", "NOT RATED", "NR", "UNKNOWN"].includes(s)) return "";
+    const compact = s.replace(/\s+/g, "").replace(/_/g, "-");
+    if (["G", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "APPROVED", "PASSED"].includes(compact)) return "G";
+    if (["PG", "TV-PG", "GP", "M/PG"].includes(compact)) return "PG";
+    if (["PG-13", "PG13", "TV-14", "TV14"].includes(compact)) return "PG-13";
+    if (["R", "TV-MA", "TVMA", "M"].includes(compact)) return "R";
+    if (["NC-17", "NC17", "X", "AO"].includes(compact)) return "NC-17";
+    return "";
+  }
+
+  function getHostProfiles() {
+    const list = (state.host && Array.isArray(state.host.profiles) && state.host.profiles.length)
+      ? state.host.profiles
+      : [{ id: "main", name: "Main", maxRating: "NC-17", avatarColorHex: "#00E5FF", isDefault: true }];
+    return list;
+  }
+
+  function getActiveProfile() {
+    const list = getHostProfiles();
+    const activeId = state.host && state.host.activeProfileId;
+    return list.find((p) => p.id === activeId) || list[0];
+  }
+
+  function isAllowedByActiveProfile(item) {
+    const prof = getActiveProfile();
+    const maxNorm = normalizeContentRating(prof && prof.maxRating) || "NC-17";
+    const limitRank = CONTENT_RATING_RANKS[maxNorm] || 5;
+    if (limitRank >= 5) return true;
+    const itemNorm = normalizeContentRating(item && item.contentRating);
+    if (!itemNorm) return true;
+    return (CONTENT_RATING_RANKS[itemNorm] || 0) <= limitRank;
+  }
 
   const viewEl = document.getElementById("view-container");
   const searchInput = document.getElementById("search-input");
@@ -55,6 +100,8 @@
   const theaterFavBtn = document.getElementById("theater-fav-btn");
   const theaterWatchedBtn = document.getElementById("theater-watched-btn");
   const theaterSpeed = document.getElementById("theater-speed");
+  const theaterCcBtn = document.getElementById("theater-cc-btn");
+  const theaterEditSubsBtn = document.getElementById("theater-edit-subs-btn");
   const theaterFitBtn = document.getElementById("theater-fit-btn");
   const theaterSyncStatus = document.getElementById("theater-sync-status");
 
@@ -119,7 +166,25 @@
   const detailWatchedBtn = document.getElementById("detail-watched-btn");
   const detailFixMatchBtn = document.getElementById("detail-fix-match-btn");
   const detailAutoPickBtn = document.getElementById("detail-auto-pick-btn");
+  const detailCreateSubsBtn = document.getElementById("detail-create-subs-btn");
   const detailGenres = document.getElementById("detail-genres");
+
+  // Create / Edit Subtitles modal
+  const subtitleModal = document.getElementById("subtitle-modal");
+  const subModalTitle = document.getElementById("sub-modal-title");
+  const subModalSubtitle = document.getElementById("sub-modal-subtitle");
+  const subAutoGenBtn = document.getElementById("sub-auto-gen-btn");
+  const subDictateBtn = document.getElementById("sub-dictate-btn");
+  const subFileInput = document.getElementById("sub-file-input");
+  const subUseTimeBtn = document.getElementById("sub-use-time-btn");
+  const subStatusText = document.getElementById("sub-status-text");
+  const subCueStart = document.getElementById("sub-cue-start");
+  const subCueEnd = document.getElementById("sub-cue-end");
+  const subCueText = document.getElementById("sub-cue-text");
+  const subAddCueBtn = document.getElementById("sub-add-cue-btn");
+  const subEditorTextarea = document.getElementById("sub-editor-textarea");
+  const subDeleteBtn = document.getElementById("sub-delete-btn");
+  const subSaveBtn = document.getElementById("sub-save-btn");
   const detailOverview = document.getElementById("detail-overview");
   const detailCastSection = document.getElementById("detail-cast-section");
   const detailCast = document.getElementById("detail-cast");
@@ -144,9 +209,22 @@
   const metaEditPoster = document.getElementById("meta-edit-poster");
   const metaEditDirector = document.getElementById("meta-edit-director");
   const metaEditRating = document.getElementById("meta-edit-rating");
+  const metaEditContentRating = document.getElementById("meta-edit-content-rating");
   const metaEditGenres = document.getElementById("meta-edit-genres");
   const metaEditCast = document.getElementById("meta-edit-cast");
   const metaEditOverview = document.getElementById("meta-edit-overview");
+
+  // Profiles modal
+  const btnProfileTop = document.getElementById("btn-profile-top");
+  const topProfileDot = document.getElementById("top-profile-dot");
+  const topProfileName = document.getElementById("top-profile-name");
+  const topProfileRating = document.getElementById("top-profile-rating");
+  const profileModal = document.getElementById("profile-modal");
+  const profileModalList = document.getElementById("profile-modal-list");
+  const profileNewName = document.getElementById("profile-new-name");
+  const profileNewRating = document.getElementById("profile-new-rating");
+  const profileCreateBtn = document.getElementById("profile-create-btn");
+  const profileQuickPg13Btn = document.getElementById("profile-quick-pg13-btn");
 
   function showToast(msg) {
     toastEl.textContent = msg;
@@ -275,6 +353,8 @@
         return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
       case "qr":
         return `<svg ${p}><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg>`;
+      case "cc":
+        return `<svg ${p}><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M10 9.5a2 2 0 0 0-3.2 1.5v2a2 2 0 0 0 3.2 1.5"/><path d="M17 9.5a2 2 0 0 0-3.2 1.5v2a2 2 0 0 0 3.2 1.5"/></svg>`;
       default:
         return `<svg ${p}><circle cx="12" cy="12" r="8"/></svg>`;
     }
@@ -637,6 +717,13 @@
       updateSidebarCounters();
       renderUpdateBanner();
       renderCurrentView();
+      if (profileModal && !profileModal.classList.contains("hidden")) {
+        renderProfileModalList();
+      }
+      if (!state.profileSetupPrompted && data && data.profileSetupCompleted === false) {
+        state.profileSetupPrompted = true;
+        openProfileModal(true);
+      }
       if (state.activeDetailItem) {
         const updated = state.items.find((x) => x.id === state.activeDetailItem.id);
         if (updated) {
@@ -695,7 +782,7 @@
         btnUpdatesTop.textContent = "Update Ready";
       } else {
         btnUpdatesTop.classList.remove("has-update");
-        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "1.2.0"}`;
+        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "1.4.0"}`;
       }
     }
     if (!updateBanner) return;
@@ -774,6 +861,7 @@
   function filteredItems(predicate, applyFilter = false) {
     const q = state.search.trim().toLowerCase();
     return state.items.filter((item) => {
+      if (!isAllowedByActiveProfile(item)) return false;
       if (predicate && !predicate(item)) return false;
       if (applyFilter && !matchesCategoryFilter(item)) return false;
       if (!q) return true;
@@ -803,6 +891,10 @@
 
   function isAudio(item) {
     return item.mediaType === "AUDIO";
+  }
+
+  function isSubtitlable(item) {
+    return !!item && (item.mediaType === "MOVIE" || item.mediaType === "EPISODE" || item.mediaType === "VIDEO") && !detectRomSystem(item);
   }
 
   function buildShowGroups(episodes) {
@@ -859,13 +951,14 @@
   }
 
   function updateSidebarCounters() {
-    document.getElementById("count-movies").textContent = state.items.filter(isMovieOrVideo).length;
-    const allShowEps = state.items.filter(isShowOrEpisode);
+    const visibleItems = state.items.filter(isAllowedByActiveProfile);
+    document.getElementById("count-movies").textContent = visibleItems.filter(isMovieOrVideo).length;
+    const allShowEps = visibleItems.filter(isShowOrEpisode);
     const showGroups = buildShowGroups(allShowEps);
     document.getElementById("count-shows").textContent = showGroups.length || allShowEps.length;
-    document.getElementById("count-music").textContent = state.items.filter(isAudio).length;
+    document.getElementById("count-music").textContent = visibleItems.filter(isAudio).length;
     const gamesEl = document.getElementById("count-games");
-    if (gamesEl) gamesEl.textContent = state.items.filter(isGame).length;
+    if (gamesEl) gamesEl.textContent = visibleItems.filter(isGame).length;
     const platformLabel = ((state.host && state.host.hostPlatform) || "PC").toUpperCase();
     const subEl = document.getElementById("brand-platform-sub");
     if (subEl) subEl.textContent = `${platformLabel} MEDIA STUDIO`;
@@ -877,6 +970,17 @@
     const qCodeEl = document.getElementById("sidebar-quick-code");
     if (qCodeEl) {
       qCodeEl.textContent = state.host && state.host.quickCode ? formatSixDigit(state.host.quickCode) : "------";
+    }
+    const prof = getActiveProfile();
+    if (topProfileDot) {
+      topProfileDot.textContent = (prof.name || "M").trim().charAt(0).toUpperCase();
+      if (prof.avatarColorHex) topProfileDot.style.background = prof.avatarColorHex;
+    }
+    if (topProfileName) topProfileName.textContent = prof.name || "Main";
+    if (topProfileRating) {
+      const r = normalizeContentRating(prof.maxRating) || "NC-17";
+      topProfileRating.textContent = r;
+      topProfileRating.classList.toggle("restricted", r !== "NC-17");
     }
   }
 
@@ -1401,12 +1505,14 @@
           </div>
           <div class="ep-actions">
             <button class="btn-primary btn-pill btn-sm ep-play-btn">${svgIcon("play", 13)} ${prog > 2 && ep.watchStatus !== "WATCHED" ? "Resume" : "Play"}</button>
+            <button class="icon-square-btn ep-cc-btn ${ep.hasSubtitles ? "active" : ""}" title="${ep.hasSubtitles ? "Edit Subtitles" : "Create Subtitles"}">${svgIcon("cc", 14)}</button>
             <button class="icon-square-btn ep-info-btn" title="Episode Details">${svgIcon("info", 14)}</button>
             <button class="icon-square-btn ep-fix-btn" title="Fix Episode Match">${svgIcon("edit", 14)}</button>
           </div>
         `;
         row.querySelector(".ep-thumb").addEventListener("click", () => playMedia(ep, seasonEps));
         row.querySelector(".ep-play-btn").addEventListener("click", () => playMedia(ep, seasonEps));
+        row.querySelector(".ep-cc-btn").addEventListener("click", () => openSubtitleModal(ep));
         row.querySelector(".ep-title").addEventListener("click", () => openDetailModal(ep, seasonEps));
         row.querySelector(".ep-info-btn").addEventListener("click", () => openDetailModal(ep, seasonEps));
         row.querySelector(".ep-fix-btn").addEventListener("click", () => openMetadataModal(ep, "search"));
@@ -1720,7 +1826,7 @@
         <h2 class="section-title">Desktop App &amp; Host Settings</h2>
         <div class="version-pill-row">
           <span class="version-pill ${host.httpsActive ? "ready" : ""}">${host.httpsActive ? "HTTPS TLS Active" : "HTTP Active"}</span>
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.2.0")}</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.4.0")}</span>
         </div>
       </div>
     `;
@@ -1954,7 +2060,7 @@
       <div class="section-header" style="margin-bottom:0">
         <h3>App Version &amp; GitHub Auto-Updater</h3>
         <div class="version-pill-row">
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.2.0")} (${escapeHtml(upd.installKind || "run")})</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.4.0")} (${escapeHtml(upd.installKind || "run")})</span>
           ${upd.updateAvailable ? `<span class="version-pill ready">Update Ready</span>` : ""}
         </div>
       </div>
@@ -1985,6 +2091,51 @@
     const installCardBtn = updCard.querySelector("#cfg-install-update-btn");
     if (installCardBtn) installCardBtn.addEventListener("click", installUpdateNow);
     grid.appendChild(updCard);
+
+    // 6. Host Profiles & Content Rating Limits Card
+    const profiles = getHostProfiles();
+    const activeProf = getActiveProfile();
+    const profCard = document.createElement("div");
+    profCard.className = "panel-card";
+    profCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>Host Profiles &amp; Content Ratings</h3>
+        <button class="btn-glass btn-pill btn-sm" id="cfg-open-profiles-btn">Manage All (${profiles.length})</button>
+      </div>
+      <div style="font-size:12px;color:var(--text-sec);line-height:1.45">
+        Profiles created here sync down to paired Android phones automatically. Limit any profile to G, PG, PG-13, R, or NC-17.
+      </div>
+      <div class="field-group">
+        <label>Active Profile</label>
+        <select id="cfg-active-profile-select">
+          ${profiles.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === activeProf.id ? "selected" : ""}>${escapeHtml(p.name)} (Max: ${escapeHtml(p.maxRating || "NC-17")})</option>`).join("")}
+        </select>
+      </div>
+      <div class="field-group">
+        <label>Content Rating Limit for ${escapeHtml(activeProf.name)}</label>
+        <div class="rating-chip-row" id="cfg-rating-chips">
+          ${CONTENT_RATING_OPTIONS.map((r) => `<button type="button" class="rating-chip ${(activeProf.maxRating || "NC-17") === r ? "active" : ""}" data-limit="${r}">${r}</button>`).join("")}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-glass btn-pill btn-sm" id="cfg-limit-pg13-btn" type="button">Limit to PG-13</button>
+        <button class="btn-primary btn-pill btn-sm" id="cfg-add-profile-btn" type="button">+ Create Profile</button>
+      </div>
+    `;
+    profCard.querySelector("#cfg-open-profiles-btn").addEventListener("click", () => openProfileModal(false));
+    profCard.querySelector("#cfg-add-profile-btn").addEventListener("click", () => openProfileModal(false));
+    profCard.querySelector("#cfg-active-profile-select").addEventListener("change", async (e) => {
+      await selectHostProfile(e.target.value);
+    });
+    profCard.querySelectorAll("#cfg-rating-chips .rating-chip").forEach((chip) => {
+      chip.addEventListener("click", async () => {
+        await updateHostProfileRating(activeProf.id, chip.dataset.limit);
+      });
+    });
+    profCard.querySelector("#cfg-limit-pg13-btn").addEventListener("click", async () => {
+      await updateHostProfileRating(activeProf.id, "PG-13");
+    });
+    grid.appendChild(profCard);
 
     viewEl.appendChild(grid);
   }
@@ -2024,10 +2175,16 @@
 
     const badges = [];
     badges.push(`<span class="detail-badge">${escapeHtml(item.mediaType || "MOVIE")}</span>`);
+    if (item.contentRating) badges.push(`<span class="detail-badge">${escapeHtml(item.contentRating)}</span>`);
     if (item.codecBadge) badges.push(`<span class="detail-badge purple">${escapeHtml(item.codecBadge)}</span>`);
     if (item.communityRating) badges.push(`<span class="detail-badge gold">&#9733; ${Number(item.communityRating).toFixed(1)}</span>`);
     if (item.metadataProvider) {
       badges.push(`<span class="detail-badge">${escapeHtml(item.isMetadataManual ? `${item.metadataProvider} (Fixed)` : item.metadataProvider)}</span>`);
+    }
+    if (isSubtitlable(item)) {
+      badges.push(item.hasSubtitles
+        ? `<span class="detail-badge cc-ready">CC Ready</span>`
+        : `<span class="detail-badge cc-missing">No Subtitles</span>`);
     }
     detailBadges.innerHTML = badges.join("");
 
@@ -2063,6 +2220,14 @@
     detailPlayBtn.innerHTML = prog ? "&#9654; Resume" : "&#9654; Play";
     detailFavBtn.innerHTML = item.isFavorite ? "&#9829; Favorited" : "&#9734; Favorite";
     detailWatchedBtn.innerHTML = item.watchStatus === "WATCHED" ? "&#10003; Watched" : "Mark Watched";
+    if (detailCreateSubsBtn) {
+      if (isSubtitlable(item)) {
+        detailCreateSubsBtn.classList.remove("hidden");
+        detailCreateSubsBtn.textContent = item.hasSubtitles ? "Manage Subtitles" : "Create Subtitles";
+      } else {
+        detailCreateSubsBtn.classList.add("hidden");
+      }
+    }
     detailFootnote.textContent = item.originalTitle && item.originalTitle !== item.title
       ? `Original filename: ${item.originalTitle}`
       : "";
@@ -2106,6 +2271,7 @@
     metaEditPoster.value = item.mediaType === "EPISODE" ? getEpisodeImageUrl(item) : (item.posterUrl || "");
     metaEditDirector.value = item.director || "";
     metaEditRating.value = item.communityRating ? String(item.communityRating) : "";
+    if (metaEditContentRating) metaEditContentRating.value = normalizeContentRating(item.contentRating) || "";
     metaEditGenres.value = (item.genres || []).join(", ");
     metaEditCast.value = (item.cast || []).join(", ");
     metaEditOverview.value = isGenericOverview(item.overview) ? "" : (item.overview || "");
@@ -2180,8 +2346,502 @@
     else if (state.view === "shows") renderShowsView();
     else if (state.view === "games") renderGamesView();
     else if (state.view === "music") renderMusicView();
+    else if (state.view === "stats") renderWatchStatsView();
     else if (state.view === "host") renderHostView();
     else if (state.view === "settings") renderSettingsView();
+  }
+
+  function formatStatsDuration(ms) {
+    if (!ms || ms <= 0) return "0m";
+    const mins = Math.max(1, Math.round(ms / 60000));
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h > 0 && m > 0) return `${h}h ${m}m`;
+    if (h > 0) return `${h}h`;
+    return `${m}m`;
+  }
+
+  function formatStatsHour(hr) {
+    const h = ((Number(hr) || 0) % 24 + 24) % 24;
+    if (h === 0) return "12 AM";
+    if (h < 12) return `${h} AM`;
+    if (h === 12) return "12 PM";
+    return `${h - 12} PM`;
+  }
+
+  function formatStatsHourShort(hr) {
+    const h = ((Number(hr) || 0) % 24 + 24) % 24;
+    if (h === 0) return "12a";
+    if (h < 12) return `${h}a`;
+    if (h === 12) return "12p";
+    return `${h - 12}p`;
+  }
+
+  function ensureWebStatsTooltip() {
+    let el = document.getElementById("web-stats-tooltip");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "web-stats-tooltip";
+      el.className = "stats-tooltip";
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function computeWebWatchStats(selectedProfileId) {
+    const profiles = getHostProfiles();
+    const rawEvents = (state.host && Array.isArray(state.host.watchEvents)) ? state.host.watchEvents : [];
+    const itemById = new Map();
+    (state.items || []).forEach((it) => { if (it && it.id) itemById.set(it.id, it); });
+
+    const profMeta = new Map();
+    const palette = ["#00d8ff", "#a78bfa", "#10f59e", "#fbbf24", "#38bdf8", "#fb7185"];
+    profiles.forEach((p, idx) => {
+      profMeta.set(p.id, {
+        id: p.id,
+        name: p.name || `Profile ${idx + 1}`,
+        maxRating: p.maxRating || "NC-17",
+        color: p.avatarColorHex || palette[idx % palette.length],
+      });
+    });
+
+    const effectiveEvents = [];
+    const coveredItems = new Set();
+    rawEvents.forEach((ev) => {
+      if (!ev || !(Number(ev.watchedMs) > 0)) return;
+      const pid = ev.profileId || (profiles[0] && profiles[0].id) || "main";
+      if (!profMeta.has(pid)) {
+        profMeta.set(pid, {
+          id: pid,
+          name: ev.profileName || pid,
+          maxRating: "NC-17",
+          color: palette[profMeta.size % palette.length],
+        });
+      }
+      const linked = itemById.get(ev.itemId);
+      const genres = (Array.isArray(ev.genres) && ev.genres.length)
+        ? ev.genres
+        : (linked && Array.isArray(linked.genres) ? linked.genres : []);
+      effectiveEvents.push({
+        profileId: pid,
+        profileName: ev.profileName || (profMeta.get(pid) && profMeta.get(pid).name) || "Main",
+        itemId: ev.itemId || ev.id,
+        title: ev.title || (linked && linked.title) || "Untitled",
+        mediaType: ev.mediaType || (linked && linked.mediaType) || "VIDEO",
+        genres,
+        watchedMs: Number(ev.watchedMs) || 0,
+        timestampMs: Number(ev.timestampMs) || 0,
+        hourOfDay: Number.isFinite(Number(ev.hourOfDay)) ? Math.max(0, Math.min(23, Number(ev.hourOfDay))) : 20,
+        dayOfWeek: Number.isFinite(Number(ev.dayOfWeek)) ? Math.max(0, Math.min(6, Number(ev.dayOfWeek))) : 5,
+        isBaseline: false,
+      });
+      if (ev.itemId) coveredItems.add(ev.itemId);
+    });
+
+    // Baseline backfill from already-watched items without session events
+    const defProf = getActiveProfile();
+    (state.items || []).forEach((it) => {
+      if (!it || coveredItems.has(it.id)) return;
+      const playedAt = Number(it.lastPlayedAt) || 0;
+      const isWatched = it.watchStatus === "WATCHED" || Number(it.playbackPositionMs) > 5000;
+      if (!playedAt || !isWatched) return;
+      let estMs = 15 * 60000;
+      if (it.watchStatus === "WATCHED" && Number(it.durationMs) > 0) {
+        estMs = Number(it.durationMs) * Math.max(1, Math.min(5, Number(it.playCount) || 1));
+      } else if (Number(it.playbackPositionMs) > 5000) {
+        estMs = Number(it.playbackPositionMs);
+      } else if (Number(it.durationMs) > 0) {
+        estMs = Math.max(60000, Math.round(Number(it.durationMs) * 0.25));
+      }
+      const d = new Date(playedAt);
+      effectiveEvents.push({
+        profileId: defProf.id,
+        profileName: defProf.name,
+        itemId: it.id,
+        title: it.title || "Untitled",
+        mediaType: it.mediaType || "VIDEO",
+        genres: Array.isArray(it.genres) ? it.genres : [],
+        watchedMs: estMs,
+        timestampMs: playedAt,
+        hourOfDay: d.getHours(),
+        dayOfWeek: d.getDay(),
+        isBaseline: true,
+      });
+    });
+
+    function summarize(evList) {
+      let totalMs = 0;
+      const titles = new Set();
+      let hasBaseline = false;
+      const genreMap = new Map();
+      const hourTotals = new Array(24).fill(0);
+      const hourCounts = new Array(24).fill(0);
+      const heatTotals = Array.from({ length: 7 }, () => new Array(24).fill(0));
+      const heatCounts = Array.from({ length: 7 }, () => new Array(24).fill(0));
+
+      const daily = [];
+      const dailyIndex = new Map();
+      const now = new Date();
+      for (let i = 13; i >= 0; i--) {
+        const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+        const label = dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        const row = { dateKey: key, label, totalMs: 0 };
+        daily.push(row);
+        dailyIndex.set(key, row);
+      }
+
+      evList.forEach((ev) => {
+        if (ev.isBaseline) hasBaseline = true;
+        totalMs += ev.watchedMs;
+        titles.add(ev.itemId || ev.title);
+        const fallbackGenre = ev.mediaType === "MOVIE" ? "Movies"
+          : (ev.mediaType === "EPISODE" || ev.mediaType === "SERIES") ? "TV & Series"
+          : ev.mediaType === "AUDIO" ? "Music & Audio"
+          : ev.mediaType === "GAME" ? "Retro Games" : "General Video";
+        const gList = (ev.genres && ev.genres.length) ? Array.from(new Set(ev.genres)) : [fallbackGenre];
+        const share = Math.max(1, Math.round(ev.watchedMs / gList.length));
+        gList.forEach((g) => {
+          const cur = genreMap.get(g) || { genre: g, totalMs: 0, sessions: 0 };
+          cur.totalMs += share;
+          cur.sessions += 1;
+          genreMap.set(g, cur);
+        });
+        const hr = Math.max(0, Math.min(23, ev.hourOfDay));
+        const dow = Math.max(0, Math.min(6, ev.dayOfWeek));
+        hourTotals[hr] += ev.watchedMs;
+        hourCounts[hr] += 1;
+        heatTotals[dow][hr] += ev.watchedMs;
+        heatCounts[dow][hr] += 1;
+        if (ev.timestampMs > 0) {
+          const dt = new Date(ev.timestampMs);
+          const dk = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+          if (dailyIndex.has(dk)) dailyIndex.get(dk).totalMs += ev.watchedMs;
+        }
+      });
+
+      const genreArr = Array.from(genreMap.values()).sort((a, b) => b.totalMs - a.totalMs);
+      const totalGenreMs = Math.max(1, genreArr.reduce((acc, g) => acc + g.totalMs, 0));
+      genreArr.forEach((g) => { g.sharePct = (g.totalMs * 100) / totalGenreMs; });
+
+      let peakHour = 20;
+      let peakHourMs = -1;
+      for (let h = 0; h < 24; h++) {
+        if (hourTotals[h] > peakHourMs) { peakHourMs = hourTotals[h]; peakHour = h; }
+      }
+      let peakDay = 5;
+      let peakDayMs = -1;
+      for (let d = 0; d < 7; d++) {
+        const sumD = heatTotals[d].reduce((a, b) => a + b, 0);
+        if (sumD > peakDayMs) { peakDayMs = sumD; peakDay = d; }
+      }
+
+      const hourly = hourTotals.map((ms, h) => ({ hour: h, totalMs: ms, sessions: hourCounts[h] }));
+      const heatmap = [];
+      for (let d = 0; d < 7; d++) {
+        for (let h = 0; h < 24; h++) {
+          heatmap.push({ day: d, hour: h, totalMs: heatTotals[d][h], sessions: heatCounts[d][h] });
+        }
+      }
+
+      return {
+        totalViewingTimeMs: totalMs,
+        sessionsCount: evList.length,
+        uniqueTitlesCount: titles.size,
+        averageSessionMs: evList.length ? Math.round(totalMs / evList.length) : 0,
+        topGenre: genreArr.length ? genreArr[0].genre : "—",
+        peakHour,
+        peakDay,
+        genreBreakdown: genreArr,
+        hourlyFrequency: hourly,
+        timeHeatmap: heatmap,
+        dailyRecent: daily,
+        includesEstimatedBaseline: hasBaseline,
+      };
+    }
+
+    const profileComparison = Array.from(profMeta.values()).map((pm) => {
+      const evs = effectiveEvents.filter((e) => e.profileId === pm.id);
+      const s = summarize(evs);
+      return { ...pm, ...s };
+    }).sort((a, b) => b.totalViewingTimeMs - a.totalViewingTimeMs);
+
+    const activeList = selectedProfileId === "ALL"
+      ? effectiveEvents
+      : effectiveEvents.filter((e) => e.profileId === selectedProfileId);
+    const activeSummary = summarize(activeList);
+
+    return {
+      profiles: Array.from(profMeta.values()),
+      profileComparison,
+      activeBucket: activeSummary,
+    };
+  }
+
+  function renderWatchStatsView() {
+    const d3 = window.d3;
+    const tip = ensureWebStatsTooltip();
+    const hideTip = () => { tip.style.opacity = "0"; };
+    const showTip = (evt, html) => {
+      tip.innerHTML = html;
+      tip.style.opacity = "1";
+      tip.style.left = Math.min(window.innerWidth - 230, Math.max(12, evt.clientX + 14)) + "px";
+      tip.style.top = Math.max(12, evt.clientY - 42) + "px";
+    };
+
+    const statsData = computeWebWatchStats(state.statsProfileId || "ALL");
+    const bucket = statsData.activeBucket;
+    const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const COLORS = ["#00d8ff", "#a78bfa", "#10f59e", "#fbbf24", "#38bdf8", "#fb7185", "#34d399"];
+
+    const selProf = state.statsProfileId === "ALL"
+      ? { name: "All Profiles" }
+      : (statsData.profiles.find((p) => p.id === state.statsProfileId) || { name: "Profile" });
+
+    viewEl.innerHTML = `
+      <div class="stats-dashboard">
+        <div class="stats-hero">
+          <div>
+            <div class="stats-hero-title">Watch Statistics</div>
+            <div class="stats-hero-sub">Viewing duration, genre mix, and peak watch windows powered by D3.js · ${escapeHtml(selProf.name)}</div>
+          </div>
+          <div class="stats-profile-pills" id="stats-profile-pills"></div>
+        </div>
+        <div id="stats-body-slot"></div>
+      </div>
+    `;
+
+    const pillsWrap = document.getElementById("stats-profile-pills");
+    const addPill = (id, label, colorHex) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "stats-profile-pill" + ((state.statsProfileId || "ALL") === id ? " active" : "");
+      btn.innerHTML = `<span class="stats-pill-dot" style="background:${colorHex}"></span><span>${escapeHtml(label)}</span>`;
+      btn.addEventListener("click", () => {
+        state.statsProfileId = id;
+        renderWatchStatsView();
+      });
+      pillsWrap.appendChild(btn);
+    };
+    addPill("ALL", "All Profiles", "#00d8ff");
+    statsData.profiles.forEach((p) => addPill(p.id, `${p.name} (${p.maxRating})`, p.color));
+
+    const bodySlot = document.getElementById("stats-body-slot");
+    if (!d3) {
+      bodySlot.innerHTML = `<div class="empty-panel">D3.js library failed to load. Refresh the page.</div>`;
+      return;
+    }
+
+    if (!bucket.totalViewingTimeMs) {
+      bodySlot.innerHTML = `
+        <div class="empty-panel">
+          <h3>No Watch History Yet</h3>
+          <p>Play movies, episodes, or music on this host or Android to populate Watch Statistics for ${escapeHtml(selProf.name)}.</p>
+        </div>
+      `;
+      return;
+    }
+
+    bodySlot.innerHTML = `
+      <div class="stats-kpi-grid">
+        <div class="stats-kpi-card">
+          <div class="stats-kpi-label">Total Viewing Time</div>
+          <div class="stats-kpi-value" style="color:#00d8ff">${formatStatsDuration(bucket.totalViewingTimeMs)}</div>
+          <div class="stats-kpi-sub">${bucket.sessionsCount} watch sessions</div>
+        </div>
+        <div class="stats-kpi-card">
+          <div class="stats-kpi-label">Titles Watched</div>
+          <div class="stats-kpi-value" style="color:#a78bfa">${bucket.uniqueTitlesCount}</div>
+          <div class="stats-kpi-sub">Avg ${formatStatsDuration(bucket.averageSessionMs)} / session</div>
+        </div>
+        <div class="stats-kpi-card">
+          <div class="stats-kpi-label">Top Genre</div>
+          <div class="stats-kpi-value" style="color:#10f59e">${escapeHtml(bucket.topGenre)}</div>
+          <div class="stats-kpi-sub">${bucket.genreBreakdown[0] ? Math.round(bucket.genreBreakdown[0].sharePct) + "% of watch time" : ""}</div>
+        </div>
+        <div class="stats-kpi-card">
+          <div class="stats-kpi-label">Peak Watch Window</div>
+          <div class="stats-kpi-value" style="color:#fbbf24">${formatStatsHour(bucket.peakHour)}</div>
+          <div class="stats-kpi-sub">Most active on ${DAY_NAMES[bucket.peakDay] || "Fri"}</div>
+        </div>
+      </div>
+      <div class="stats-charts-grid" style="margin-top:16px">
+        <div class="stats-chart-card">
+          <div class="stats-chart-head">
+            <div class="stats-chart-title">14-Day Viewing Activity</div>
+            <div class="stats-chart-sub">${escapeHtml(selProf.name)} · ${formatStatsDuration(bucket.totalViewingTimeMs)}</div>
+          </div>
+          <div class="stats-svg-wrap" id="web-d3-daily"></div>
+        </div>
+        <div class="stats-chart-card">
+          <div class="stats-chart-head">
+            <div class="stats-chart-title">Viewing Time by Profile</div>
+            <div class="stats-chart-sub">${statsData.profileComparison.length} profiles</div>
+          </div>
+          <div class="stats-svg-wrap" id="web-d3-profiles"></div>
+        </div>
+        <div class="stats-chart-card full-span">
+          <div class="stats-chart-head">
+            <div class="stats-chart-title">Genre Breakdown</div>
+            <div class="stats-chart-sub">${bucket.genreBreakdown.length} categories</div>
+          </div>
+          <div class="stats-genre-split">
+            <div class="stats-svg-wrap" id="web-d3-genre-donut"></div>
+            <div class="stats-genre-legend" id="web-d3-genre-legend"></div>
+          </div>
+        </div>
+        <div class="stats-chart-card">
+          <div class="stats-chart-head">
+            <div class="stats-chart-title">Viewing by Time of Day</div>
+            <div class="stats-chart-sub">Peak: ${formatStatsHour(bucket.peakHour)}</div>
+          </div>
+          <div class="stats-svg-wrap" id="web-d3-hourly"></div>
+        </div>
+        <div class="stats-chart-card">
+          <div class="stats-chart-head">
+            <div class="stats-chart-title">Day &amp; Hour Heatmap</div>
+            <div class="stats-chart-sub">Busiest: ${DAY_NAMES[bucket.peakDay]} · ${formatStatsHour(bucket.peakHour)}</div>
+          </div>
+          <div class="stats-svg-wrap" id="web-d3-heatmap"></div>
+        </div>
+      </div>
+    `;
+
+    // 1. 14-Day Bar Chart
+    {
+      const w = 480, h = 210, m = { top: 14, right: 12, bottom: 32, left: 42 };
+      const iw = w - m.left - m.right, ih = h - m.top - m.bottom;
+      const svg = d3.select("#web-d3-daily").append("svg").attr("viewBox", `0 0 ${w} ${h}`);
+      const grad = svg.append("defs").append("linearGradient").attr("id", "webDailyGrad").attr("x1", "0%").attr("y1", "0%").attr("x2", "0%").attr("y2", "100%");
+      grad.append("stop").attr("offset", "0%").attr("stop-color", "#00d8ff");
+      grad.append("stop").attr("offset", "100%").attr("stop-color", "#a78bfa");
+      const g = svg.append("g").attr("transform", `translate(${m.left},${m.top})`);
+      const x = d3.scaleBand().domain(bucket.dailyRecent.map((d) => d.label)).range([0, iw]).padding(0.28);
+      const maxMin = Math.max(30, d3.max(bucket.dailyRecent, (d) => d.totalMs / 60000) || 30);
+      const y = d3.scaleLinear().domain([0, maxMin]).nice().range([ih, 0]);
+      g.append("g").call(d3.axisLeft(y).ticks(4).tickFormat((d) => d >= 60 ? `${Math.round(d / 6) / 10}h` : `${Math.round(d)}m`))
+        .call((ax) => ax.select(".domain").remove()).call((ax) => ax.selectAll("text").attr("fill", "#9fb0cc").attr("font-size", "10px"));
+      g.append("g").attr("transform", `translate(0,${ih})`).call(d3.axisBottom(x).tickValues(bucket.dailyRecent.filter((_, i) => i % 2 === 0).map((d) => d.label)))
+        .call((ax) => ax.select(".domain").attr("stroke", "rgba(255,255,255,0.14)")).call((ax) => ax.selectAll("text").attr("fill", "#9fb0cc").attr("font-size", "10px"));
+      g.selectAll("rect").data(bucket.dailyRecent).join("rect")
+        .attr("x", (d) => x(d.label)).attr("y", (d) => y(d.totalMs / 60000))
+        .attr("width", x.bandwidth()).attr("height", (d) => Math.max(2, ih - y(d.totalMs / 60000)))
+        .attr("rx", 4).attr("fill", (d) => d.totalMs > 0 ? "url(#webDailyGrad)" : "rgba(255,255,255,0.08)")
+        .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.label)}</strong><br/>Watched: ${formatStatsDuration(d.totalMs)}`))
+        .on("mouseleave", hideTip);
+    }
+
+    // 2. Profile Comparison Bar Chart
+    {
+      const pData = statsData.profileComparison;
+      const w = 480, h = Math.max(150, pData.length * 40 + 34), m = { top: 10, right: 64, bottom: 20, left: 112 };
+      const iw = w - m.left - m.right, ih = h - m.top - m.bottom;
+      const svg = d3.select("#web-d3-profiles").append("svg").attr("viewBox", `0 0 ${w} ${h}`);
+      const g = svg.append("g").attr("transform", `translate(${m.left},${m.top})`);
+      const py = d3.scaleBand().domain(pData.map((d) => `${d.name} (${d.maxRating})`)).range([0, ih]).padding(0.32);
+      const px = d3.scaleLinear().domain([0, Math.max(60000, d3.max(pData, (d) => d.totalViewingTimeMs) || 60000)]).range([0, iw]);
+      g.append("g").call(d3.axisLeft(py)).call((ax) => ax.select(".domain").remove()).call((ax) => ax.selectAll("line").remove())
+        .call((ax) => ax.selectAll("text").attr("fill", "#f8fafc").attr("font-size", "11px").attr("font-weight", "700"));
+      g.selectAll("rect.fill").data(pData).join("rect")
+        .attr("x", 0).attr("y", (d) => py(`${d.name} (${d.maxRating})`))
+        .attr("width", (d) => d.totalViewingTimeMs > 0 ? Math.max(8, px(d.totalViewingTimeMs)) : 0)
+        .attr("height", py.bandwidth()).attr("rx", 6).attr("fill", (d) => d.color)
+        .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.name)}</strong><br/>Total: ${formatStatsDuration(d.totalViewingTimeMs)}<br/>Sessions: ${d.sessionsCount}`))
+        .on("mouseleave", hideTip);
+      g.selectAll("text.val").data(pData).join("text")
+        .attr("x", (d) => px(d.totalViewingTimeMs) + 8)
+        .attr("y", (d) => py(`${d.name} (${d.maxRating})`) + py.bandwidth() / 2 + 4)
+        .attr("fill", "#9fb0cc").attr("font-size", "11px").attr("font-weight", "700")
+        .text((d) => formatStatsDuration(d.totalViewingTimeMs));
+    }
+
+    // 3. Genre Donut + Legend
+    {
+      const genres = bucket.genreBreakdown.slice(0, 7);
+      const size = 220, r = 92, ir = 58;
+      const svg = d3.select("#web-d3-genre-donut").append("svg").attr("viewBox", `0 0 ${size} ${size}`)
+        .append("g").attr("transform", `translate(${size / 2},${size / 2})`);
+      const color = d3.scaleOrdinal().domain(genres.map((d) => d.genre)).range(COLORS);
+      const pie = d3.pie().sort(null).padAngle(0.03).value((d) => Math.max(1, d.totalMs));
+      const arc = d3.arc().innerRadius(ir).outerRadius(r).cornerRadius(5);
+      const arcH = d3.arc().innerRadius(ir).outerRadius(r + 6).cornerRadius(5);
+      const cTop = svg.append("text").attr("text-anchor", "middle").attr("dy", "-0.15em").attr("fill", "#fff").attr("font-size", "17px").attr("font-weight", "800").text(formatStatsDuration(bucket.totalViewingTimeMs));
+      const cSub = svg.append("text").attr("text-anchor", "middle").attr("dy", "1.3em").attr("fill", "#9fb0cc").attr("font-size", "11px").text(bucket.topGenre);
+
+      svg.selectAll("path").data(pie(genres)).join("path").attr("d", arc).attr("fill", (d) => color(d.data.genre)).style("cursor", "pointer")
+        .on("mouseenter", function (evt, d) {
+          d3.select(this).transition().duration(120).attr("d", arcH);
+          cTop.text(`${Math.round(d.data.sharePct)}%`);
+          cSub.text(d.data.genre);
+          showTip(evt, `<strong>${escapeHtml(d.data.genre)}</strong><br/>${formatStatsDuration(d.data.totalMs)} (${d.data.sharePct.toFixed(1)}%)`);
+        })
+        .on("mousemove", (evt, d) => showTip(evt, `<strong>${escapeHtml(d.data.genre)}</strong><br/>${formatStatsDuration(d.data.totalMs)} (${d.data.sharePct.toFixed(1)}%)`))
+        .on("mouseleave", function () {
+          d3.select(this).transition().duration(120).attr("d", arc);
+          cTop.text(formatStatsDuration(bucket.totalViewingTimeMs));
+          cSub.text(bucket.topGenre);
+          hideTip();
+        });
+
+      const leg = document.getElementById("web-d3-genre-legend");
+      const maxG = Math.max(1, genres[0] ? genres[0].totalMs : 1);
+      genres.forEach((gItem) => {
+        const c = color(gItem.genre);
+        const pct = Math.max(4, Math.round((gItem.totalMs / maxG) * 100));
+        const row = document.createElement("div");
+        row.className = "stats-genre-row";
+        row.innerHTML = `
+          <div class="stats-genre-row-top">
+            <span><span style="display:inline-block;width:9px;height:9px;border-radius:999px;background:${c};margin-right:7px"></span>${escapeHtml(gItem.genre)}</span>
+            <span style="color:${c}">${formatStatsDuration(gItem.totalMs)} · ${Math.round(gItem.sharePct)}%</span>
+          </div>
+          <div class="stats-genre-bar-track"><div class="stats-genre-bar-fill" style="width:${pct}%;background:${c}"></div></div>
+        `;
+        leg.appendChild(row);
+      });
+    }
+
+    // 4. 24h Viewing Time Histogram + 7x24 Heatmap
+    {
+      const hw = 480, hh = 215, hm = { top: 14, right: 10, bottom: 32, left: 38 };
+      const hiw = hw - hm.left - hm.right, hih = hh - hm.top - hm.bottom;
+      const svg = d3.select("#web-d3-hourly").append("svg").attr("viewBox", `0 0 ${hw} ${hh}`);
+      const g = svg.append("g").attr("transform", `translate(${hm.left},${hm.top})`);
+      const x = d3.scaleBand().domain(bucket.hourlyFrequency.map((d) => d.hour)).range([0, hiw]).padding(0.2);
+      const maxM = Math.max(15, d3.max(bucket.hourlyFrequency, (d) => d.totalMs / 60000) || 15);
+      const y = d3.scaleLinear().domain([0, maxM]).nice().range([hih, 0]);
+      g.append("g").call(d3.axisLeft(y).ticks(4).tickFormat((d) => d >= 60 ? `${Math.round(d / 6) / 10}h` : `${Math.round(d)}m`))
+        .call((ax) => ax.select(".domain").remove()).call((ax) => ax.selectAll("text").attr("fill", "#9fb0cc").attr("font-size", "10px"));
+      g.append("g").attr("transform", `translate(0,${hih})`).call(d3.axisBottom(x).tickValues([0, 3, 6, 9, 12, 15, 18, 21]).tickFormat((d) => formatStatsHourShort(d)))
+        .call((ax) => ax.select(".domain").attr("stroke", "rgba(255,255,255,0.14)")).call((ax) => ax.selectAll("text").attr("fill", "#9fb0cc").attr("font-size", "10px"));
+      g.selectAll("rect").data(bucket.hourlyFrequency).join("rect")
+        .attr("x", (d) => x(d.hour)).attr("y", (d) => y(d.totalMs / 60000))
+        .attr("width", x.bandwidth()).attr("height", (d) => Math.max(2, hih - y(d.totalMs / 60000)))
+        .attr("rx", 3).attr("fill", (d) => d.hour === bucket.peakHour && d.totalMs > 0 ? "#10f59e" : (d.totalMs > 0 ? "#00d8ff" : "rgba(255,255,255,0.08)"))
+        .on("mousemove", (evt, d) => showTip(evt, `<strong>${formatStatsHour(d.hour)}</strong><br/>Watched: ${formatStatsDuration(d.totalMs)}<br/>Sessions: ${d.sessions}`))
+        .on("mouseleave", hideTip);
+
+      const cw = 480, ch = 215, cm = { top: 10, right: 8, bottom: 28, left: 38 };
+      const ciw = cw - cm.left - cm.right, cih = ch - cm.top - cm.bottom;
+      const csvg = d3.select("#web-d3-heatmap").append("svg").attr("viewBox", `0 0 ${cw} ${ch}`);
+      const cg = csvg.append("g").attr("transform", `translate(${cm.left},${cm.top})`);
+      const cx = d3.scaleBand().domain(d3.range(24)).range([0, ciw]).padding(0.14);
+      const cy = d3.scaleBand().domain(d3.range(7)).range([0, cih]).padding(0.16);
+      const maxCell = Math.max(1, d3.max(bucket.timeHeatmap, (c) => c.totalMs) || 1);
+      const cCol = d3.scaleLinear().domain([0, maxCell * 0.45, maxCell]).range(["#1b2640", "#00d8ff", "#10f59e"]);
+      cg.append("g").call(d3.axisLeft(cy).tickFormat((d) => DAY_NAMES[d] || ""))
+        .call((ax) => ax.select(".domain").remove()).call((ax) => ax.selectAll("line").remove())
+        .call((ax) => ax.selectAll("text").attr("fill", "#f8fafc").attr("font-size", "10.5px").attr("font-weight", "600"));
+      cg.append("g").attr("transform", `translate(0,${cih})`).call(d3.axisBottom(cx).tickValues([0, 4, 8, 12, 16, 20]).tickFormat((d) => formatStatsHourShort(d)))
+        .call((ax) => ax.select(".domain").remove()).call((ax) => ax.selectAll("line").remove())
+        .call((ax) => ax.selectAll("text").attr("fill", "#9fb0cc").attr("font-size", "10px"));
+      cg.selectAll("rect").data(bucket.timeHeatmap).join("rect")
+        .attr("x", (d) => cx(d.hour)).attr("y", (d) => cy(d.day))
+        .attr("width", cx.bandwidth()).attr("height", cy.bandwidth()).attr("rx", 3)
+        .attr("fill", (d) => d.totalMs > 0 ? cCol(d.totalMs) : "rgba(255,255,255,0.05)")
+        .on("mousemove", (evt, d) => showTip(evt, `<strong>${DAY_NAMES[d.day]} at ${formatStatsHour(d.hour)}</strong><br/>Watched: ${formatStatsDuration(d.totalMs)}<br/>Sessions: ${d.sessions}`))
+        .on("mouseleave", hideTip);
+    }
   }
 
   function switchView(view) {
@@ -2208,6 +2868,8 @@
       return;
     }
     state.activeVideo = item;
+    state.webVideoSessionId = `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    state.lastVideoSampleMs = Date.now();
     state.videoQueue = (queueList || state.items).filter((i) => !isAudio(i) && !detectRomSystem(i));
     theaterTitle.textContent = item.title;
     theaterSubtitle.textContent = [item.releaseYear, item.subtitle, item.codecBadge, formatSize(item.fileSizeBytes)].filter(Boolean).join(" • ");
@@ -2216,6 +2878,7 @@
     theaterModal.classList.remove("hidden");
 
     videoEl.src = item.streamUrl;
+    attachVideoSubtitles(item, state.ccEnabled);
     videoEl.playbackRate = Number(theaterSpeed.value) || 1;
     videoEl.onloadedmetadata = () => {
       if (item.playbackPositionMs > 5000 && item.watchStatus !== "WATCHED") {
@@ -2234,19 +2897,137 @@
     state.progressTimer = setInterval(() => saveVideoProgress(false), 4000);
   }
 
+  function formatVttTimestamp(secVal) {
+    const totMs = Math.max(0, Math.round((Number(secVal) || 0) * 1000));
+    const hh = Math.floor(totMs / 3600000);
+    const mm = Math.floor((totMs % 3600000) / 60000);
+    const ss = Math.floor((totMs % 60000) / 1000);
+    const ms = totMs % 1000;
+    return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+  }
+
+  function attachVideoSubtitles(item, enabled = true) {
+    Array.from(videoEl.querySelectorAll("track")).forEach((t) => t.remove());
+    if (!item || !isSubtitlable(item)) {
+      if (theaterCcBtn) theaterCcBtn.classList.add("hidden");
+      if (theaterEditSubsBtn) theaterEditSubsBtn.classList.add("hidden");
+      return;
+    }
+    if (theaterCcBtn) theaterCcBtn.classList.remove("hidden");
+    if (item.hasSubtitles && item.subtitleUrl) {
+      const tr = document.createElement("track");
+      tr.kind = "subtitles";
+      tr.srclang = "en";
+      tr.label = item.subtitleLabel || "Subtitles";
+      const sep = item.subtitleUrl.includes("?") ? "&" : "?";
+      tr.src = `${item.subtitleUrl}${sep}v=${Date.now()}`;
+      tr.default = true;
+      videoEl.appendChild(tr);
+      const applyMode = () => {
+        for (let i = 0; i < videoEl.textTracks.length; i++) {
+          videoEl.textTracks[i].mode = state.ccEnabled ? "showing" : "hidden";
+        }
+      };
+      setTimeout(applyMode, 80);
+      tr.addEventListener("load", applyMode);
+      if (theaterCcBtn) {
+        theaterCcBtn.textContent = state.ccEnabled ? "CC: ON" : "CC: OFF";
+        theaterCcBtn.classList.toggle("toggle-active", !!state.ccEnabled);
+      }
+      if (theaterEditSubsBtn) theaterEditSubsBtn.classList.remove("hidden");
+    } else {
+      if (theaterCcBtn) {
+        theaterCcBtn.textContent = "+ Create Subtitles";
+        theaterCcBtn.classList.remove("toggle-active");
+      }
+      if (theaterEditSubsBtn) theaterEditSubsBtn.classList.add("hidden");
+    }
+  }
+
+  async function openSubtitleModal(item, videoTimeSec = null) {
+    if (!item || !subtitleModal) return;
+    state.activeSubItem = item;
+    if (videoTimeSec == null && state.activeVideo && state.activeVideo.id === item.id && !videoEl.paused) {
+      videoEl.pause();
+    }
+    const baseSec = videoTimeSec != null
+      ? Number(videoTimeSec) || 0
+      : (state.activeVideo && state.activeVideo.id === item.id ? Number(videoEl.currentTime || 0) : 0);
+    subCueStart.value = formatVttTimestamp(baseSec);
+    subCueEnd.value = formatVttTimestamp(baseSec + 4);
+    subCueText.value = "";
+    subModalTitle.textContent = item.hasSubtitles ? `Manage Subtitles — ${item.title}` : `Create Subtitles — ${item.title}`;
+    subModalSubtitle.textContent = item.hasSubtitles
+      ? `Active: ${item.subtitleLabel || "Subtitles"}`
+      : "No subtitles found yet — Auto-Generate, Dictate by Voice, Build Cues, or Import .SRT / .VTT";
+    subStatusText.textContent = "Loading subtitle script...";
+    subEditorTextarea.value = "WEBVTT\n\n";
+    if (subDeleteBtn) subDeleteBtn.classList.toggle("hidden", !item.hasSubtitles);
+    subtitleModal.classList.remove("hidden");
+
+    if (item.hasSubtitles) {
+      try {
+        const res = await apiJson(`/api/items/${encodeURIComponent(item.id)}/subtitles?json=1`);
+        if (res && res.exists && res.content) {
+          subEditorTextarea.value = res.content;
+          subStatusText.textContent = `Loaded existing subtitles (${res.label || "VTT"}).`;
+          return;
+        }
+      } catch (_) {}
+    }
+    subStatusText.textContent = "Add timestamped cues, Auto-Generate from video audio, or Import an .SRT / .VTT file.";
+  }
+
+  function closeSubtitleModal() {
+    if (state.subRecognition) {
+      try { state.subRecognition.stop(); } catch (_) {}
+      state.subRecognition = null;
+      if (subDictateBtn) subDictateBtn.textContent = "Voice Dictate Cue";
+    }
+    if (subtitleModal) subtitleModal.classList.add("hidden");
+    state.activeSubItem = null;
+  }
+
   async function saveVideoProgress(isEnded) {
     const item = state.activeVideo;
     if (!item || !videoEl.duration) return;
+    const nowMs = Date.now();
+    let watchedDeltaMs = 0;
+    if (state.lastVideoSampleMs > 0 && (!videoEl.paused || isEnded)) {
+      const rawDelta = nowMs - state.lastVideoSampleMs;
+      if (rawDelta > 0 && rawDelta <= 30000) watchedDeltaMs = rawDelta;
+    }
+    state.lastVideoSampleMs = (!videoEl.paused && !isEnded) ? nowMs : 0;
+
     const posMs = isEnded ? Math.round(videoEl.duration * 1000) : Math.round(videoEl.currentTime * 1000);
     const durMs = Math.round(videoEl.duration * 1000);
     const status = isEnded || (durMs > 0 && posMs / durMs > 0.94) ? "WATCHED" : posMs > 4000 ? "IN_PROGRESS" : "UNWATCHED";
     item.playbackPositionMs = posMs;
     item.durationMs = durMs;
     item.watchStatus = status;
+
+    const activeProf = getActiveProfile();
+    const nowDt = new Date();
+    const clientEventId = state.webVideoSessionId
+      ? `${state.webVideoSessionId}_${activeProf.id}_${nowDt.getDay()}_${nowDt.getHours()}`
+      : "";
     try {
       await apiJson(`/api/items/${encodeURIComponent(item.id)}/progress`, {
         method: "POST",
-        body: JSON.stringify({ positionMs: posMs, durationMs: durMs, watchStatus: status }),
+        body: JSON.stringify({
+          positionMs: posMs,
+          durationMs: durMs,
+          watchStatus: status,
+          watchedDeltaMs,
+          profileId: activeProf.id,
+          profileName: activeProf.name,
+          hourOfDay: nowDt.getHours(),
+          dayOfWeek: nowDt.getDay(),
+          clientEventId,
+          genres: Array.isArray(item.genres) ? item.genres : [],
+          title: item.title || "",
+          mediaType: item.mediaType || "VIDEO",
+        }),
       });
       theaterSyncStatus.textContent = `Synced ${formatClock(posMs / 1000)} with host & Android`;
     } catch (_) {}
@@ -2255,6 +3036,8 @@
   function closeTheater() {
     saveVideoProgress(false);
     clearInterval(state.progressTimer);
+    state.webVideoSessionId = "";
+    state.lastVideoSampleMs = 0;
     videoEl.pause();
     videoEl.removeAttribute("src");
     videoEl.load();
@@ -2402,6 +3185,8 @@
       searchInput.select();
     } else if (e.key === "Escape") {
       if (kbOpen) closeKeybindsModal();
+      else if (profileModal && !profileModal.classList.contains("hidden")) closeProfileModal();
+      else if (subtitleModal && !subtitleModal.classList.contains("hidden")) closeSubtitleModal();
       else if (arcadeOpen) closeArcadeEmulator();
       else if (qrModal && !qrModal.classList.contains("hidden")) closeQrModal();
       else if (metadataModal && !metadataModal.classList.contains("hidden")) closeMetadataModal();
@@ -2510,6 +3295,14 @@
       showToast("Auto-pick failed");
     }
   });
+  if (detailCreateSubsBtn) {
+    detailCreateSubsBtn.addEventListener("click", () => {
+      const it = state.activeDetailItem;
+      if (!it) return;
+      closeDetailModal();
+      openSubtitleModal(it);
+    });
+  }
 
   // Fix Match modal bindings
   document.getElementById("metadata-modal-close").addEventListener("click", closeMetadataModal);
@@ -2552,6 +3345,7 @@
       backdropUrl: isEpEdit ? enteredImg : (it.backdropUrl || ""),
       director: metaEditDirector.value.trim(),
       communityRating: metaEditRating.value.trim() || null,
+      contentRating: metaEditContentRating ? metaEditContentRating.value : (it.contentRating || ""),
       genres: metaEditGenres.value,
       cast: metaEditCast.value,
       overview: metaEditOverview.value.trim(),
@@ -2564,6 +3358,170 @@
     closeMetadataModal();
     refreshState();
   });
+
+  // Host Profile management functions and bindings
+  function renderProfileModalList() {
+    if (!profileModalList) return;
+    const profiles = getHostProfiles();
+    const active = getActiveProfile();
+    profileModalList.innerHTML = "";
+    profiles.forEach((p) => {
+      const row = document.createElement("div");
+      const isAct = p.id === active.id;
+      const limit = normalizeContentRating(p.maxRating) || "NC-17";
+      row.className = `profile-row-card ${isAct ? "active" : ""}`;
+      row.innerHTML = `
+        <div class="profile-row-left">
+          <div class="profile-avatar-circle" style="background:${escapeHtml(p.avatarColorHex || "#00E5FF")}">${escapeHtml((p.name || "M").trim().charAt(0).toUpperCase())}</div>
+          <div>
+            <div class="profile-row-title">
+              <span>${escapeHtml(p.name)}</span>
+              ${isAct ? `<span class="profile-rating-pill">ACTIVE</span>` : ""}
+              <span class="profile-rating-pill ${limit !== "NC-17" ? "restricted" : ""}">Max ${escapeHtml(limit)}</span>
+            </div>
+            <div class="profile-row-sub">Synced with paired Android devices</div>
+          </div>
+        </div>
+        <div class="profile-row-controls">
+          ${!isAct ? `<button class="btn-primary btn-pill btn-sm prof-switch-btn">Switch</button>` : ""}
+          <button class="btn-glass btn-pill btn-sm prof-pg13-btn" title="Quick limit to PG-13">${limit === "PG-13" ? "PG-13 Limit On" : "Limit PG-13"}</button>
+          <select class="arcade-select prof-rating-sel" title="Max Content Rating">
+            ${CONTENT_RATING_OPTIONS.map((r) => `<option value="${r}" ${limit === r ? "selected" : ""}>${r}</option>`).join("")}
+          </select>
+          ${profiles.length > 1 ? `<button class="btn-danger btn-pill btn-sm prof-del-btn">Delete</button>` : ""}
+        </div>
+      `;
+      const swBtn = row.querySelector(".prof-switch-btn");
+      if (swBtn) swBtn.addEventListener("click", () => selectHostProfile(p.id));
+      row.querySelector(".prof-pg13-btn").addEventListener("click", () => updateHostProfileRating(p.id, "PG-13"));
+      row.querySelector(".prof-rating-sel").addEventListener("change", (ev) => updateHostProfileRating(p.id, ev.target.value));
+      const delBtn = row.querySelector(".prof-del-btn");
+      if (delBtn) delBtn.addEventListener("click", () => deleteHostProfile(p.id));
+      profileModalList.appendChild(row);
+    });
+  }
+
+  function openProfileModal(isFirstRun = false) {
+    if (!profileModal) return;
+    const titleEl = document.getElementById("profile-modal-title");
+    const subEl = document.getElementById("profile-modal-subtitle");
+    if (titleEl) {
+      titleEl.textContent = isFirstRun ? "Set Up Your Computer Profile" : "Host Profiles & Content Ratings";
+    }
+    if (subEl) {
+      subEl.textContent = isFirstRun
+        ? "Create or configure your profile and rating limit (G to NC-17). It syncs straight to your Android phone."
+        : "Profiles created on this PC sync automatically down to paired Android phones.";
+    }
+    renderProfileModalList();
+    profileModal.classList.remove("hidden");
+  }
+
+  function closeProfileModal() {
+    if (profileModal) profileModal.classList.add("hidden");
+  }
+
+  async function selectHostProfile(profileId) {
+    try {
+      const res = await apiJson("/api/profiles/select", {
+        method: "POST",
+        body: JSON.stringify({ profileId }),
+      });
+      if (state.host) {
+        state.host.profiles = res.profiles;
+        state.host.activeProfileId = res.activeProfileId;
+        state.host.profileSetupCompleted = true;
+      }
+      updateSidebarCounters();
+      renderCurrentView();
+      renderProfileModalList();
+      showToast(`Switched profile to ${(res.profile && res.profile.name) || "Profile"}`);
+    } catch (_) {
+      showToast("Failed to switch profile");
+    }
+  }
+
+  async function updateHostProfileRating(profileId, maxRating) {
+    try {
+      const res = await apiJson(`/api/profiles/${encodeURIComponent(profileId)}/update`, {
+        method: "POST",
+        body: JSON.stringify({ maxRating }),
+      });
+      if (state.host) {
+        state.host.profiles = res.profiles;
+        state.host.activeProfileId = res.activeProfileId;
+        state.host.profileSetupCompleted = true;
+      }
+      updateSidebarCounters();
+      renderCurrentView();
+      renderProfileModalList();
+      showToast(`Updated rating limit to ${maxRating}`);
+    } catch (_) {
+      showToast("Failed to update rating limit");
+    }
+  }
+
+  async function deleteHostProfile(profileId) {
+    try {
+      const res = await apiJson(`/api/profiles/${encodeURIComponent(profileId)}/delete`, {
+        method: "POST",
+        body: "{}",
+      });
+      if (state.host) {
+        state.host.profiles = res.profiles;
+        state.host.activeProfileId = res.activeProfileId;
+      }
+      updateSidebarCounters();
+      renderCurrentView();
+      renderProfileModalList();
+      showToast("Deleted profile");
+    } catch (_) {
+      showToast("At least one profile must stay on host");
+    }
+  }
+
+  if (btnProfileTop) btnProfileTop.addEventListener("click", () => openProfileModal(false));
+  const profileCloseBtn = document.getElementById("profile-modal-close");
+  if (profileCloseBtn) profileCloseBtn.addEventListener("click", closeProfileModal);
+  if (profileModal) {
+    profileModal.addEventListener("click", (e) => {
+      if (e.target === profileModal) closeProfileModal();
+    });
+  }
+  if (profileQuickPg13Btn && profileNewRating) {
+    profileQuickPg13Btn.addEventListener("click", () => {
+      profileNewRating.value = "PG-13";
+      if (profileNewName && !profileNewName.value.trim()) profileNewName.value = "Teen / Family";
+    });
+  }
+  if (profileCreateBtn) {
+    profileCreateBtn.addEventListener("click", async () => {
+      const name = (profileNewName && profileNewName.value.trim()) || "";
+      const maxRating = (profileNewRating && profileNewRating.value) || "NC-17";
+      if (!name) {
+        showToast("Enter a profile name first");
+        return;
+      }
+      try {
+        const res = await apiJson("/api/profiles", {
+          method: "POST",
+          body: JSON.stringify({ name, maxRating, select: true }),
+        });
+        if (profileNewName) profileNewName.value = "";
+        if (state.host) {
+          state.host.profiles = res.profiles;
+          state.host.activeProfileId = res.activeProfileId;
+          state.host.profileSetupCompleted = true;
+        }
+        updateSidebarCounters();
+        renderCurrentView();
+        renderProfileModalList();
+        showToast(`Created profile "${name}" (${maxRating})`);
+      } catch (_) {
+        showToast("Failed to create profile");
+      }
+    });
+  }
 
   // Theater controls
   document.getElementById("theater-close-btn").addEventListener("click", closeTheater);
@@ -2587,11 +3545,197 @@
     if (!state.activeVideo) return;
     await toggleWatched(state.activeVideo);
   });
+  if (theaterCcBtn) {
+    theaterCcBtn.addEventListener("click", () => {
+      const it = state.activeVideo;
+      if (!it) return;
+      if (!it.hasSubtitles) {
+        videoEl.pause();
+        openSubtitleModal(it, videoEl.currentTime);
+        return;
+      }
+      state.ccEnabled = !state.ccEnabled;
+      for (let i = 0; i < videoEl.textTracks.length; i++) {
+        videoEl.textTracks[i].mode = state.ccEnabled ? "showing" : "hidden";
+      }
+      theaterCcBtn.textContent = state.ccEnabled ? "CC: ON" : "CC: OFF";
+      theaterCcBtn.classList.toggle("toggle-active", !!state.ccEnabled);
+      showToast(state.ccEnabled ? "Subtitles enabled" : "Subtitles hidden");
+    });
+  }
+  if (theaterEditSubsBtn) {
+    theaterEditSubsBtn.addEventListener("click", () => {
+      if (!state.activeVideo) return;
+      videoEl.pause();
+      openSubtitleModal(state.activeVideo, videoEl.currentTime);
+    });
+  }
+  if (subtitleModal) {
+    document.getElementById("sub-modal-close").addEventListener("click", closeSubtitleModal);
+    document.getElementById("sub-cancel-btn").addEventListener("click", closeSubtitleModal);
+    subtitleModal.addEventListener("click", (e) => {
+      if (e.target === subtitleModal) closeSubtitleModal();
+    });
+    subUseTimeBtn.addEventListener("click", () => {
+      const curSec = state.activeVideo && state.activeSubItem && state.activeVideo.id === state.activeSubItem.id
+        ? Number(videoEl.currentTime || 0)
+        : 0;
+      subCueStart.value = formatVttTimestamp(curSec);
+      subCueEnd.value = formatVttTimestamp(curSec + 4);
+      showToast(`Captured timestamp ${subCueStart.value}`);
+    });
+    subAddCueBtn.addEventListener("click", () => {
+      const textVal = (subCueText.value || "").trim();
+      if (!textVal) {
+        showToast("Type or dictate subtitle dialogue first");
+        return;
+      }
+      const st = (subCueStart.value || "00:00:00.000").trim();
+      const en = (subCueEnd.value || "00:00:04.000").trim();
+      let cur = (subEditorTextarea.value || "").trim();
+      if (!/^WEBVTT/i.test(cur)) cur = "WEBVTT\n\n" + cur;
+      subEditorTextarea.value = `${cur}\n\n${st} --> ${en}\n${textVal}\n`;
+      subCueText.value = "";
+      // Advance next cue timestamp automatically
+      const parts = en.split(":");
+      if (parts.length === 3) {
+        const endSec = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+        if (!Number.isNaN(endSec)) {
+          subCueStart.value = formatVttTimestamp(endSec);
+          subCueEnd.value = formatVttTimestamp(endSec + 4);
+        }
+      }
+      subStatusText.textContent = `Added cue (${st} -> ${en}). Click Save & Apply Subtitles when ready.`;
+    });
+    subFileInput.addEventListener("change", () => {
+      const file = subFileInput.files && subFileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        subEditorTextarea.value = String(reader.result || "");
+        subStatusText.textContent = `Loaded "${file.name}". Click Save & Apply Subtitles to save to host.`;
+      };
+      reader.readAsText(file);
+      subFileInput.value = "";
+    });
+    subDictateBtn.addEventListener("click", () => {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast("Browser speech recognition not supported here — type text or use Auto-Generate");
+        return;
+      }
+      if (state.subRecognition) {
+        try { state.subRecognition.stop(); } catch (_) {}
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = navigator.language || "en-US";
+      rec.interimResults = true;
+      state.subRecognition = rec;
+      subDictateBtn.textContent = "Listening... (Tap to Stop)";
+      rec.onresult = (ev) => {
+        let txt = "";
+        for (let i = 0; i < ev.results.length; i++) {
+          txt += ev.results[i][0].transcript + " ";
+        }
+        subCueText.value = txt.trim();
+      };
+      rec.onerror = () => {
+        state.subRecognition = null;
+        subDictateBtn.textContent = "Voice Dictate Cue";
+      };
+      rec.onend = () => {
+        state.subRecognition = null;
+        subDictateBtn.textContent = "Voice Dictate Cue";
+      };
+      rec.start();
+    });
+    subAutoGenBtn.addEventListener("click", async () => {
+      const it = state.activeSubItem;
+      if (!it) return;
+      subAutoGenBtn.disabled = true;
+      subStatusText.textContent = "Checking embedded tracks & running host speech-to-text...";
+      try {
+        const res = await apiJson(`/api/items/${encodeURIComponent(it.id)}/subtitles/generate`, {
+          method: "POST",
+          body: "{}",
+        });
+        if (res.ok && res.vttContent) {
+          subEditorTextarea.value = res.vttContent;
+          it.hasSubtitles = true;
+          it.subtitleUrl = res.subtitleUrl;
+          it.subtitleLabel = res.subtitleLabel || "Generated Subtitles";
+          if (subDeleteBtn) subDeleteBtn.classList.remove("hidden");
+          subStatusText.textContent = res.message || `Generated ${res.cueCount} cues!`;
+          if (state.activeVideo && state.activeVideo.id === it.id) {
+            state.ccEnabled = true;
+            attachVideoSubtitles(it, true);
+          }
+          renderCurrentView();
+          showToast(res.message || "Subtitles generated!");
+        } else {
+          subStatusText.textContent = res.error || "No embedded subtitle track or Whisper STT available. Use Voice Dictate, Cue Builder, or Import .SRT/.VTT.";
+        }
+      } catch (_) {
+        subStatusText.textContent = "Subtitle generation failed.";
+      } finally {
+        subAutoGenBtn.disabled = false;
+      }
+    });
+    subSaveBtn.addEventListener("click", async () => {
+      const it = state.activeSubItem;
+      if (!it) return;
+      subSaveBtn.disabled = true;
+      try {
+        const res = await apiJson(`/api/items/${encodeURIComponent(it.id)}/subtitles/save`, {
+          method: "POST",
+          body: JSON.stringify({ content: subEditorTextarea.value, format: "auto", label: "Created Subtitles (VTT)" }),
+        });
+        if (res.ok) {
+          it.hasSubtitles = true;
+          it.subtitleUrl = res.subtitleUrl;
+          it.subtitleLabel = res.subtitleLabel || "Created Subtitles (VTT)";
+          if (state.activeVideo && state.activeVideo.id === it.id) {
+            state.ccEnabled = true;
+            attachVideoSubtitles(it, true);
+          }
+          showToast(`Saved ${res.cueCount} subtitle cues`);
+          closeSubtitleModal();
+          await refreshState();
+        } else {
+          subStatusText.textContent = res.error || "Could not save subtitles.";
+        }
+      } catch (err) {
+        subStatusText.textContent = "Please add at least one valid timestamped subtitle cue (e.g. 00:00:01.000 --> 00:00:04.000).";
+      } finally {
+        subSaveBtn.disabled = false;
+      }
+    });
+    subDeleteBtn.addEventListener("click", async () => {
+      const it = state.activeSubItem;
+      if (!it) return;
+      await apiJson(`/api/items/${encodeURIComponent(it.id)}/subtitles/delete`, { method: "POST", body: "{}" });
+      it.hasSubtitles = false;
+      it.subtitleUrl = "";
+      if (state.activeVideo && state.activeVideo.id === it.id) {
+        attachVideoSubtitles(it, false);
+      }
+      showToast("Subtitles removed from cache");
+      closeSubtitleModal();
+      await refreshState();
+    });
+  }
   document.getElementById("theater-next-btn").addEventListener("click", () => {
     if (!state.activeVideo || !state.videoQueue.length) return;
     const idx = state.videoQueue.findIndex((i) => i.id === state.activeVideo.id);
     const next = state.videoQueue[(idx + 1) % state.videoQueue.length];
     playMedia(next, state.videoQueue);
+  });
+  videoEl.addEventListener("play", () => {
+    if (!state.lastVideoSampleMs) state.lastVideoSampleMs = Date.now();
+  });
+  videoEl.addEventListener("pause", () => {
+    if (state.activeVideo && state.lastVideoSampleMs > 0) saveVideoProgress(false);
   });
   videoEl.addEventListener("ended", () => saveVideoProgress(true));
 

@@ -6,28 +6,47 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.local.AppDatabase
+import com.example.data.local.HostProfileEntity
 import com.example.data.local.MediaItemEntity
 import com.example.data.local.MediaServerEntity
+import com.example.data.local.WatchSessionEntity
+import com.example.data.model.ContentRatingLimit
+import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
+import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
+import com.example.preferences.AppPreferences
+import com.example.data.remote.DownloadCompletionEvent
+import com.example.data.remote.DownloadTaskProgress
+import com.example.data.remote.HostOfflineException
+import com.example.data.remote.HostProfilesSyncPayload
 import com.example.data.remote.LootStreamHostClient
 import com.example.data.remote.MediaMetadataEnricher
 import com.example.data.remote.MediaTitleParser
+import com.example.data.remote.OfflineDownloadManager
+import com.example.data.remote.isOfflineHostError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Calendar
 import java.util.UUID
 
 data class MetadataEnrichmentResult(
@@ -37,12 +56,36 @@ data class MetadataEnrichmentResult(
     val attemptedCount: Int
 )
 
+data class SubtitleOperationOutcome(
+    val updatedItem: MediaItem,
+    val content: String,
+    val message: String
+)
+
 class MediaRepository(private val context: Context) {
 
     private val database = AppDatabase.getInstance(context)
     private val itemDao = database.mediaItemDao()
     private val serverDao = database.mediaServerDao()
+    private val hostProfileDao = database.hostProfileDao()
+    private val watchSessionDao = database.watchSessionDao()
+    private val preferences = AppPreferences(context)
     val metadataEnricher = MediaMetadataEnricher(context)
+    val offlineDownloadManager = OfflineDownloadManager(
+        context = context,
+        itemDao = itemDao,
+        serverDao = serverDao,
+        subtitleFetcher = { item -> readSubtitlesForItem(item) }
+    )
+
+    private val _serverOnlineStatus = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val serverOnlineStatus: StateFlow<Map<String, Boolean>> = _serverOnlineStatus.asStateFlow()
+
+    val activeDownloads: StateFlow<Map<String, DownloadTaskProgress>>
+        get() = offlineDownloadManager.activeDownloads
+
+    val downloadEvents: SharedFlow<DownloadCompletionEvent>
+        get() = offlineDownloadManager.events
 
     fun observeMediaItems(): Flow<List<MediaItem>> =
         itemDao.observeAll().map { entities -> entities.map { it.toDomain() } }
@@ -50,11 +93,23 @@ class MediaRepository(private val context: Context) {
     fun observeServers(): Flow<List<HostServerConfig>> =
         serverDao.observeAll().map { entities -> entities.map { it.toDomain() } }
 
+    fun observeHostProfiles(): Flow<List<HostProfile>> =
+        hostProfileDao.observeAll().map { entities -> entities.map { it.toDomain() } }
+
+    fun observeWatchSessions(): Flow<List<WatchSession>> =
+        watchSessionDao.observeAll().map { entities -> entities.map { it.toDomain() } }
+
     suspend fun getAllMediaOnce(): List<MediaItem> =
         itemDao.getAllOnce().map { it.toDomain() }
 
     suspend fun getAllServersOnce(): List<HostServerConfig> =
         serverDao.getAllOnce().map { it.toDomain() }
+
+    suspend fun getAllHostProfilesOnce(): List<HostProfile> =
+        hostProfileDao.getAllOnce().map { it.toDomain() }
+
+    suspend fun getAllWatchSessionsOnce(): List<WatchSession> =
+        watchSessionDao.getAllOnce().map { it.toDomain() }
 
     fun computeStats(items: List<MediaItem>, servers: List<HostServerConfig>): MediaLibraryStats {
         var movieCount = 0
@@ -71,6 +126,8 @@ class MediaRepository(private val context: Context) {
         var watchlistCount = 0
         var totalDurationMs = 0L
         var watchedDurationMs = 0L
+        var downloadedCount = 0
+        var downloadedBytes = 0L
 
         for (item in items) {
             when (item.mediaType) {
@@ -86,6 +143,10 @@ class MediaRepository(private val context: Context) {
                 MediaSourceType.LOCAL -> localCount++
                 MediaSourceType.STREAM_URL -> streamUrlCount++
                 MediaSourceType.ALL -> Unit
+            }
+            if (item.isDownloadedOffline) {
+                downloadedCount++
+                downloadedBytes += item.downloadedBytes.coerceAtLeast(0L)
             }
             if (item.isResumeAvailable) continueWatchingCount++
             if (item.isFavorite) favoritesCount++
@@ -115,7 +176,9 @@ class MediaRepository(private val context: Context) {
             watchlistCount = watchlistCount,
             totalDurationHours = totalDurationMs / 3_600_000.0,
             watchedDurationHours = watchedDurationMs / 3_600_000.0,
-            connectedServersCount = servers.count { it.isActive }
+            connectedServersCount = servers.count { it.isActive },
+            downloadedCount = downloadedCount,
+            downloadedBytes = downloadedBytes
         )
     }
 
@@ -182,11 +245,136 @@ class MediaRepository(private val context: Context) {
         )
     }
 
+    private suspend fun persistProfilesPayload(payload: HostProfilesSyncPayload) {
+        hostProfileDao.deleteByServerId(payload.serverId)
+        if (payload.profiles.isNotEmpty()) {
+            hostProfileDao.upsertAll(payload.profiles.map { HostProfileEntity.fromDomain(it) })
+        }
+    }
+
+    suspend fun probeServersStatus() = withContext(Dispatchers.IO) {
+        val servers = serverDao.getAllOnce().filter { it.isActive }
+        if (servers.isEmpty()) return@withContext
+        coroutineScope {
+            servers.map { entity ->
+                async(Dispatchers.IO) {
+                    val server = entity.toDomain()
+                    val res = LootStreamHostClient.probeServerStatus(context, server)
+                    res.onSuccess { payload ->
+                        _serverOnlineStatus.update { it + (server.id to true) }
+                        if (payload.profiles.isNotEmpty()) {
+                            persistProfilesPayload(payload)
+                        }
+                    }.onFailure { err ->
+                        if (err.isOfflineHostError()) {
+                            _serverOnlineStatus.update { it + (server.id to false) }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    suspend fun createHostProfile(
+        serverId: String,
+        name: String,
+        maxRating: ContentRatingLimit
+    ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val server = serverDao.getById(serverId)?.toDomain()
+                ?: error("Host server configuration not found")
+            val payload = LootStreamHostClient.createHostProfile(
+                context = context,
+                server = server,
+                name = name,
+                maxRating = maxRating,
+                select = true
+            ).getOrThrow()
+            _serverOnlineStatus.update { it + (server.id to true) }
+            persistProfilesPayload(payload)
+            payload
+        }.onFailure { err ->
+            if (err.isOfflineHostError()) {
+                _serverOnlineStatus.update { it + (serverId to false) }
+            }
+        }
+    }
+
+    suspend fun selectHostProfile(profile: HostProfile): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            // Update local active flag right away so offline profile switching keeps phone responsive
+            val existing = hostProfileDao.getByServerOnce(profile.serverId)
+            if (existing.isNotEmpty()) {
+                hostProfileDao.upsertAll(
+                    existing.map { it.copy(isActiveOnHost = it.profileId == profile.id) }
+                )
+            }
+            val server = serverDao.getById(profile.serverId)?.toDomain()
+                ?: error("Host server configuration not found")
+            val payload = LootStreamHostClient.selectHostProfile(context, server, profile.id).getOrThrow()
+            _serverOnlineStatus.update { it + (server.id to true) }
+            persistProfilesPayload(payload)
+            payload
+        }.onFailure { err ->
+            if (err.isOfflineHostError()) {
+                _serverOnlineStatus.update { it + (profile.serverId to false) }
+            }
+        }
+    }
+
+    suspend fun updateHostProfile(
+        profile: HostProfile,
+        newName: String? = null,
+        maxRating: ContentRatingLimit
+    ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val server = serverDao.getById(profile.serverId)?.toDomain()
+                ?: error("Host server configuration not found")
+            val payload = LootStreamHostClient.updateHostProfile(
+                context = context,
+                server = server,
+                profileId = profile.id,
+                name = newName,
+                maxRating = maxRating
+            ).getOrThrow()
+            _serverOnlineStatus.update { it + (server.id to true) }
+            persistProfilesPayload(payload)
+            payload
+        }.onFailure { err ->
+            if (err.isOfflineHostError()) {
+                _serverOnlineStatus.update { it + (profile.serverId to false) }
+            }
+        }
+    }
+
+    suspend fun deleteHostProfile(profile: HostProfile): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val server = serverDao.getById(profile.serverId)?.toDomain()
+                ?: error("Host server configuration not found")
+            val payload = LootStreamHostClient.deleteHostProfile(context, server, profile.id).getOrThrow()
+            _serverOnlineStatus.update { it + (server.id to true) }
+            persistProfilesPayload(payload)
+            payload
+        }.onFailure { err ->
+            if (err.isOfflineHostError()) {
+                _serverOnlineStatus.update { it + (profile.serverId to false) }
+            }
+        }
+    }
+
     suspend fun syncServer(serverId: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val entity = serverDao.getById(serverId) ?: error("Host configuration not found")
             val server = entity.toDomain()
-            val fetchedItems = LootStreamHostClient.fetchLibraryItems(context, server).getOrThrow()
+            val syncResult = LootStreamHostClient.fetchLibraryResult(context, server).getOrThrow()
+            _serverOnlineStatus.update { it + (server.id to true) }
+            val fetchedItems = syncResult.items
+
+            val profilesPayload = syncResult.profilesPayload
+                ?: LootStreamHostClient.fetchHostProfiles(context, server).getOrNull()
+            if (profilesPayload != null) {
+                persistProfilesPayload(profilesPayload)
+            }
 
             // Sync host metadata updates (including desktop Fix Match corrections) while preserving local enrichment if host has none
             val existingById = itemDao.getAllOnce().associateBy { it.id }
@@ -209,6 +397,22 @@ class MediaRepository(private val context: Context) {
                     prevHasStaleEpisodeBackdrop -> ""
                     else -> prev?.backdropUrl.orEmpty()
                 }
+                val mergedSubtitleUrl = when {
+                    item.subtitleUrl.isNotBlank() -> item.subtitleUrl
+                    prev?.subtitleUrl?.startsWith("file://", ignoreCase = true) == true -> prev.subtitleUrl
+                    else -> ""
+                }
+                val mergedContentRating = when {
+                    hostHasNewerMeta -> item.contentRating.ifBlank { prev?.contentRating.orEmpty() }
+                    else -> item.contentRating.ifBlank { prev?.contentRating.orEmpty() }
+                }
+                val validOfflinePath = prev?.offlineFilePath
+                    ?.takeIf { it.isNotBlank() && File(it).exists() }
+                    .orEmpty()
+                val validOfflineSub = if (validOfflinePath.isNotBlank()) {
+                    prev?.offlineSubtitlePath?.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
+                } else ""
+                val localProgressNewer = prev != null && prev.lastPlayedAt > item.lastPlayedAt
                 MediaItemEntity.fromDomain(
                     item.copy(
                         title = if (keepPrevEnriched && prev!!.title.isNotBlank()) prev.title else item.title,
@@ -221,9 +425,19 @@ class MediaRepository(private val context: Context) {
                         cast = if (hostHasNewerMeta) item.cast.ifEmpty { prev?.cast.orEmpty() } else (prev?.cast?.ifEmpty { item.cast } ?: item.cast),
                         director = if (hostHasNewerMeta) item.director.ifBlank { prev?.director.orEmpty() } else (prev?.director?.ifBlank { item.director } ?: item.director),
                         imdbId = if (hostHasNewerMeta) item.imdbId.ifBlank { prev?.imdbId.orEmpty() } else (prev?.imdbId?.ifBlank { item.imdbId } ?: item.imdbId),
+                        contentRating = mergedContentRating,
                         metadataFetchedAt = if (hostHasNewerMeta) item.metadataFetchedAt else (prev?.metadataFetchedAt ?: item.metadataFetchedAt),
+                        playbackPositionMs = if (localProgressNewer) prev!!.playbackPositionMs else item.playbackPositionMs,
+                        watchStatus = if (localProgressNewer) prev!!.watchStatus else item.watchStatus,
+                        playCount = maxOf(item.playCount, prev?.playCount ?: 0),
+                        lastPlayedAt = maxOf(item.lastPlayedAt, prev?.lastPlayedAt ?: 0L),
                         isWatchlist = preservedWatchlist,
-                        addedAt = preservedAddedAt
+                        addedAt = preservedAddedAt,
+                        subtitleUrl = mergedSubtitleUrl,
+                        offlineFilePath = validOfflinePath,
+                        offlineSubtitlePath = validOfflineSub,
+                        downloadedBytes = if (validOfflinePath.isNotBlank()) (prev?.downloadedBytes ?: 0L) else 0L,
+                        downloadedAt = if (validOfflinePath.isNotBlank()) (prev?.downloadedAt ?: 0L) else 0L
                     )
                 )
             }
@@ -232,6 +446,14 @@ class MediaRepository(private val context: Context) {
             if (merged.isNotEmpty()) {
                 itemDao.upsertAll(merged)
             }
+            watchSessionDao.deleteHostSyncedByServerId(server.id)
+            val existingWatchIds = watchSessionDao.getAllOnce().map { it.id }.toSet()
+            val hostOnlyWatchEvents = syncResult.watchEvents
+                .filter { evt -> evt.id !in existingWatchIds }
+                .map { WatchSessionEntity.fromDomain(it) }
+            if (hostOnlyWatchEvents.isNotEmpty()) {
+                watchSessionDao.upsertAll(hostOnlyWatchEvents)
+            }
             serverDao.upsert(
                 entity.copy(
                     lastSyncedAt = System.currentTimeMillis(),
@@ -239,23 +461,52 @@ class MediaRepository(private val context: Context) {
                 )
             )
             merged.size
+        }.onFailure { err ->
+            if (err.isOfflineHostError()) {
+                _serverOnlineStatus.update { it + (serverId to false) }
+            }
         }
     }
 
     suspend fun syncAllServers(): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val servers = serverDao.getAllOnce().filter { it.isActive }
-            var totalSynced = 0
-            for (srv in servers) {
-                totalSynced += syncServer(srv.id).getOrThrow()
+        val servers = serverDao.getAllOnce().filter { it.isActive }
+        if (servers.isEmpty()) return@withContext Result.success(0)
+        var totalSynced = 0
+        var offlineError: HostOfflineException? = null
+        var otherError: Throwable? = null
+        for (srv in servers) {
+            val res = syncServer(srv.id)
+            res.onSuccess { count ->
+                totalSynced += count
+            }.onFailure { err ->
+                if (err.isOfflineHostError()) {
+                    if (offlineError == null) {
+                        offlineError = err as? HostOfflineException ?: HostOfflineException("Host computer is offline", err)
+                    }
+                } else if (otherError == null) {
+                    otherError = err
+                }
             }
-            totalSynced
+        }
+        when {
+            offlineError != null -> Result.failure(offlineError!!)
+            otherError != null && totalSynced == 0 -> Result.failure(otherError!!)
+            else -> Result.success(totalSynced)
         }
     }
 
     suspend fun removeServer(serverId: String) = withContext(Dispatchers.IO) {
+        val serverItems = itemDao.getAllOnce().map { it.toDomain() }.filter { it.serverId == serverId }
+        for (item in serverItems) {
+            if (item.isDownloadedOffline) {
+                offlineDownloadManager.removeDownloadedItem(item)
+            }
+        }
         itemDao.deleteByServerId(serverId)
+        hostProfileDao.deleteByServerId(serverId)
+        watchSessionDao.deleteByServerId(serverId)
         serverDao.deleteById(serverId)
+        _serverOnlineStatus.update { it - serverId }
     }
 
     suspend fun importLocalMedia(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
@@ -500,11 +751,25 @@ class MediaRepository(private val context: Context) {
         }
     }
 
+    private suspend fun resolveActiveProfileForServer(preferredServerId: String?): HostProfile? {
+        val all = hostProfileDao.getAllOnce().map { it.toDomain() }
+        if (all.isEmpty()) return null
+        val savedKey = preferences.activeHostProfileKey
+        return all.firstOrNull { it.compositeKey == savedKey }
+            ?: all.firstOrNull { preferredServerId != null && it.serverId == preferredServerId && it.isActiveOnHost }
+            ?: all.firstOrNull { it.isActiveOnHost }
+            ?: all.firstOrNull { preferredServerId != null && it.serverId == preferredServerId && it.isDefault }
+            ?: all.firstOrNull { it.isDefault }
+            ?: all.firstOrNull()
+    }
+
     suspend fun updatePlaybackProgress(
         itemId: String,
         positionMs: Long,
         durationMs: Long,
-        incrementPlayCount: Boolean = false
+        incrementPlayCount: Boolean = false,
+        watchedDeltaMs: Long = 0L,
+        sessionKey: String = ""
     ) = withContext(Dispatchers.IO) {
         val current = itemDao.getById(itemId)?.toDomain() ?: return@withContext
         val effectiveDuration = if (durationMs > 0L) durationMs else current.durationMs
@@ -515,15 +780,74 @@ class MediaRepository(private val context: Context) {
             else -> current.watchStatus
         }
         val finalPosition = if (newStatus == WatchStatus.WATCHED && effectiveDuration > 0L && progress >= 0.95f) 0L else positionMs
+        val now = System.currentTimeMillis()
 
         itemDao.updatePlaybackProgress(
             id = itemId,
             positionMs = finalPosition,
             durationMs = effectiveDuration,
             watchStatus = newStatus.name,
-            lastPlayedAt = System.currentTimeMillis(),
+            lastPlayedAt = now,
             playIncrement = if (incrementPlayCount) 1 else 0
         )
+
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val hourOfDay = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+        val dayOfWeek = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY).coerceIn(0, 6)
+        val activeProf = resolveActiveProfileForServer(current.serverId)
+        val effectiveProfileId = activeProf?.id ?: "main"
+        val effectiveProfileName = activeProf?.name ?: "Main"
+        val effectiveProfileKey = activeProf?.compositeKey
+            ?: current.serverId?.let { "${it}_main" }
+            ?: "local_main"
+        val cleanSession = sessionKey.ifBlank { itemId.take(12) }
+        val clientEventId = "andevt_${cleanSession}_${effectiveProfileKey}_${dayOfWeek}_${hourOfDay}"
+
+        if (watchedDeltaMs >= 500L) {
+            val existingSession = watchSessionDao.getById(clientEventId)
+            val resolvedGenres = if (current.genres.isNotEmpty()) {
+                current.genres
+            } else {
+                listOf(
+                    when (current.mediaType) {
+                        MediaType.MOVIE -> "Movies"
+                        MediaType.EPISODE, MediaType.SERIES -> "TV Shows"
+                        MediaType.AUDIO -> "Music"
+                        MediaType.GAME -> "Games"
+                        else -> "Video"
+                    }
+                )
+            }
+            if (existingSession != null) {
+                watchSessionDao.upsert(
+                    existingSession.copy(
+                        watchedMs = existingSession.watchedMs + watchedDeltaMs,
+                        recordedAtMs = now,
+                        genresCsv = resolvedGenres.joinToString(","),
+                        mediaTitle = current.title
+                    )
+                )
+            } else {
+                watchSessionDao.upsert(
+                    WatchSessionEntity(
+                        id = clientEventId,
+                        mediaId = current.id,
+                        serverId = current.serverId,
+                        profileKey = effectiveProfileKey,
+                        profileId = effectiveProfileId,
+                        profileName = effectiveProfileName,
+                        mediaTitle = current.title,
+                        mediaType = current.mediaType.name,
+                        genresCsv = resolvedGenres.joinToString(","),
+                        watchedMs = watchedDeltaMs,
+                        startedAtMs = now,
+                        recordedAtMs = now,
+                        hourOfDay = hourOfDay,
+                        dayOfWeek = dayOfWeek
+                    )
+                )
+            }
+        }
 
         if (current.sourceType == MediaSourceType.PC_HOST && !current.serverId.isNullOrBlank() && !current.remoteItemId.isNullOrBlank()) {
             val server = serverDao.getById(current.serverId)?.toDomain()
@@ -534,7 +858,16 @@ class MediaRepository(private val context: Context) {
                     remoteItemId = current.remoteItemId,
                     positionMs = finalPosition,
                     durationMs = effectiveDuration,
-                    watchStatus = newStatus
+                    watchStatus = newStatus,
+                    profileId = effectiveProfileId,
+                    profileName = effectiveProfileName,
+                    watchedDeltaMs = watchedDeltaMs,
+                    hourOfDay = hourOfDay,
+                    dayOfWeek = dayOfWeek,
+                    clientEventId = clientEventId,
+                    genres = current.genres,
+                    mediaTitle = current.title,
+                    mediaType = current.mediaType.name
                 )
             }
         }
@@ -570,12 +903,35 @@ class MediaRepository(private val context: Context) {
     }
 
     suspend fun deleteMediaItem(id: String) = withContext(Dispatchers.IO) {
+        itemDao.getById(id)?.toDomain()?.let { item ->
+            if (item.isDownloadedOffline) {
+                offlineDownloadManager.removeDownloadedItem(item)
+            } else {
+                offlineDownloadManager.cancelDownload(id)
+            }
+        }
         itemDao.deleteById(id)
     }
 
     suspend fun clearLocalAndStreamMedia() = withContext(Dispatchers.IO) {
+        val nonServer = itemDao.getAllOnce().map { it.toDomain() }.filter { it.sourceType != MediaSourceType.PC_HOST }
+        for (item in nonServer) {
+            if (item.isDownloadedOffline) {
+                offlineDownloadManager.removeDownloadedItem(item)
+            }
+        }
         itemDao.deleteAllNonServerMedia()
     }
+
+    fun enqueueDownload(item: MediaItem): Boolean = offlineDownloadManager.enqueueDownload(item)
+
+    fun enqueueBatchDownload(items: List<MediaItem>): Int = offlineDownloadManager.enqueueBatch(items)
+
+    fun cancelDownload(itemId: String) = offlineDownloadManager.cancelDownload(itemId)
+
+    suspend fun removeDownloadedMedia(item: MediaItem) = offlineDownloadManager.removeDownloadedItem(item)
+
+    suspend fun removeAllDownloadedMedia(): Long = offlineDownloadManager.removeAllDownloadedItems()
 
     suspend fun enrichLibraryMetadata(
         dataSaverMode: Boolean = false,
@@ -624,6 +980,7 @@ class MediaRepository(private val context: Context) {
                             castCsv = enriched.cast.joinToString("|"),
                             director = enriched.director,
                             imdbId = enriched.imdbId,
+                            contentRating = enriched.contentRating,
                             metadataFetchedAt = enriched.metadataFetchedAt
                         )
                         true
@@ -675,9 +1032,163 @@ class MediaRepository(private val context: Context) {
                 castCsv = enriched.cast.joinToString("|"),
                 director = enriched.director,
                 imdbId = enriched.imdbId,
+                contentRating = enriched.contentRating,
                 metadataFetchedAt = enriched.metadataFetchedAt
             )
             enriched
+        }
+    }
+
+    private fun subtitleDir(): File = File(context.filesDir, "subtitles").apply { mkdirs() }
+
+    private fun localSubtitleFileFor(itemId: String): File {
+        val safeName = itemId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return File(subtitleDir(), "$safeName.vtt")
+    }
+
+    fun normalizeSubtitleToVtt(rawText: String): String {
+        val normalizedNewlines = rawText.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n').trim()
+        if (normalizedNewlines.isBlank()) return "WEBVTT\n\n"
+        val tsRegex = Regex("""(\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}""")
+        val lines = normalizedNewlines.lines()
+        val out = StringBuilder()
+        var i = 0
+        if (lines.firstOrNull()?.trim()?.startsWith("WEBVTT", ignoreCase = true) == true) {
+            out.append("WEBVTT\n\n")
+            i = 1
+        } else {
+            out.append("WEBVTT\n\n")
+        }
+        while (i < lines.size) {
+            val line = lines[i].trimEnd()
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) {
+                out.append('\n')
+                i++
+                continue
+            }
+            if (trimmed.all { it.isDigit() } && i + 1 < lines.size && lines[i + 1].contains("-->")) {
+                i++
+                continue
+            }
+            if (line.contains("-->")) {
+                val fixed = tsRegex.replace(line) { m ->
+                    val raw = m.value.replace(',', '.')
+                    val dotParts = raw.split('.')
+                    val hms = dotParts[0].split(':')
+                    val ms = (dotParts.getOrNull(1) ?: "0").padEnd(3, '0').take(3)
+                    when (hms.size) {
+                        3 -> "${hms[0].padStart(2, '0')}:${hms[1].padStart(2, '0')}:${hms[2].padStart(2, '0')}.$ms"
+                        2 -> "00:${hms[0].padStart(2, '0')}:${hms[1].padStart(2, '0')}.$ms"
+                        else -> raw
+                    }
+                }
+                out.append(fixed).append('\n')
+            } else {
+                out.append(line).append('\n')
+            }
+            i++
+        }
+        return out.toString().trimEnd() + "\n"
+    }
+
+    suspend fun readSubtitlesForItem(item: MediaItem): String? = withContext(Dispatchers.IO) {
+        if (item.sourceType == MediaSourceType.PC_HOST &&
+            !item.serverId.isNullOrBlank() &&
+            !item.remoteItemId.isNullOrBlank() &&
+            !item.subtitleUrl.startsWith("file://", ignoreCase = true)
+        ) {
+            val server = serverDao.getById(item.serverId)?.toDomain()
+            if (server != null) {
+                val remoteText = LootStreamHostClient.fetchHostSubtitleText(context, server, item.remoteItemId)
+                if (!remoteText.isNullOrBlank()) return@withContext remoteText
+            }
+        }
+        val localFile = localSubtitleFileFor(item.id)
+        if (localFile.exists() && localFile.length() > 0L) {
+            return@withContext runCatching { localFile.readText(Charsets.UTF_8) }.getOrNull()
+        }
+        null
+    }
+
+    suspend fun generateSubtitlesForItem(item: MediaItem): Result<SubtitleOperationOutcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(item.supportsSubtitles) { "Subtitles are supported for movies, episodes, and videos" }
+            if (item.sourceType == MediaSourceType.PC_HOST && !item.serverId.isNullOrBlank() && !item.remoteItemId.isNullOrBlank()) {
+                val server = serverDao.getById(item.serverId)?.toDomain() ?: error("Host server configuration not found")
+                val res = LootStreamHostClient.generateHostSubtitles(context, server, item.remoteItemId).getOrThrow()
+                itemDao.updateSubtitleUrl(item.id, res.subtitleUrl)
+                val updated = item.copy(subtitleUrl = res.subtitleUrl)
+                val content = res.content.ifBlank {
+                    LootStreamHostClient.fetchHostSubtitleText(context, server, item.remoteItemId).orEmpty()
+                }
+                return@runCatching SubtitleOperationOutcome(
+                    updatedItem = updated,
+                    content = content,
+                    message = res.message.ifBlank { "Subtitles generated on host" }
+                )
+            }
+            error("Auto-extraction requires a PC Host video. For device files or stream URLs, use Voice Dictate, Cue Builder, or Import .SRT/.VTT below.")
+        }
+    }
+
+    suspend fun saveSubtitlesForItem(
+        item: MediaItem,
+        rawContent: String,
+        format: String = "vtt"
+    ): Result<SubtitleOperationOutcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(item.supportsSubtitles) { "Subtitles are supported for movies, episodes, and videos" }
+            val normalizedVtt = normalizeSubtitleToVtt(rawContent)
+            require(normalizedVtt.contains("-->")) { "Add at least one subtitle cue with timestamps (-->) before saving" }
+
+            if (item.sourceType == MediaSourceType.PC_HOST && !item.serverId.isNullOrBlank() && !item.remoteItemId.isNullOrBlank()) {
+                val server = serverDao.getById(item.serverId)?.toDomain()
+                if (server != null) {
+                    val res = LootStreamHostClient.saveHostSubtitles(
+                        context = context,
+                        server = server,
+                        remoteItemId = item.remoteItemId,
+                        content = normalizedVtt,
+                        format = format
+                    ).getOrThrow()
+                    itemDao.updateSubtitleUrl(item.id, res.subtitleUrl)
+                    val updated = item.copy(subtitleUrl = res.subtitleUrl)
+                    return@runCatching SubtitleOperationOutcome(
+                        updatedItem = updated,
+                        content = res.content.ifBlank { normalizedVtt },
+                        message = res.message.ifBlank { "Subtitles saved on PC Host" }
+                    )
+                }
+            }
+
+            val file = localSubtitleFileFor(item.id)
+            file.writeText(normalizedVtt, Charsets.UTF_8)
+            val localUri = Uri.fromFile(file).toString()
+            itemDao.updateSubtitleUrl(item.id, localUri)
+            val updated = item.copy(subtitleUrl = localUri)
+            SubtitleOperationOutcome(
+                updatedItem = updated,
+                content = normalizedVtt,
+                message = "Subtitles saved & attached to \"${item.title}\""
+            )
+        }
+    }
+
+    suspend fun deleteSubtitlesForItem(item: MediaItem): Result<MediaItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (item.sourceType == MediaSourceType.PC_HOST && !item.serverId.isNullOrBlank() && !item.remoteItemId.isNullOrBlank()) {
+                val server = serverDao.getById(item.serverId)?.toDomain()
+                if (server != null) {
+                    LootStreamHostClient.deleteHostSubtitles(context, server, item.remoteItemId)
+                }
+            }
+            val file = localSubtitleFileFor(item.id)
+            if (file.exists()) {
+                runCatching { file.delete() }
+            }
+            itemDao.updateSubtitleUrl(item.id, "")
+            item.copy(subtitleUrl = "")
         }
     }
 }

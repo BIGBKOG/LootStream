@@ -7,13 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
 import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
-import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
 import com.example.emulator.EmulatorSaveStore
 import com.example.emulator.RetroArchCoreDialog
@@ -21,12 +21,14 @@ import com.example.emulator.RomSystem
 import com.example.i18n.AppLanguage
 import com.example.ui.components.AddMediaActionSheet
 import com.example.ui.components.AddStreamUrlDialog
+import com.example.ui.components.CreateSubtitlesDialog
+import com.example.ui.components.HostProfilesDialog
 import com.example.ui.components.HostServerDialog
 import com.example.ui.components.InitialLanguageDialog
 import com.example.ui.components.MediaDetailDialog
 import com.example.ui.components.MediaFilterSortSheet
 import com.example.ui.components.OnboardingWalkthroughDialog
-import com.example.ui.components.ProfileDialog
+import com.example.ui.components.WatchStatisticsDialog
 
 @Composable
 internal fun HomeDialogsOverlay(
@@ -40,7 +42,11 @@ internal fun HomeDialogsOverlay(
     showStreamUrlDialog: Boolean,
     showFilterSheet: Boolean,
     selectedMediaDetail: MediaItem?,
-    userProfile: UserProfile,
+    hostProfiles: List<HostProfile>,
+    activeHostProfile: HostProfile?,
+    serverOnlineStatus: Map<String, Boolean>,
+    isProfileActionBusy: Boolean,
+    profileDialogError: String?,
     stats: MediaLibraryStats,
     servers: List<HostServerConfig>,
     isSyncing: Boolean,
@@ -81,11 +87,13 @@ internal fun HomeDialogsOverlay(
         val isDiscoveringHosts by viewModel.isDiscoveringHosts.collectAsState()
         HostServerDialog(
             servers = servers,
+            serverOnlineStatus = serverOnlineStatus,
             discoveredHosts = discoveredHosts,
             isDiscoveringHosts = isDiscoveringHosts,
             isSyncing = isSyncing,
             onDismiss = { viewModel.setShowHostDialog(false) },
             onDiscoverHosts = { viewModel.discoverWifiHosts() },
+            onProbeServersStatus = { viewModel.probeServersStatus() },
             onConnectQuickCode = { code, preferredUrl, onDone ->
                 viewModel.connectWithSixDigitCode(code, preferredUrl, onDone)
             },
@@ -117,6 +125,7 @@ internal fun HomeDialogsOverlay(
 
     selectedMediaDetail?.let { item ->
         val enrichingItemId by viewModel.enrichingItemId.collectAsState()
+        val activeDownloads by viewModel.activeDownloads.collectAsState()
         MediaDetailDialog(
             item = item,
             isRefreshingMetadata = enrichingItemId == item.id,
@@ -137,7 +146,34 @@ internal fun HomeDialogsOverlay(
             onToggleFavorite = { viewModel.toggleFavorite(item) },
             onToggleWatchlist = { viewModel.toggleWatchlist(item) },
             onUpdateWatchStatus = { status -> viewModel.updateWatchStatus(item, status) },
-            onDeleteItem = { viewModel.deleteMediaItem(item) }
+            onDeleteItem = { viewModel.deleteMediaItem(item) },
+            onOpenCreateSubtitles = { viewModel.openCreateSubtitles(item) },
+            downloadProgress = activeDownloads[item.id],
+            onDownloadOffline = { viewModel.downloadMediaItem(item) },
+            onCancelDownload = { viewModel.cancelMediaDownload(item.id) },
+            onRemoveOfflineDownload = { viewModel.removeOfflineDownload(item) }
+        )
+    }
+
+    val subtitleDialogItem by viewModel.subtitleDialogItem.collectAsState()
+    subtitleDialogItem?.let { subItem ->
+        val initialPos by viewModel.subtitleDialogInitialPosMs.collectAsState()
+        val draftScript by viewModel.subtitleDraftText.collectAsState()
+        val isSubBusy by viewModel.isSubtitleBusy.collectAsState()
+        val subStatus by viewModel.subtitleDialogStatus.collectAsState()
+        val subError by viewModel.subtitleDialogError.collectAsState()
+        CreateSubtitlesDialog(
+            item = subItem,
+            draftScript = draftScript,
+            isBusy = isSubBusy,
+            statusMessage = subStatus,
+            errorMessage = subError,
+            initialPositionMs = initialPos,
+            onDraftChange = { viewModel.updateSubtitleDraft(it) },
+            onAutoGenerate = { viewModel.autoGenerateSubtitlesForDialog() },
+            onSave = { viewModel.saveSubtitlesFromDialog(it) },
+            onDelete = { viewModel.deleteSubtitlesFromDialog() },
+            onDismiss = { viewModel.dismissCreateSubtitles() }
         )
     }
 
@@ -196,23 +232,49 @@ internal fun HomeDialogsOverlay(
         )
     } else if (showOnboardingDialog) {
         OnboardingWalkthroughDialog(
-            initialProfile = userProfile,
             currentLanguage = appLanguage,
             onLanguageChange = { viewModel.setAppLanguage(it) },
-            onSaveProfile = { name, uri, remove -> viewModel.saveProfile(name, uri, remove) },
             onDismiss = { viewModel.completeOnboarding() },
             onFinish = { viewModel.completeOnboarding() }
         )
     }
 
     if (showProfileDialog) {
-        ProfileDialog(
-            profile = userProfile,
+        HostProfilesDialog(
+            profiles = hostProfiles,
+            activeProfile = activeHostProfile,
+            servers = servers,
+            serverOnlineStatus = serverOnlineStatus,
             stats = stats,
+            isBusy = isProfileActionBusy,
+            errorMessage = profileDialogError,
+            onSelectProfile = { viewModel.selectHostProfile(it) },
+            onCreateProfile = { serverId, name, maxRating ->
+                viewModel.createHostProfile(serverId, name, maxRating)
+            },
+            onUpdateProfileRating = { profile, maxRating ->
+                viewModel.updateHostProfile(profile = profile, maxRating = maxRating)
+            },
+            onLimitToPg13 = { viewModel.limitProfileToPg13(it) },
+            onDeleteProfile = { viewModel.deleteHostProfile(it) },
             onOpenHostDialog = { viewModel.setShowHostDialog(true) },
-            onSaveProfile = { name, uri, remove -> viewModel.saveProfile(name, uri, remove) },
+            onOpenWatchStats = { viewModel.setShowWatchStatisticsDialog(true) },
             onReplayTour = { viewModel.replayOnboarding() },
+            onClearError = { viewModel.clearProfileDialogError() },
             onDismiss = { viewModel.setShowProfileDialog(false) }
+        )
+    }
+
+    val showWatchStatsDialog by viewModel.showWatchStatisticsDialog.collectAsState()
+    if (showWatchStatsDialog) {
+        val watchStatsSnapshot by viewModel.watchStatisticsSnapshot.collectAsState()
+        val selectedStatsProfileKey by viewModel.statsSelectedProfileKey.collectAsState()
+        WatchStatisticsDialog(
+            snapshot = watchStatsSnapshot,
+            profiles = hostProfiles,
+            selectedProfileKey = selectedStatsProfileKey,
+            onSelectProfileKey = { viewModel.setStatsSelectedProfileKey(it) },
+            onDismiss = { viewModel.setShowWatchStatisticsDialog(false) }
         )
     }
 }

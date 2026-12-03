@@ -17,7 +17,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Sync
@@ -55,8 +58,113 @@ fun StorageSettingsCategoryContent(
     val s = LocalAppStrings.current
     val lang = LocalAppLanguage.current
     val storageMetrics by viewModel.storageMetrics.collectAsState()
+    val stats by viewModel.stats.collectAsState()
+    val isOfflineModeEnabled by viewModel.isOfflineModeEnabled.collectAsState()
     val isDataSaverMode by viewModel.isDataSaverMode.collectAsState()
     val isEnrichingMetadata by viewModel.isEnrichingMetadata.collectAsState()
+
+    SectionHeader(title = s.settingsOfflineDownloads, icon = Icons.Default.DownloadDone)
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("offline_downloads_settings_card"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = if (isOfflineModeEnabled) com.example.ui.theme.NeonGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = s.offlineModeTitle,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = s.offlineModeDesc,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 15.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Switch(
+                checked = isOfflineModeEnabled,
+                onCheckedChange = { viewModel.setOfflineModeEnabled(it) },
+                modifier = Modifier.testTag("switch_offline_download_mode"),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.background,
+                    checkedTrackColor = com.example.ui.theme.NeonGreen
+                )
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StorageMetricBox(
+                label = when (lang) {
+                    AppLanguage.SPANISH -> "TÍTULOS OFFLINE"
+                    AppLanguage.FRENCH -> "TITRES HORS LIGNE"
+                    AppLanguage.ENGLISH -> "OFFLINE TITLES"
+                },
+                value = "${stats.downloadedCount}",
+                modifier = Modifier.weight(1f)
+            )
+            StorageMetricBox(
+                label = when (lang) {
+                    AppLanguage.SPANISH -> "DESCARGAS"
+                    AppLanguage.FRENCH -> "TÉLÉCHARGEMENTS"
+                    AppLanguage.ENGLISH -> "DOWNLOAD SIZE"
+                },
+                value = storageMetrics.formattedOfflineDownloads,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        OutlinedButton(
+            onClick = { viewModel.removeAllOfflineDownloads() },
+            enabled = stats.downloadedCount > 0 || storageMetrics.offlineDownloadsBytes > 0L,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .height(48.dp)
+                .testTag("btn_remove_all_offline_downloads"),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = androidx.compose.ui.graphics.Color(0xFFEF4444)
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = s.settingsRemoveAllDownloads, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
 
     SectionHeader(title = s.settingsCacheMetrics, icon = Icons.Default.Speed)
     Spacer(modifier = Modifier.height(8.dp))

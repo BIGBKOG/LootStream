@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -75,11 +76,13 @@ import com.example.ui.theme.NeonPurple
 @Composable
 fun HostServerDialog(
     servers: List<HostServerConfig>,
+    serverOnlineStatus: Map<String, Boolean> = emptyMap(),
     discoveredHosts: List<DiscoveredHost>,
     isDiscoveringHosts: Boolean,
     isSyncing: Boolean,
     onDismiss: () -> Unit,
     onDiscoverHosts: () -> Unit,
+    onProbeServersStatus: () -> Unit = {},
     onConnectQuickCode: (code: String, preferredUrl: String?, onDone: (Boolean, String?) -> Unit) -> Unit,
     onConnectQrPayload: (rawQr: String, onDone: (Boolean, String?) -> Unit) -> Unit,
     onConnect: (url: String, pin: String, onDone: (Boolean, String?) -> Unit) -> Unit,
@@ -97,6 +100,7 @@ fun HostServerDialog(
 
     LaunchedEffect(Unit) {
         onDiscoverHosts()
+        onProbeServersStatus()
     }
 
     LaunchedEffect(discoveredHosts) {
@@ -481,11 +485,23 @@ fun HostServerDialog(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         servers.forEach { srv ->
+                            val onlineState = serverOnlineStatus[srv.id]
+                            val dotColor = when (onlineState) {
+                                true -> NeonGreen
+                                false -> Color(0xFFEF4444)
+                                null -> MaterialTheme.colorScheme.outline
+                            }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                                modifier = Modifier.fillMaxWidth()
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (onlineState == false) Color(0xFFEF4444).copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("host_server_card_${srv.id}")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -495,18 +511,44 @@ fun HostServerDialog(
                                         modifier = Modifier
                                             .size(10.dp)
                                             .clip(RoundedCornerShape(5.dp))
-                                            .background(NeonGreen)
+                                            .background(dotColor)
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = srv.name,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = srv.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (onlineState != null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (onlineState) {
+                                                        NeonGreen.copy(alpha = 0.18f)
+                                                    } else {
+                                                        Color(0xFFEF4444).copy(alpha = 0.18f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (onlineState) s.hostStatusOnline else s.hostStatusOffline,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (onlineState) NeonGreen else Color(0xFFFCA5A5),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = "${srv.hostPlatform} • ${srv.serverUrl} • ${srv.itemCount} items",
                                             fontSize = 11.sp,

@@ -6,6 +6,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -38,11 +39,13 @@ data class PlaybackUiState(
     val playbackSpeed: Float = 1.0f,
     val resizeMode: PlayerResizeMode = PlayerResizeMode.FIT,
     val isPlayerExpanded: Boolean = false,
+    val subtitlesEnabled: Boolean = true,
     val errorMessage: String? = null
 ) {
     val hasActiveMedia: Boolean get() = currentItem != null
     val hasNext: Boolean get() = currentIndex in 0 until (queue.size - 1)
     val hasPrevious: Boolean get() = currentIndex > 0
+    val hasSubtitles: Boolean get() = currentItem?.hasSubtitles == true
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
@@ -75,15 +78,27 @@ class MediaPlaybackController(
 
     private var tickerJob: Job? = null
     private var lastPersistedAtMs: Long = 0L
+    private var activeSessionId: String = ""
+    private var lastWatchSampleAtMs: Long = 0L
+
+    private fun consumeWatchDeltaMs(): Long {
+        val now = System.currentTimeMillis()
+        val prev = lastWatchSampleAtMs
+        lastWatchSampleAtMs = now
+        if (prev <= 0L) return 0L
+        return (now - prev).coerceIn(0L, 30_000L)
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
+                lastWatchSampleAtMs = System.currentTimeMillis()
                 startTicker()
             } else {
                 stopTicker()
-                persistCurrentProgress(force = true)
+                persistCurrentProgress(force = true, collectWatchDelta = true)
+                lastWatchSampleAtMs = 0L
             }
         }
 
@@ -118,20 +133,19 @@ class MediaPlaybackController(
         player.playbackParameters = PlaybackParameters(preferences.defaultPlaybackSpeed)
     }
 
-    fun playMedia(
-        item: MediaItem,
-        queue: List<MediaItem> = listOf(item),
-        startFromBeginning: Boolean = false,
-        expandPlayer: Boolean = true
-    ) {
-        persistCurrentProgress(force = true)
+    private fun buildExoMediaItem(item: MediaItem): ExoMediaItem {
+        val offlineVideoFile = item.offlineFilePath
+            .takeIf { it.isNotBlank() }
+            ?.let { java.io.File(it) }
+            ?.takeIf { it.exists() && it.length() > 0L }
+        val mediaUri = if (offlineVideoFile != null) {
+            Uri.fromFile(offlineVideoFile)
+        } else {
+            Uri.parse(item.streamUrl)
+        }
 
-        val effectiveQueue = if (queue.any { it.id == item.id }) queue else listOf(item) + queue
-        val targetIndex = effectiveQueue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-        val startPosition = if (startFromBeginning) 0L else item.playbackPositionMs.coerceAtLeast(0L)
-
-        val exoMediaItem = ExoMediaItem.Builder()
-            .setUri(Uri.parse(item.streamUrl))
+        val builder = ExoMediaItem.Builder()
+            .setUri(mediaUri)
             .setMediaId(item.id)
             .setMediaMetadata(
                 MediaMetadata.Builder()
@@ -139,7 +153,58 @@ class MediaPlaybackController(
                     .setSubtitle(item.subtitle)
                     .build()
             )
+        val offlineSubFile = item.offlineSubtitlePath
+            .takeIf { it.isNotBlank() }
+            ?.let { java.io.File(it) }
+            ?.takeIf { it.exists() && it.length() > 0L }
+        val subUri = when {
+            offlineSubFile != null && (offlineVideoFile != null || item.subtitleUrl.isBlank()) ->
+                Uri.fromFile(offlineSubFile)
+            item.subtitleUrl.isNotBlank() -> Uri.parse(item.subtitleUrl.trim())
+            offlineSubFile != null -> Uri.fromFile(offlineSubFile)
+            else -> null
+        }
+        if (subUri != null) {
+            val rawUrl = subUri.toString()
+            val mime = if (rawUrl.substringBefore('?').endsWith(".srt", ignoreCase = true)) {
+                MimeTypes.APPLICATION_SUBRIP
+            } else {
+                MimeTypes.TEXT_VTT
+            }
+            val subConfig = ExoMediaItem.SubtitleConfiguration.Builder(subUri)
+                .setMimeType(mime)
+                .setLanguage("en")
+                .setLabel("Subtitles")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            builder.setSubtitleConfigurations(listOf(subConfig))
+        }
+        return builder.build()
+    }
+
+    private fun applySubtitleSelection(enabled: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+            .setPreferredTextLanguage(if (enabled) "en" else null)
             .build()
+    }
+
+    fun playMedia(
+        item: MediaItem,
+        queue: List<MediaItem> = listOf(item),
+        startFromBeginning: Boolean = false,
+        expandPlayer: Boolean = true
+    ) {
+        persistCurrentProgress(force = true, collectWatchDelta = player.isPlaying)
+        activeSessionId = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+        lastWatchSampleAtMs = 0L
+
+        val effectiveQueue = if (queue.any { it.id == item.id }) queue else listOf(item) + queue
+        val targetIndex = effectiveQueue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        val startPosition = if (startFromBeginning) 0L else item.playbackPositionMs.coerceAtLeast(0L)
+        val exoMediaItem = buildExoMediaItem(item)
+        val ccOn = item.hasSubtitles
 
         _uiState.update {
             it.copy(
@@ -152,10 +217,12 @@ class MediaPlaybackController(
                 playbackSpeed = preferences.defaultPlaybackSpeed,
                 resizeMode = preferences.playerResizeMode,
                 isPlayerExpanded = expandPlayer,
+                subtitlesEnabled = ccOn,
                 errorMessage = null
             )
         }
 
+        applySubtitleSelection(ccOn)
         player.setMediaItem(exoMediaItem, startPosition)
         player.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
         player.prepare()
@@ -166,8 +233,46 @@ class MediaPlaybackController(
                 itemId = item.id,
                 positionMs = startPosition,
                 durationMs = item.durationMs,
-                incrementPlayCount = true
+                incrementPlayCount = true,
+                watchedDeltaMs = 0L,
+                sessionKey = activeSessionId
             )
+        }
+    }
+
+    fun toggleSubtitles() {
+        val current = _uiState.value
+        if (!current.hasSubtitles) return
+        val next = !current.subtitlesEnabled
+        applySubtitleSelection(next)
+        _uiState.update { it.copy(subtitlesEnabled = next) }
+    }
+
+    fun updateActiveItemSubtitles(updatedItem: MediaItem) {
+        val state = _uiState.value
+        val updatedQueue = state.queue.map { if (it.id == updatedItem.id) updatedItem else it }
+        if (state.currentItem?.id != updatedItem.id) {
+            if (updatedQueue != state.queue) {
+                _uiState.update { it.copy(queue = updatedQueue) }
+            }
+            return
+        }
+        val curPos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.isPlaying
+        val ccOn = updatedItem.hasSubtitles
+        _uiState.update {
+            it.copy(
+                currentItem = updatedItem,
+                queue = updatedQueue,
+                subtitlesEnabled = ccOn,
+                positionMs = curPos
+            )
+        }
+        applySubtitleSelection(ccOn)
+        player.setMediaItem(buildExoMediaItem(updatedItem), curPos)
+        player.prepare()
+        if (wasPlaying) {
+            player.play()
         }
     }
 
@@ -197,7 +302,7 @@ class MediaPlaybackController(
         val clamped = positionMs.coerceAtLeast(0L)
         player.seekTo(clamped)
         _uiState.update { it.copy(positionMs = clamped) }
-        persistCurrentProgress(force = true)
+        persistCurrentProgress(force = true, collectWatchDelta = player.isPlaying)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -271,7 +376,8 @@ class MediaPlaybackController(
     }
 
     fun stopAndClose() {
-        persistCurrentProgress(force = true)
+        persistCurrentProgress(force = true, collectWatchDelta = player.isPlaying)
+        lastWatchSampleAtMs = 0L
         stopTicker()
         player.stop()
         player.clearMediaItems()
@@ -293,14 +399,19 @@ class MediaPlaybackController(
     private fun onMediaEnded() {
         val state = _uiState.value
         val finishedItem = state.currentItem
+        val finalDeltaMs = consumeWatchDeltaMs()
+        lastWatchSampleAtMs = 0L
         if (finishedItem != null) {
             val dur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: finishedItem.durationMs
+            val sessionKey = activeSessionId
             scope.launch {
                 repository.updatePlaybackProgress(
                     itemId = finishedItem.id,
                     positionMs = dur,
                     durationMs = dur,
-                    incrementPlayCount = false
+                    incrementPlayCount = false,
+                    watchedDeltaMs = finalDeltaMs,
+                    sessionKey = sessionKey
                 )
             }
         }
@@ -325,7 +436,7 @@ class MediaPlaybackController(
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastPersistedAtMs >= 5_000L) {
-                    persistCurrentProgress(force = false)
+                    persistCurrentProgress(force = false, collectWatchDelta = true)
                 }
                 delay(500L)
             }
@@ -337,26 +448,31 @@ class MediaPlaybackController(
         tickerJob = null
     }
 
-    private fun persistCurrentProgress(force: Boolean) {
+    private fun persistCurrentProgress(force: Boolean, collectWatchDelta: Boolean = false) {
         val item = _uiState.value.currentItem ?: return
         val now = System.currentTimeMillis()
         if (!force && now - lastPersistedAtMs < 4_500L) return
         lastPersistedAtMs = now
+        val deltaMs = if (collectWatchDelta) consumeWatchDeltaMs() else 0L
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: item.durationMs
-        if (pos <= 0L && dur <= 0L) return
+        if (pos <= 0L && dur <= 0L && deltaMs <= 0L) return
+        val sessionKey = activeSessionId
         scope.launch {
             repository.updatePlaybackProgress(
                 itemId = item.id,
                 positionMs = pos,
                 durationMs = dur,
-                incrementPlayCount = false
+                incrementPlayCount = false,
+                watchedDeltaMs = deltaMs,
+                sessionKey = sessionKey
             )
         }
     }
 
     fun release() {
-        persistCurrentProgress(force = true)
+        persistCurrentProgress(force = true, collectWatchDelta = player.isPlaying)
+        lastWatchSampleAtMs = 0L
         stopTicker()
         player.removeListener(playerListener)
         player.release()

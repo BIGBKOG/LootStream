@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.content.Context
 import android.util.Log
+import com.example.data.model.ContentRatingLimit
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
@@ -38,6 +39,7 @@ data class EnrichedMetadata(
     val cast: List<String> = emptyList(),
     val director: String = "",
     val imdbId: String = "",
+    val contentRating: String = "",
     val providerName: String = ""
 )
 
@@ -177,7 +179,8 @@ class MediaMetadataEnricher(
         val rating: Double? = null,
         val genres: List<String> = emptyList(),
         val director: String = "",
-        val cast: List<String> = emptyList()
+        val cast: List<String> = emptyList(),
+        val contentRating: String = ""
     )
 
     private val sessionCache = ConcurrentHashMap<String, EnrichedMetadata>()
@@ -322,6 +325,7 @@ class MediaMetadataEnricher(
                     cast = payload.cast.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(10),
                     director = payload.director.orEmpty().trim(),
                     imdbId = payload.imdbId.orEmpty().trim(),
+                    contentRating = ContentRatingLimit.normalizeItemRating(payload.contentRating),
                     providerName = payload.providerName.orEmpty().trim().ifBlank { "Host Proxy" }
                 )
                 sessionCache[cacheKey] = enriched
@@ -433,6 +437,7 @@ class MediaMetadataEnricher(
             cast = candidate.cast.ifEmpty { jsonLd.cast }.take(10),
             director = jsonLd.director,
             imdbId = candidate.id,
+            contentRating = jsonLd.contentRating,
             providerName = "IMDb"
         )
     }
@@ -554,6 +559,7 @@ class MediaMetadataEnricher(
             .joinToString(", ")
 
         val cast = extractPersonNames(obj.opt("actor")).take(10)
+        val contentRating = ContentRatingLimit.normalizeItemRating(obj.optString("contentRating"))
 
         return ImdbTitleJsonLd(
             overview = overview,
@@ -561,7 +567,8 @@ class MediaMetadataEnricher(
             rating = rating,
             genres = genres.take(4),
             director = director,
-            cast = cast
+            cast = cast,
+            contentRating = contentRating
         ).also { titleJsonLdCache[imdbId] = it }
     }
 
@@ -852,6 +859,12 @@ class MediaMetadataEnricher(
                 item.communityRating ?: fetched.communityRating
             }
 
+            val nextContentRating = if (fetched.contentRating.isNotBlank() && (item.contentRating.isBlank() || overwriteExisting)) {
+                ContentRatingLimit.normalizeItemRating(fetched.contentRating)
+            } else {
+                ContentRatingLimit.normalizeItemRating(item.contentRating)
+            }
+
             return item.copy(
                 title = nextTitle,
                 posterUrl = nextPoster,
@@ -863,6 +876,7 @@ class MediaMetadataEnricher(
                 cast = nextCast,
                 director = nextDirector,
                 imdbId = fetched.imdbId.ifBlank { item.imdbId },
+                contentRating = nextContentRating,
                 metadataFetchedAt = fetchedAt
             )
         }

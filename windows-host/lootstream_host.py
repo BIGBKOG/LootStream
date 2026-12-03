@@ -42,8 +42,70 @@ MIME_MAP = {
 }
 
 
+CONTENT_RATING_LIMITS = ["G", "PG", "PG-13", "R", "NC-17"]
+CONTENT_RATING_RANKS = {
+    "G": 1,
+    "PG": 2,
+    "PG-13": 3,
+    "R": 4,
+    "NC-17": 5,
+}
+PROFILE_AVATAR_PALETTE = [
+    "#00E5FF",
+    "#FF6D00",
+    "#00E676",
+    "#E040FB",
+    "#FFD740",
+    "#448AFF",
+]
+
+
+def normalize_content_rating(raw: Optional[str]) -> str:
+    text = str(raw or "").strip().upper()
+    if not text or text in ("N/A", "NONE", "UNRATED", "NOT RATED", "NR", "UNKNOWN"):
+        return ""
+    text = text.replace("_", "-").replace(" ", "")
+    if text in ("G", "TV-Y", "TVY", "TV-Y7", "TVY7", "TV-Y7-FV", "TV-G", "TVG", "APPROVED", "PASSED"):
+        return "G"
+    if text in ("PG", "TV-PG", "TVPG", "GP", "M/PG"):
+        return "PG"
+    if text in ("PG-13", "PG13", "TV-14", "TV14"):
+        return "PG-13"
+    if text in ("R", "TV-MA", "TVMA", "M"):
+        return "R"
+    if text in ("NC-17", "NC17", "X", "AO"):
+        return "NC-17"
+    return ""
+
+
+def normalize_profile_max_rating(raw: Optional[str]) -> str:
+    norm = normalize_content_rating(raw)
+    return norm if norm in CONTENT_RATING_RANKS else "NC-17"
+
+
+def get_content_rating_rank(raw: Optional[str]) -> Optional[int]:
+    norm = normalize_content_rating(raw)
+    return CONTENT_RATING_RANKS.get(norm) if norm else None
+
+
+def is_rating_allowed_for_profile(item_rating: Optional[str], max_rating: Optional[str]) -> bool:
+    item_rank = get_content_rating_rank(item_rating)
+    if item_rank is None:
+        return True
+    max_rank = CONTENT_RATING_RANKS.get(normalize_profile_max_rating(max_rating), 5)
+    return item_rank <= max_rank
+
+
 class HostStateStore:
-    def __init__(self, folders: List[str], server_name: str, pin: str, state_path: Optional[str] = None):
+    def __init__(
+        self,
+        folders: List[str],
+        server_name: str,
+        pin: str,
+        state_path: Optional[str] = None,
+        initial_profile_name: Optional[str] = None,
+        initial_profile_rating: Optional[str] = None,
+    ):
         self.lock = threading.Lock()
         self.folders = [os.path.abspath(f) for f in folders if os.path.isdir(f)]
         self.server_name = server_name
@@ -51,11 +113,16 @@ class HostStateStore:
         self.server_id = hashlib.sha256(socket.gethostname().encode("utf-8")).hexdigest()[:12]
         self.tokens: set = set()
         self.progress: Dict[str, dict] = {}
+        self.profiles: List[dict] = []
+        self.active_profile_id: str = "main"
+        self.profile_setup_completed: bool = False
+        self.watch_events: List[dict] = []
         self.catalog: List[dict] = []
         self.by_id: Dict[str, dict] = {}
         self.state_path = state_path
         if self.state_path and os.path.isfile(self.state_path):
             self._load_state()
+        self._ensure_profiles_initialized(initial_profile_name, initial_profile_rating)
         self.scan_library()
 
     def _load_state(self) -> None:
@@ -66,6 +133,16 @@ class HostStateStore:
             self.progress = dict(data.get("progress", {}))
             if data.get("serverId"):
                 self.server_id = data["serverId"]
+            loaded_profiles = data.get("profiles")
+            if isinstance(loaded_profiles, list):
+                self.profiles = [p for p in loaded_profiles if isinstance(p, dict) and p.get("id") and p.get("name")]
+            if data.get("activeProfileId"):
+                self.active_profile_id = str(data["activeProfileId"])
+            if isinstance(data.get("profileSetupCompleted"), bool):
+                self.profile_setup_completed = data["profileSetupCompleted"]
+            raw_events = data.get("watchEvents")
+            if isinstance(raw_events, list):
+                self.watch_events = [dict(ev) for ev in raw_events[-4000:] if isinstance(ev, dict) and int(ev.get("watchedMs") or 0) > 0]
         except Exception:
             pass
 
@@ -86,6 +163,10 @@ class HostStateStore:
                         "serverId": self.server_id,
                         "tokens": sorted(self.tokens),
                         "progress": self.progress,
+                        "profiles": self.profiles,
+                        "activeProfileId": self.active_profile_id,
+                        "profileSetupCompleted": self.profile_setup_completed,
+                        "watchEvents": self.watch_events[-4000:],
                     },
                     f,
                     indent=2,
@@ -96,6 +177,150 @@ class HostStateStore:
                 pass
         except Exception:
             pass
+
+    def _ensure_profiles_initialized(
+        self,
+        initial_name: Optional[str] = None,
+        initial_rating: Optional[str] = None,
+    ) -> None:
+        now_ms = int(time.time() * 1000)
+        if not self.profiles:
+            clean_name = (initial_name or "").strip() or "Main"
+            max_rating = normalize_profile_max_rating(initial_rating)
+            self.profiles = [
+                {
+                    "id": "main",
+                    "name": clean_name,
+                    "maxRating": max_rating,
+                    "avatarColorHex": PROFILE_AVATAR_PALETTE[0],
+                    "isDefault": True,
+                    "createdAt": now_ms,
+                    "updatedAt": now_ms,
+                }
+            ]
+            self.active_profile_id = "main"
+            if initial_name or initial_rating:
+                self.profile_setup_completed = True
+            self._save_state()
+        else:
+            for idx, p in enumerate(self.profiles):
+                p["maxRating"] = normalize_profile_max_rating(p.get("maxRating"))
+                if not p.get("avatarColorHex"):
+                    p["avatarColorHex"] = PROFILE_AVATAR_PALETTE[idx % len(PROFILE_AVATAR_PALETTE)]
+                p["isDefault"] = bool(p.get("isDefault", idx == 0))
+            if initial_name and not self.profile_setup_completed:
+                self.profiles[0]["name"] = initial_name.strip() or self.profiles[0]["name"]
+                if initial_rating:
+                    self.profiles[0]["maxRating"] = normalize_profile_max_rating(initial_rating)
+                self.profiles[0]["updatedAt"] = now_ms
+                self.profile_setup_completed = True
+                self._save_state()
+            if not any(p.get("id") == self.active_profile_id for p in self.profiles):
+                self.active_profile_id = self.profiles[0]["id"]
+
+    def get_active_profile(self) -> dict:
+        for p in self.profiles:
+            if p.get("id") == self.active_profile_id:
+                return p
+        return self.profiles[0]
+
+    def get_profiles_payload(self) -> dict:
+        with self.lock:
+            return {
+                "serverId": self.server_id,
+                "serverName": self.server_name,
+                "profiles": [dict(p) for p in self.profiles],
+                "activeProfileId": self.active_profile_id,
+                "profileSetupCompleted": self.profile_setup_completed,
+            }
+
+    def create_profile(
+        self,
+        name: str,
+        max_rating: str = "NC-17",
+        avatar_color_hex: Optional[str] = None,
+        select: bool = True,
+    ) -> dict:
+        clean_name = (name or "").strip()[:32]
+        if not clean_name:
+            raise ValueError("Profile name cannot be empty")
+        now_ms = int(time.time() * 1000)
+        with self.lock:
+            slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-") or "profile"
+            existing_ids = {p.get("id") for p in self.profiles}
+            profile_id = slug
+            suffix = 2
+            while profile_id in existing_ids:
+                profile_id = f"{slug}-{suffix}"
+                suffix += 1
+            color = (avatar_color_hex or "").strip() or PROFILE_AVATAR_PALETTE[
+                len(self.profiles) % len(PROFILE_AVATAR_PALETTE)
+            ]
+            created = {
+                "id": profile_id,
+                "name": clean_name,
+                "maxRating": normalize_profile_max_rating(max_rating),
+                "avatarColorHex": color,
+                "isDefault": False,
+                "createdAt": now_ms,
+                "updatedAt": now_ms,
+            }
+            self.profiles.append(created)
+            if select:
+                self.active_profile_id = profile_id
+            self.profile_setup_completed = True
+            self._save_state()
+            return dict(created)
+
+    def select_profile(self, profile_id: str) -> dict:
+        target_id = (profile_id or "").strip()
+        with self.lock:
+            for p in self.profiles:
+                if p.get("id") == target_id:
+                    self.active_profile_id = target_id
+                    self._save_state()
+                    return dict(p)
+        raise KeyError("Profile not found")
+
+    def update_profile(
+        self,
+        profile_id: str,
+        name: Optional[str] = None,
+        max_rating: Optional[str] = None,
+        avatar_color_hex: Optional[str] = None,
+    ) -> dict:
+        target_id = (profile_id or "").strip()
+        now_ms = int(time.time() * 1000)
+        with self.lock:
+            for p in self.profiles:
+                if p.get("id") == target_id:
+                    if name is not None:
+                        clean = name.strip()[:32]
+                        if clean:
+                            p["name"] = clean
+                    if max_rating is not None:
+                        p["maxRating"] = normalize_profile_max_rating(max_rating)
+                    if avatar_color_hex:
+                        p["avatarColorHex"] = avatar_color_hex.strip()
+                    p["updatedAt"] = now_ms
+                    self.profile_setup_completed = True
+                    self._save_state()
+                    return dict(p)
+        raise KeyError("Profile not found")
+
+    def delete_profile(self, profile_id: str) -> bool:
+        target_id = (profile_id or "").strip()
+        with self.lock:
+            if len(self.profiles) <= 1:
+                return False
+            idx = next((i for i, p in enumerate(self.profiles) if p.get("id") == target_id), -1)
+            if idx < 0:
+                return False
+            self.profiles.pop(idx)
+            if self.active_profile_id == target_id:
+                self.active_profile_id = self.profiles[0]["id"]
+            self._save_state()
+            return True
 
     def scan_library(self) -> List[dict]:
         scanned: List[dict] = []
@@ -144,6 +369,7 @@ class HostStateStore:
                         "backdropUrl": "",
                         "releaseYear": release_year,
                         "genres": [series_name or parent_name],
+                        "contentRating": "",
                         "codecBadge": ext.lstrip(".").upper(),
                         "seriesName": series_name,
                         "seasonNumber": season_num,
@@ -211,6 +437,12 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+    def _is_loopback(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _is_request_authorized(self) -> bool:
+        return self._is_loopback() or self.store.is_authorized(self.headers.get("Authorization"))
+
     def do_GET(self) -> None:
         if self.path == "/api/info":
             with self.store.lock:
@@ -219,12 +451,22 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                     {
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
-                        "version": "1.2.0",
+                        "version": "1.4.0",
                         "hostPlatform": sys.platform,
                         "requiresPin": bool(self.store.pin),
                         "itemCount": len(self.store.catalog),
+                        "profiles": [dict(p) for p in self.store.profiles],
+                        "activeProfileId": self.store.active_profile_id,
+                        "profileSetupCompleted": self.store.profile_setup_completed,
                     },
                 )
+            return
+
+        if self.path == "/api/profiles":
+            if not self._is_request_authorized():
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, self.store.get_profiles_payload())
             return
 
         if self.path == "/api/library":
@@ -249,6 +491,25 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
                         "items": items,
+                        "profiles": [dict(p) for p in self.store.profiles],
+                        "activeProfileId": self.store.active_profile_id,
+                        "profileSetupCompleted": self.store.profile_setup_completed,
+                        "watchEvents": [dict(ev) for ev in self.store.watch_events],
+                    },
+                )
+            return
+
+        if self.path == "/api/stats":
+            if not self._is_request_authorized():
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            with self.store.lock:
+                self._send_json(
+                    200,
+                    {
+                        "profiles": [dict(p) for p in self.store.profiles],
+                        "activeProfileId": self.store.active_profile_id,
+                        "watchEvents": [dict(ev) for ev in self.store.watch_events],
                     },
                 )
             return
@@ -305,10 +566,74 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                         "token": token,
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
-                        "version": "1.2.0",
+                        "version": "1.4.0",
                         "hostPlatform": sys.platform,
                     },
                 )
+            return
+
+        if self.path == "/api/profiles":
+            if not self._is_request_authorized():
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            payload = self._read_json_body()
+            try:
+                created = self.store.create_profile(
+                    name=str(payload.get("name", "")),
+                    max_rating=str(payload.get("maxRating", "NC-17")),
+                    avatar_color_hex=payload.get("avatarColorHex"),
+                    select=bool(payload.get("select", True)),
+                )
+                out = self.store.get_profiles_payload()
+                out["created"] = created
+                self._send_json(200, out)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+            return
+
+        if self.path == "/api/profiles/select":
+            if not self._is_request_authorized():
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            payload = self._read_json_body()
+            try:
+                self.store.select_profile(str(payload.get("profileId", "")))
+                self._send_json(200, self.store.get_profiles_payload())
+            except KeyError:
+                self._send_json(404, {"error": "Profile not found"})
+            return
+
+        if self.path.startswith("/api/profiles/"):
+            if not self._is_request_authorized():
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            rest = self.path[len("/api/profiles/") :]
+            if "/" not in rest:
+                self._send_json(404, {"error": "Invalid path"})
+                return
+            profile_id, action = rest.split("/", 1)
+            profile_id = unquote(profile_id)
+            action = action.strip("/")
+            payload = self._read_json_body()
+            if action == "update":
+                try:
+                    self.store.update_profile(
+                        profile_id=profile_id,
+                        name=payload.get("name"),
+                        max_rating=payload.get("maxRating"),
+                        avatar_color_hex=payload.get("avatarColorHex"),
+                    )
+                    self._send_json(200, self.store.get_profiles_payload())
+                except KeyError:
+                    self._send_json(404, {"error": "Profile not found"})
+                return
+            if action == "delete":
+                if self.store.delete_profile(profile_id):
+                    self._send_json(200, self.store.get_profiles_payload())
+                else:
+                    self._send_json(400, {"error": "Cannot delete this profile"})
+                return
+            self._send_json(404, {"error": "Not found"})
             return
 
         if self.path.startswith("/api/items/"):
@@ -333,6 +658,48 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                     if "watchStatus" in payload:
                         prog["watchStatus"] = str(payload["watchStatus"])
                     prog["lastPlayedAt"] = int(time.time() * 1000)
+                    delta_ms = int(payload.get("watchedDeltaMs") or 0)
+                    if delta_ms > 0:
+                        from datetime import datetime
+                        now_dt = datetime.now()
+                        now_ms = int(time.time() * 1000)
+                        raw_hr = payload.get("hourOfDay")
+                        raw_dow = payload.get("dayOfWeek")
+                        eff_hr = int(raw_hr) if raw_hr is not None and 0 <= int(raw_hr) <= 23 else now_dt.hour
+                        eff_dow = int(raw_dow) if raw_dow is not None and 0 <= int(raw_dow) <= 6 else ((now_dt.weekday() + 1) % 7)
+                        pid = str(payload.get("profileId") or self.store.active_profile_id or "main").strip()
+                        matched_p = next((p for p in self.store.profiles if p.get("id") == pid), None)
+                        pname = str(payload.get("profileName") or (matched_p.get("name") if matched_p else "Main")).strip()
+                        entry = self.store.by_id.get(item_id) or {}
+                        eff_title = str(payload.get("title") or entry.get("title") or "Untitled").strip()
+                        eff_type = str(payload.get("mediaType") or entry.get("mediaType") or "VIDEO").strip()
+                        genres = [str(g).strip() for g in (payload.get("genres") or entry.get("genres") or []) if str(g).strip()]
+                        cid = str(payload.get("clientEventId") or "").strip()
+                        bucket_id = cid or f"evt_{pid}_{item_id}_{now_dt.strftime('%Y-%m-%d')}_{eff_dow}_{eff_hr}"
+                        existing = next((ev for ev in reversed(self.store.watch_events) if (cid and ev.get("clientEventId") == cid) or ev.get("id") == bucket_id), None)
+                        if existing is not None:
+                            existing["watchedMs"] = int(existing.get("watchedMs") or 0) + delta_ms
+                            existing["timestampMs"] = now_ms
+                            existing["hourOfDay"] = eff_hr
+                            existing["dayOfWeek"] = eff_dow
+                        else:
+                            self.store.watch_events.append({
+                                "id": bucket_id,
+                                "clientEventId": cid,
+                                "profileId": pid,
+                                "profileName": pname,
+                                "itemId": item_id,
+                                "title": eff_title,
+                                "mediaType": eff_type,
+                                "genres": genres,
+                                "watchedMs": delta_ms,
+                                "startedAtMs": max(0, now_ms - delta_ms),
+                                "timestampMs": now_ms,
+                                "hourOfDay": eff_hr,
+                                "dayOfWeek": eff_dow,
+                            })
+                            if len(self.store.watch_events) > 4000:
+                                self.store.watch_events = self.store.watch_events[-4000:]
                 elif action == "favorite":
                     if "isFavorite" in payload:
                         prog["isFavorite"] = bool(payload["isFavorite"])
@@ -458,6 +825,25 @@ def _http_get_json(url: str) -> Optional[dict]:
         return None
 
 
+def _extract_tmdb_content_rating(details: dict, is_series: bool) -> str:
+    if is_series:
+        results = (details.get("content_ratings") or {}).get("results") or []
+        us_first = sorted(results, key=lambda r: 0 if str(r.get("iso_3166_1", "")).upper() == "US" else 1)
+        for entry in us_first:
+            norm = normalize_content_rating(entry.get("rating"))
+            if norm:
+                return norm
+    else:
+        results = (details.get("release_dates") or {}).get("results") or []
+        us_first = sorted(results, key=lambda r: 0 if str(r.get("iso_3166_1", "")).upper() == "US" else 1)
+        for entry in us_first:
+            for rel in entry.get("release_dates") or []:
+                norm = normalize_content_rating(rel.get("certification"))
+                if norm:
+                    return norm
+    return ""
+
+
 def lookup_private_metadata(
     title: str,
     year: Optional[int],
@@ -488,7 +874,7 @@ def lookup_private_metadata(
             hit_id = hits[0].get("id")
             detail_kind = "tv" if is_series else "movie"
             details = _http_get_json(
-                f"https://api.themoviedb.org/3/{detail_kind}/{hit_id}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids"
+                f"https://api.themoviedb.org/3/{detail_kind}/{hit_id}?api_key={quote(tmdb_key)}&append_to_response=credits,external_ids,release_dates,content_ratings"
             )
             if details:
                 p_size = "w342" if data_saver else "w500"
@@ -512,6 +898,7 @@ def lookup_private_metadata(
                     "releaseYear": int(date_str[:4]) if len(date_str) >= 4 and date_str[:4].isdigit() else None,
                     "communityRating": round(float(details["vote_average"]), 1) if details.get("vote_average") else None,
                     "genres": [g.get("name", "").strip() for g in (details.get("genres") or []) if g.get("name")],
+                    "contentRating": _extract_tmdb_content_rating(details, is_series),
                     "cast": cast,
                     "director": director,
                     "imdbId": ((details.get("external_ids") or {}).get("imdb_id") or "").strip(),
@@ -539,6 +926,7 @@ def lookup_private_metadata(
                 "releaseYear": int(yr) if yr.isdigit() else None,
                 "communityRating": float(rt) if rt.replace(".", "", 1).isdigit() else None,
                 "genres": [x.strip() for x in clean(res.get("Genre")).split(",") if x.strip()],
+                "contentRating": normalize_content_rating(clean(res.get("Rated"))),
                 "cast": [x.strip() for x in clean(res.get("Actors")).split(",") if x.strip()][:10],
                 "director": clean(res.get("Director")),
                 "imdbId": clean(res.get("imdbID")),
@@ -554,12 +942,16 @@ def start_server(
     pin: str = "",
     server_name: Optional[str] = None,
     state_path: Optional[str] = None,
+    initial_profile_name: Optional[str] = None,
+    initial_profile_rating: Optional[str] = None,
 ) -> ThreadingHttpServer:
     store = HostStateStore(
         folders=folders,
         server_name=server_name or f"{socket.gethostname()} LootStream",
         pin=pin,
         state_path=state_path,
+        initial_profile_name=initial_profile_name,
+        initial_profile_rating=initial_profile_rating,
     )
     httpd = ThreadingHttpServer((host, port), LootStreamRequestHandler)
     httpd.store = store  # type: ignore[attr-defined]
@@ -568,17 +960,47 @@ def start_server(
     return httpd
 
 
+def _run_interactive_profile_setup(store: HostStateStore) -> None:
+    try:
+        print("\n=== LootStream Host First-Run Profile Setup ===")
+        entered_name = input("Enter profile name [Main]: ").strip() or "Main"
+        entered_rating = input("Max content rating (G, PG, PG-13, R, NC-17) [NC-17]: ").strip()
+        max_rating = normalize_profile_max_rating(entered_rating)
+        active = store.get_active_profile()
+        store.update_profile(active["id"], name=entered_name, max_rating=max_rating)
+        print(f"Profile '{entered_name}' saved (limit: {max_rating}). It will sync to connected Android devices.\n")
+    except EOFError:
+        pass
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="LootStream PC Host Server")
     parser.add_argument("--folders", nargs="+", default=[os.path.expanduser("~/Videos"), os.path.expanduser("~/Music")])
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--pin", default="")
     parser.add_argument("--name", default=f"{socket.gethostname()} LootStream")
+    parser.add_argument("--profile-name", default="")
+    parser.add_argument("--profile-rating", default="")
     args = parser.parse_args()
 
     state_file = os.path.join(os.path.expanduser("~"), ".lootstream_host", "state.json")
-    srv = start_server(args.folders, host="0.0.0.0", port=args.port, pin=args.pin, server_name=args.name, state_path=state_file)
-    print(f"LootStream PC Host listening on http://0.0.0.0:{args.port} ({len(srv.store.catalog)} items)")
+    srv = start_server(
+        args.folders,
+        host="0.0.0.0",
+        port=args.port,
+        pin=args.pin,
+        server_name=args.name,
+        state_path=state_file,
+        initial_profile_name=args.profile_name or None,
+        initial_profile_rating=args.profile_rating or None,
+    )
+    if not srv.store.profile_setup_completed and not args.profile_name and sys.stdin.isatty():
+        _run_interactive_profile_setup(srv.store)
+    active = srv.store.get_active_profile()
+    print(
+        f"LootStream PC Host listening on http://0.0.0.0:{args.port} "
+        f"({len(srv.store.catalog)} items, active profile: {active['name']} [{active['maxRating']}])"
+    )
     try:
         while True:
             time.sleep(1)

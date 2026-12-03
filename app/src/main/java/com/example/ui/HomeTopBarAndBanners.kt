@@ -31,8 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InstallMobile
@@ -48,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -66,12 +69,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.HostProfile
 import com.example.data.model.MainTab
 import com.example.data.model.MediaLibraryStats
 import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
-import com.example.data.model.UserProfile
 import com.example.data.model.WatchStatus
 import com.example.data.remote.GitHubAppUpdateInfo
 import com.example.i18n.LocalAppLanguage
@@ -89,7 +92,7 @@ import java.util.Locale
 @Composable
 internal fun HomeTopBarChrome(
     currentTab: MainTab,
-    userProfile: UserProfile,
+    activeHostProfile: HostProfile?,
     reducedMotion: Boolean,
     collapsibleHeaderState: CollapsibleHeaderState,
     isSearchExpanded: Boolean,
@@ -112,7 +115,10 @@ internal fun HomeTopBarChrome(
     onInstallReadyApk: () -> Unit = {},
     onOpenUnknownSourcesSettings: () -> Unit = {},
     onOpenUpdateRelease: (GitHubAppUpdateInfo) -> Unit = {},
-    onDismissUpdateBanner: (String) -> Unit = {}
+    onDismissUpdateBanner: (String) -> Unit = {},
+    isOfflineModeEnabled: Boolean = false,
+    downloadedCount: Int = 0,
+    onToggleOfflineMode: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     Column(
@@ -134,7 +140,7 @@ internal fun HomeTopBarChrome(
                 modifier = Modifier.weight(1f, fill = false)
             ) {
                 if (currentTab == MainTab.HOME) {
-                    ProfileAvatarCircle(profile = userProfile, size = 36.dp, onClick = onOpenProfile)
+                    ProfileAvatarCircle(profile = activeHostProfile, size = 36.dp, onClick = onOpenProfile)
                 } else {
                     Image(
                         painter = painterResource(id = R.drawable.ic_lootstream_logo),
@@ -201,8 +207,8 @@ internal fun HomeTopBarChrome(
                         }
                     }
                     val subtitleLabel = when (currentTab) {
-                        MainTab.HOME -> if (userProfile.name.isNotBlank()) {
-                            "${userProfile.name.uppercase()} • ${s.subtitleHome.uppercase()}"
+                        MainTab.HOME -> if (activeHostProfile != null) {
+                            "${activeHostProfile.name.uppercase()} (${activeHostProfile.maxRating.label}) • ${s.subtitleHome.uppercase()}"
                         } else {
                             s.subtitleHome.uppercase()
                         }
@@ -232,8 +238,66 @@ internal fun HomeTopBarChrome(
                 connectedServersCount = connectedServersCount,
                 isSyncing = isSyncing,
                 onAddMediaClick = onAddMediaClick,
+                isOfflineModeEnabled = isOfflineModeEnabled,
+                downloadedCount = downloadedCount,
+                onToggleOfflineMode = onToggleOfflineMode,
                 isLowEndOptimization = isLowEndOptimization
             )
+        }
+
+        AnimatedVisibility(
+            visible = isOfflineModeEnabled && currentTab != MainTab.SETTINGS,
+            enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
+            exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(NeonGreen.copy(alpha = 0.14f))
+                    .border(1.dp, NeonGreen.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .testTag("home_offline_mode_banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = NeonGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${s.offlineModeActiveBadge} • ${s.offlineModeDesc}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    onClick = onToggleOfflineMode,
+                    shape = RoundedCornerShape(8.dp),
+                    color = NeonGreen.copy(alpha = 0.2f),
+                    modifier = Modifier.testTag("banner_disable_offline_btn")
+                ) {
+                    Text(
+                        text = "Online",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = NeonGreen,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -468,6 +532,7 @@ internal fun HomeTopBarChrome(
 fun VaultSummaryBanner(
     stats: MediaLibraryStats,
     isAnimationsEnabled: Boolean = true,
+    onOpenWatchStats: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -488,6 +553,7 @@ fun VaultSummaryBanner(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenWatchStats)
             .background(MaterialTheme.colorScheme.surface)
             .background(
                 Brush.horizontalGradient(
@@ -564,7 +630,7 @@ fun VaultSummaryBanner(
                     .border(1.dp, NeonGreen.copy(alpha = borderAlpha), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.PlayCircle, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(28.dp))
+                Icon(Icons.Default.BarChart, contentDescription = s.watchStatsButtonLabel, tint = NeonGreen, modifier = Modifier.size(26.dp))
             }
         }
     }

@@ -31,7 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ClosedCaptionOff
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
@@ -41,10 +47,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -81,6 +89,9 @@ import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.WatchStatus
+import com.example.data.model.formatByteSize
+import com.example.data.remote.DownloadStateStatus
+import com.example.data.remote.DownloadTaskProgress
 import com.example.emulator.EmulationEngineMode
 import com.example.emulator.GamesRetroArchLoaderBanner
 import com.example.emulator.RetroArchConfig
@@ -133,6 +144,14 @@ fun MediaLibraryTabContent(
     retroArchConfig: RetroArchConfig = RetroArchConfig(),
     onSelectEngineMode: (EmulationEngineMode) -> Unit = {},
     onOpenRetroArchLoader: (MediaItem?) -> Unit = {},
+    onCreateSubtitles: (MediaItem) -> Unit = {},
+    activeDownloads: Map<String, DownloadTaskProgress> = emptyMap(),
+    isOfflineModeEnabled: Boolean = false,
+    onToggleOfflineMode: () -> Unit = {},
+    onDownloadItem: (MediaItem) -> Unit = {},
+    onDownloadSeason: (List<MediaItem>) -> Unit = {},
+    onCancelDownload: (MediaItem) -> Unit = {},
+    onRemoveDownload: (MediaItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -217,6 +236,32 @@ fun MediaLibraryTabContent(
                     }
                 }
             }
+            item(key = "offline_mode_chip") {
+                FilterChip(
+                    selected = isOfflineModeEnabled,
+                    onClick = onToggleOfflineMode,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isOfflineModeEnabled) Icons.Default.CloudOff else Icons.Default.DownloadDone,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (isOfflineModeEnabled) s.offlineModeActiveBadge else s.offlineModeTitle,
+                            fontWeight = if (isOfflineModeEnabled) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 12.sp
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = NeonGreen.copy(alpha = 0.2f),
+                        selectedLabelColor = NeonGreen,
+                        selectedLeadingIconColor = NeonGreen
+                    ),
+                    modifier = Modifier.testTag("library_offline_mode_chip")
+                )
+            }
         }
 
         // Media Type Chips (includes Games)
@@ -276,6 +321,68 @@ fun MediaLibraryTabContent(
             )
         }
 
+        if (activeDownloads.isNotEmpty()) {
+            val primaryTask = activeDownloads.values.firstOrNull { it.status == DownloadStateStatus.DOWNLOADING }
+                ?: activeDownloads.values.first()
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = NeonGreen.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("library_download_queue_banner")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = null,
+                                tint = NeonGreen,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${primaryTask.title} (${primaryTask.percent}%)" +
+                                    if (activeDownloads.size > 1) " +${activeDownloads.size - 1}" else "",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (primaryTask.bytesDownloaded > 0L) {
+                            Text(
+                                text = formatByteSize(primaryTask.bytesDownloaded),
+                                fontSize = 11.sp,
+                                color = NeonGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { primaryTask.fraction.coerceAtLeast(0.05f) },
+                        color = NeonGreen,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+            }
+        }
+
         PullToRefreshBox(
             isRefreshing = isSyncing,
             onRefresh = onRefresh,
@@ -310,28 +417,42 @@ fun MediaLibraryTabContent(
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = s.libraryEmptyTitle,
+                            text = if (isOfflineModeEnabled) s.offlineModeTitle else s.libraryEmptyTitle,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = s.libraryEmptySubtitle,
+                            text = if (isOfflineModeEnabled) s.offlineModeDesc else s.libraryEmptySubtitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(18.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = onOpenHostDialog,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(s.actionConnectServer, fontWeight = FontWeight.Bold)
+                            if (isOfflineModeEnabled) {
+                                Button(
+                                    onClick = onToggleOfflineMode,
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("library_exit_offline_btn")
+                                ) {
+                                    Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(s.offlineModeActiveBadge, fontWeight = FontWeight.Bold, color = Color(0xFF052E16))
+                                }
+                            } else {
+                                Button(
+                                    onClick = onOpenHostDialog,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Default.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(s.actionConnectServer, fontWeight = FontWeight.Bold)
+                                }
                             }
                             OutlinedButton(
                                 onClick = onImportLocalMedia,
@@ -351,9 +472,15 @@ fun MediaLibraryTabContent(
                     language = language,
                     showDurationBadge = showDurationBadge,
                     showResumeBar = showResumeBar,
+                    activeDownloads = activeDownloads,
                     onBackToShows = { onSelectShowKey(null) },
                     onEpisodeClick = onItemClick,
-                    onPlayEpisode = { ep, seasonQueue -> onPlayQueue(ep, seasonQueue) }
+                    onPlayEpisode = { ep, seasonQueue -> onPlayQueue(ep, seasonQueue) },
+                    onCreateSubtitles = onCreateSubtitles,
+                    onDownloadSeason = onDownloadSeason,
+                    onDownloadEpisode = onDownloadItem,
+                    onCancelDownload = onCancelDownload,
+                    onRemoveDownload = onRemoveDownload
                 )
             } else if (mediaTypeFilter == MediaType.SERIES && showGroups.isNotEmpty()) {
                 val posterColumns = maxOf(2, screenDensityInfo.gridColumns)
@@ -396,7 +523,12 @@ fun MediaLibraryTabContent(
                             onPlayClick = onPlayClick,
                             onToggleFavorite = onToggleFavorite,
                             onToggleWatchlist = onToggleWatchlist,
-                            onOpenRetroArch = if (item.isEmulatedGame) onOpenRetroArchLoader else null
+                            onOpenRetroArch = if (item.isEmulatedGame) onOpenRetroArchLoader else null,
+                            downloadProgress = activeDownloads[item.id],
+                            onDownloadClick = { target ->
+                                if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                            },
+                            onCancelDownload = onCancelDownload
                         )
                     }
                 }
@@ -420,7 +552,12 @@ fun MediaLibraryTabContent(
                                 onPlayClick = onPlayClick,
                                 onToggleFavorite = onToggleFavorite,
                                 onToggleWatchlist = onToggleWatchlist,
-                                onOpenRetroArch = if (item.isEmulatedGame) onOpenRetroArchLoader else null
+                                onOpenRetroArch = if (item.isEmulatedGame) onOpenRetroArchLoader else null,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadClick = { target ->
+                                    if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                                },
+                                onCancelDownload = onCancelDownload
                             )
                             CardDensity.COMPACT_CARDS -> CompactMediaCard(
                                 item = item,
@@ -428,7 +565,12 @@ fun MediaLibraryTabContent(
                                 showResumeBar = showResumeBar,
                                 onCardClick = onItemClick,
                                 onPlayClick = onPlayClick,
-                                onToggleFavorite = onToggleFavorite
+                                onToggleFavorite = onToggleFavorite,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadClick = { target ->
+                                    if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                                },
+                                onCancelDownload = onCancelDownload
                             )
                             CardDensity.MINIMAL_LIST -> MinimalMediaCard(
                                 item = item,
@@ -588,9 +730,15 @@ private fun ShowSeasonsDetailBrowser(
     language: AppLanguage,
     showDurationBadge: Boolean,
     showResumeBar: Boolean,
+    activeDownloads: Map<String, DownloadTaskProgress> = emptyMap(),
     onBackToShows: () -> Unit,
     onEpisodeClick: (MediaItem) -> Unit,
-    onPlayEpisode: (MediaItem, List<MediaItem>) -> Unit
+    onPlayEpisode: (MediaItem, List<MediaItem>) -> Unit,
+    onCreateSubtitles: (MediaItem) -> Unit,
+    onDownloadSeason: (List<MediaItem>) -> Unit = {},
+    onDownloadEpisode: (MediaItem) -> Unit = {},
+    onCancelDownload: (MediaItem) -> Unit = {},
+    onRemoveDownload: (MediaItem) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     var selectedSeasonNumber by remember(show.key) {
@@ -718,17 +866,58 @@ private fun ShowSeasonsDetailBrowser(
                         val seasonEps = activeSeason?.episodes.orEmpty()
                         if (seasonEps.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = { onPlayEpisode(seasonEps.first(), seasonEps) },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("play_season_button")
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("${s.actionPlay} ${activeSeason?.label.orEmpty()}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onPlayEpisode(seasonEps.first(), seasonEps) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("play_season_button")
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("${s.actionPlay} ${activeSeason?.label.orEmpty()}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                                val downloadableEps = seasonEps.filter { it.supportsDownload }
+                                if (downloadableEps.isNotEmpty()) {
+                                    val offlineCount = downloadableEps.count { it.isDownloadedOffline }
+                                    val allOffline = offlineCount == downloadableEps.size
+                                    val seasonDownloading = downloadableEps.any { activeDownloads.containsKey(it.id) }
+                                    OutlinedButton(
+                                        onClick = { onDownloadSeason(downloadableEps) },
+                                        enabled = !allOffline && !seasonDownloading,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (allOffline) NeonGreen.copy(alpha = 0.6f)
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("download_season_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (allOffline) Icons.Default.DownloadDone else Icons.Default.Download,
+                                            contentDescription = null,
+                                            tint = if (allOffline) NeonGreen else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = when {
+                                                allOffline -> "${s.badgeDownloaded} ($offlineCount/${downloadableEps.size})"
+                                                seasonDownloading -> s.actionDownloading
+                                                else -> "${s.actionDownloadSeason} (${downloadableEps.size - offlineCount})"
+                                            },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = if (allOffline) NeonGreen else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -784,8 +973,13 @@ private fun ShowSeasonsDetailBrowser(
                 showPosterUrl = show.posterUrl,
                 showDurationBadge = showDurationBadge,
                 showResumeBar = showResumeBar,
+                downloadProgress = activeDownloads[ep.id],
                 onClick = { onEpisodeClick(ep) },
-                onPlay = { onPlayEpisode(ep, seasonEpisodes) }
+                onPlay = { onPlayEpisode(ep, seasonEpisodes) },
+                onCreateSubtitles = { onCreateSubtitles(ep) },
+                onDownload = { onDownloadEpisode(ep) },
+                onCancelDownload = { onCancelDownload(ep) },
+                onRemoveDownload = { onRemoveDownload(ep) }
             )
         }
     }
@@ -797,8 +991,13 @@ private fun SeasonEpisodeCard(
     showPosterUrl: String,
     showDurationBadge: Boolean,
     showResumeBar: Boolean,
+    downloadProgress: DownloadTaskProgress? = null,
     onClick: () -> Unit,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onCreateSubtitles: () -> Unit,
+    onDownload: () -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onRemoveDownload: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val epCode = if (episode.seasonNumber != null && episode.episodeNumber != null) {
@@ -867,6 +1066,23 @@ private fun SeasonEpisodeCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+                if (episode.isDownloadedOffline) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xDD064E3B),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(5.dp)
+                    ) {
+                        Text(
+                            text = s.badgeDownloaded,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = NeonGreen,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 if (showResumeBar && episode.progressFraction > 0.01f) {
                     LinearProgressIndicator(
                         progress = { episode.progressFraction },
@@ -899,7 +1115,8 @@ private fun SeasonEpisodeCard(
                 val metaParts = listOfNotNull(
                     epCode,
                     episode.formattedDuration.takeIf { showDurationBadge && it.isNotBlank() },
-                    episode.communityRating?.let { String.format(Locale.US, "★ %.1f", it) }
+                    episode.communityRating?.let { String.format(Locale.US, "★ %.1f", it) },
+                    episode.formattedDownloadedSize.takeIf { episode.isDownloadedOffline && it.isNotBlank() }
                 ).joinToString(" • ")
                 Text(
                     text = metaParts,
@@ -909,7 +1126,18 @@ private fun SeasonEpisodeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (episode.overview.isNotBlank() &&
+                if (downloadProgress != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.fraction.coerceAtLeast(0.06f) },
+                        color = NeonGreen,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                } else if (episode.overview.isNotBlank() &&
                     !episode.overview.startsWith("Hosted from", ignoreCase = true) &&
                     !episode.overview.startsWith("Imported from", ignoreCase = true)
                 ) {
@@ -924,7 +1152,97 @@ private fun SeasonEpisodeCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+
+            if (episode.supportsDownload) {
+                IconButton(
+                    onClick = {
+                        when {
+                            downloadProgress != null -> onCancelDownload()
+                            episode.isDownloadedOffline -> onRemoveDownload()
+                            else -> onDownload()
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (episode.isDownloadedOffline) NeonGreen.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .testTag("episode_download_btn_${episode.id}")
+                ) {
+                    when {
+                        downloadProgress != null -> Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                progress = { downloadProgress.fraction.coerceAtLeast(0.08f) },
+                                color = NeonGreen,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = s.actionCancelDownload,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        episode.isDownloadedOffline -> Icon(
+                            imageVector = Icons.Default.DownloadDone,
+                            contentDescription = s.actionRemoveDownload,
+                            tint = NeonGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = s.actionDownloadOffline,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
+            Surface(
+                onClick = onCreateSubtitles,
+                shape = RoundedCornerShape(12.dp),
+                color = if (episode.hasSubtitles) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (episode.hasSubtitles) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .height(48.dp)
+                    .testTag("episode_subtitles_btn_${episode.id}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (episode.hasSubtitles) Icons.Default.ClosedCaption else Icons.Default.ClosedCaptionOff,
+                        contentDescription = if (episode.hasSubtitles) s.actionManageSubtitles else s.actionCreateSubtitles,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (episode.hasSubtitles) "CC" else "+CC",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
 
             Surface(
                 onClick = onPlay,
