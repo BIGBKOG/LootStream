@@ -9053,6 +9053,11 @@ namespace LootStreamHost
             }
         }
 
+        private static bool IsLocalLoopback(HttpListenerRequest req)
+        {
+            return req != null && req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+        }
+
         private bool IsValidToken(HttpListenerRequest req)
         {
             lock (_syncLock)
