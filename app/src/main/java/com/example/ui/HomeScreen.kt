@@ -91,7 +91,6 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
 
     val filteredLibraryItems by viewModel.filteredLibraryItems.collectAsState()
     val continueWatchingItems by viewModel.continueWatchingItems.collectAsState()
-    val recentlyAddedItems by viewModel.recentlyAddedItems.collectAsState()
     val upNextQueueItems by viewModel.upNextQueueItems.collectAsState()
     val recentlyWatchedItems by viewModel.recentlyWatchedItems.collectAsState()
     val collectionsItems by viewModel.collectionsItems.collectAsState()
@@ -449,7 +448,6 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                         when (tabs[page]) {
                             MainTab.HOME -> HomeTabContent(
                                 continueWatchingItems = continueWatchingItems,
-                                recentlyAddedItems = recentlyAddedItems,
                                 servers = servers,
                                 stats = stats,
                                 isSyncing = isSyncing,

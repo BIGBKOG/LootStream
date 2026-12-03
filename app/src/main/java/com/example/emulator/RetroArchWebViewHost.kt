@@ -35,12 +35,14 @@ internal fun RetroArchWebViewCanvas(
     fastForwardRatio: String,
     rewindEnabled: Boolean,
     initialSramBase64: String,
+    initialAutoSaveStateBase64: String,
     initialCheats: List<CheatCodeEntry>,
     onWebViewCreated: (WebView) -> Unit,
-    onCoreReady: () -> Unit,
+    onCoreReady: (resumedAutoSave: Boolean) -> Unit,
     onBootError: (String) -> Unit,
     onSaveStateReceived: (slot: Int, bytes: ByteArray) -> Unit,
-    onSramReceived: (bytes: ByteArray) -> Unit
+    onSramReceived: (bytes: ByteArray) -> Unit,
+    onAutoSaveCaptured: (isExit: Boolean, stateBytes: ByteArray?, sramBytes: ByteArray?) -> Unit
 ) {
     val context = LocalContext.current
     val assetManager = context.assets
@@ -50,7 +52,16 @@ internal fun RetroArchWebViewCanvas(
         "/rom/cartridge.$cleanExt"
     }
 
-    val htmlPage = remember(rom, activeCore, engineMode, shader, fastForwardRatio, rewindEnabled) {
+    val htmlPage = remember(
+        rom,
+        activeCore,
+        engineMode,
+        shader,
+        fastForwardRatio,
+        rewindEnabled,
+        initialSramBase64,
+        initialAutoSaveStateBase64
+    ) {
         buildRetroArchEmulatorHtml(
             itemId = itemId,
             rom = rom,
@@ -61,6 +72,7 @@ internal fun RetroArchWebViewCanvas(
             fastForwardRatio = fastForwardRatio,
             rewindEnabled = rewindEnabled,
             initialSramBase64 = initialSramBase64,
+            initialAutoSaveStateBase64 = initialAutoSaveStateBase64,
             initialCheats = initialCheats
         )
     }
@@ -103,8 +115,8 @@ internal fun RetroArchWebViewCanvas(
                 addJavascriptInterface(
                     object {
                         @JavascriptInterface
-                        fun onReady() {
-                            post { onCoreReady() }
+                        fun onReady(resumedAutoSave: Boolean) {
+                            post { onCoreReady(resumedAutoSave) }
                         }
 
                         @JavascriptInterface
@@ -126,6 +138,17 @@ internal fun RetroArchWebViewCanvas(
                             if (decoded != null && decoded.isNotEmpty()) {
                                 post { onSramReceived(decoded) }
                             }
+                        }
+
+                        @JavascriptInterface
+                        fun onAutoSaveCaptured(isExit: Boolean, stateBase64: String, sramBase64: String) {
+                            val stateBytes = if (stateBase64.isNotBlank()) {
+                                runCatching { Base64.decode(stateBase64, Base64.DEFAULT) }.getOrNull()
+                            } else null
+                            val sramBytes = if (sramBase64.isNotBlank()) {
+                                runCatching { Base64.decode(sramBase64, Base64.DEFAULT) }.getOrNull()
+                            } else null
+                            post { onAutoSaveCaptured(isExit, stateBytes, sramBytes) }
                         }
                     },
                     "AndroidHost"
@@ -240,6 +263,7 @@ private fun buildRetroArchEmulatorHtml(
     fastForwardRatio: String,
     rewindEnabled: Boolean,
     initialSramBase64: String,
+    initialAutoSaveStateBase64: String,
     initialCheats: List<CheatCodeEntry>
 ): String {
     val isRetroArch = engineMode == EmulationEngineMode.RETROARCH
@@ -251,6 +275,7 @@ private fun buildRetroArchEmulatorHtml(
     val ffRatioLiteral = JSONObject.quote(fastForwardRatio)
     val rewindLiteral = JSONObject.quote(if (isRetroArch && rewindEnabled) "enabled" else "disabled")
     val sramLiteral = JSONObject.quote(initialSramBase64)
+    val autoStateLiteral = JSONObject.quote(initialAutoSaveStateBase64)
     val cheatsArrayLiteral = cheatsToJsArrayLiteral(if (isRetroArch) initialCheats else emptyList())
 
     return """
@@ -278,10 +303,11 @@ private fun buildRetroArchEmulatorHtml(
           <script>
             (function() {
               var notifiedReady = false;
-              function notifyReady() {
+              var coreStarted = false;
+              function notifyReady(resumedAuto) {
                 if (notifiedReady) return;
                 notifiedReady = true;
-                try { if (window.AndroidHost) window.AndroidHost.onReady(); } catch(e) {}
+                try { if (window.AndroidHost) window.AndroidHost.onReady(!!resumedAuto); } catch(e) {}
               }
 
               function bytesToBase64(bytes) {
@@ -310,6 +336,7 @@ private fun buildRetroArchEmulatorHtml(
 
               var initialShader = $shaderLiteral;
               var initialSram = $sramLiteral;
+              var initialAutoState = $autoStateLiteral;
               var initialCheats = $cheatsArrayLiteral;
               var isRetroArch = $isRetroArch;
 
@@ -349,6 +376,7 @@ private fun buildRetroArchEmulatorHtml(
                 window.EJS_emulator = emu;
 
                 emu.on('start', function() {
+                  coreStarted = true;
                   try {
                     if (emu.toggleVirtualGamepad) emu.toggleVirtualGamepad(false);
                     if (isRetroArch && initialShader && initialShader !== 'disabled' && emu.changeSettingOption) {
@@ -365,10 +393,26 @@ private fun buildRetroArchEmulatorHtml(
                       emu.gameManager.loadSaveFiles();
                     }
                   } catch (e) {}
-                  notifyReady();
+                  if (initialAutoState && emu.gameManager && emu.gameManager.loadState) {
+                    setTimeout(function() {
+                      var resumed = false;
+                      try {
+                        var rawSt = atob(initialAutoState);
+                        var arrSt = new Uint8Array(rawSt.length);
+                        for (var s = 0; s < rawSt.length; s++) arrSt[s] = rawSt.charCodeAt(s);
+                        emu.gameManager.loadState(arrSt);
+                        resumed = true;
+                      } catch (e) {}
+                      notifyReady(resumed);
+                    }, 180);
+                  } else {
+                    notifyReady(false);
+                  }
                 });
 
-                emu.on('ready', notifyReady);
+                emu.on('ready', function() {
+                  if (!initialAutoState) notifyReady(false);
+                });
 
                 emu.on('saveSave', function(data) {
                   try {
@@ -473,6 +517,37 @@ private fun buildRetroArchEmulatorHtml(
                       gm.setCheat(i, 1, arr[i][1]);
                     }
                   }
+                } catch (e) {}
+              };
+
+              window.__lsCaptureAutoSave = function(isExit) {
+                var stateB64 = '';
+                var sramB64 = '';
+                try {
+                  var emu = window.EJS_emulator;
+                  if (emu && emu.gameManager && coreStarted) {
+                    if (emu.gameManager.saveSaveFiles) {
+                      try { emu.gameManager.saveSaveFiles(); } catch (e) {}
+                    }
+                    if (emu.gameManager.getState) {
+                      try {
+                        var st = emu.gameManager.getState();
+                        if (st && st.length) stateB64 = bytesToBase64(st);
+                      } catch (e) {}
+                    }
+                    if (emu.gameManager.FS && emu.gameManager.getSaveFilePath) {
+                      try {
+                        var p = emu.gameManager.getSaveFilePath();
+                        if (p) {
+                          var sr = emu.gameManager.FS.readFile(p);
+                          if (sr && sr.length) sramB64 = bytesToBase64(sr);
+                        }
+                      } catch (e) {}
+                    }
+                  }
+                } catch (e) {}
+                try {
+                  if (window.AndroidHost) window.AndroidHost.onAutoSaveCaptured(!!isExit, stateB64, sramB64);
                 } catch (e) {}
               };
             })();

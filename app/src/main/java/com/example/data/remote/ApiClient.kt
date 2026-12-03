@@ -3,12 +3,13 @@ package com.example.data.remote
 import android.content.Context
 import okhttp3.Cache
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 object ApiClient {
-    private const val HTTP_CACHE_SIZE = 15L * 1024L * 1024L // 15 MB HTTP cache for artwork/images
+    private const val HTTP_CACHE_SIZE = 48L * 1024L * 1024L // 48 MB HTTP cache for artwork/images
 
     @Volatile
     private var okHttpClientInstance: OkHttpClient? = null
@@ -44,11 +45,17 @@ object ApiClient {
             runCatching { Cache(cacheDir, HTTP_CACHE_SIZE) }.getOrNull()
         } else null
 
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
+
         return OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .dispatcher(dispatcher)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .apply {
                 if (cache != null) cache(cache)
             }

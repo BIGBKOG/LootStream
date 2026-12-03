@@ -155,9 +155,10 @@ fun RichMediaCard(
                 } else {
                     item.backdropUrl.ifBlank { item.posterUrl }
                 }
-                if (cardModel.isNotBlank()) {
+                val optimizedCardModel = rememberOptimizedImageRequest(cardModel, widthPx = 520, heightPx = 320)
+                if (optimizedCardModel != null) {
                     AsyncImage(
-                        model = cardModel,
+                        model = optimizedCardModel,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -517,9 +518,10 @@ fun CompactMediaCard(
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                if (item.effectiveThumbnail.isNotBlank()) {
+                val compactModel = rememberOptimizedImageRequest(item.effectiveThumbnail, widthPx = 320, heightPx = 220)
+                if (compactModel != null) {
                     AsyncImage(
-                        model = item.effectiveThumbnail,
+                        model = compactModel,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

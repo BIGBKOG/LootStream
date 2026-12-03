@@ -1678,10 +1678,20 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 radius=15,
             ).pack(side=tk.LEFT, padx=(0, 8))
 
-        tk.Label(content, text="Continue Watching & Recently Added", bg=BG, fg=TEXT, font=("Sans", 13, "bold")).pack(
+        tk.Label(content, text="Continue Watching", bg=BG, fg=TEXT, font=("Sans", 13, "bold")).pack(
             anchor="w", pady=(0, 8)
         )
-        render_cinema_cards((in_prog + recent)[:24], accent=CYAN)
+        if in_prog:
+            render_cinema_cards(in_prog[:24], accent=CYAN)
+        else:
+            empty_cw = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=20, pady=22)
+            empty_cw.pack(fill=tk.X)
+            msg = (
+                "Nothing in progress right now. Choose Movies, TV Shows, Games, or Music above to start watching."
+                if items
+                else "Your library is empty. Click '+ Add Media Folder' above to add Movies, TV Shows, Games, or Music."
+            )
+            tk.Label(empty_cw, text=msg, bg=SURFACE, fg=MUTED, font=("Sans", 10)).pack(anchor="w")
 
     def render_category(title: str, predicate: Callable[[dict], bool], accent: str = CYAN) -> None:
         clear_content()

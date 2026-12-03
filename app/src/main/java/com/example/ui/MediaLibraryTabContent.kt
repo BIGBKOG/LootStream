@@ -54,6 +54,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.ui.components.enqueueArtworkPrefetch
+import com.example.ui.components.rememberOptimizedImageRequest
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
@@ -144,6 +148,18 @@ fun MediaLibraryTabContent(
     }
     val activeShow = remember(showGroups, selectedShowKey) {
         selectedShowKey?.let { key -> showGroups.firstOrNull { it.key == key } }
+    }
+    val context = LocalContext.current
+    LaunchedEffect(showGroups, activeShow) {
+        if (activeShow == null && showGroups.isNotEmpty()) {
+            enqueueArtworkPrefetch(
+                context = context,
+                urls = showGroups.map { it.posterUrl },
+                widthPx = 420,
+                heightPx = 580,
+                limit = 20
+            )
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -461,9 +477,10 @@ private fun ShowPosterIconCard(
                     .aspectRatio(0.72f)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                if (show.posterUrl.isNotBlank()) {
+                val posterModel = rememberOptimizedImageRequest(show.posterUrl, widthPx = 420, heightPx = 580)
+                if (posterModel != null) {
                     AsyncImage(
-                        model = show.posterUrl,
+                        model = posterModel,
                         contentDescription = show.showName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -579,8 +596,25 @@ private fun ShowSeasonsDetailBrowser(
     var selectedSeasonNumber by remember(show.key) {
         mutableIntStateOf(show.seasons.firstOrNull()?.seasonNumber ?: 1)
     }
+    val context = LocalContext.current
     val activeSeason = show.seasons.firstOrNull { it.seasonNumber == selectedSeasonNumber }
         ?: show.seasons.firstOrNull()
+    LaunchedEffect(show.key, activeSeason?.seasonNumber) {
+        val eps = activeSeason?.episodes.orEmpty()
+        if (eps.isNotEmpty()) {
+            val urls = eps.mapNotNull { ep ->
+                ep.backdropUrl.takeIf { it.isNotBlank() && it != show.posterUrl && it != ep.posterUrl }
+                    ?: ep.posterUrl.takeIf { it.isNotBlank() && it != show.posterUrl && it.contains("local_thumbs") }
+            }
+            enqueueArtworkPrefetch(
+                context = context,
+                urls = urls,
+                widthPx = 480,
+                heightPx = 320,
+                limit = 32
+            )
+        }
+    }
 
     val backLabel = when (language) {
         AppLanguage.SPANISH -> "Todas las Series"
@@ -627,9 +661,10 @@ private fun ShowSeasonsDetailBrowser(
                             .width(90.dp)
                             .height(132.dp)
                     ) {
-                        if (show.posterUrl.isNotBlank()) {
+                        val heroPosterModel = rememberOptimizedImageRequest(show.posterUrl, widthPx = 300, heightPx = 420)
+                        if (heroPosterModel != null) {
                             AsyncImage(
-                                model = show.posterUrl,
+                                model = heroPosterModel,
                                 contentDescription = show.showName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -804,9 +839,10 @@ private fun SeasonEpisodeCard(
                     ?: episode.posterUrl.takeIf {
                         it.isNotBlank() && it != showPosterUrl && it.contains("local_thumbs")
                     }.orEmpty()
-                if (thumb.isNotBlank()) {
+                val thumbModel = rememberOptimizedImageRequest(thumb, widthPx = 480, heightPx = 320)
+                if (thumbModel != null) {
                     AsyncImage(
-                        model = thumb,
+                        model = thumbModel,
                         contentDescription = episode.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

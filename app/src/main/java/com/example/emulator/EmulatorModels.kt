@@ -291,6 +291,26 @@ object EmulatorSaveStore {
         }.getOrNull()
     }
 
+    private fun autoSaveFile(context: Context, itemId: String, system: RomSystem): File {
+        val dir = File(context.filesDir, "autosaves").apply { mkdirs() }
+        val safeId = sanitizeId(itemId)
+        return File(dir, "${safeId}_${system.id}_autosave.state")
+    }
+
+    fun saveAutoSaveStateBytes(context: Context, itemId: String, system: RomSystem, bytes: ByteArray): Boolean {
+        return runCatching {
+            autoSaveFile(context, itemId, system).writeBytes(bytes)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadAutoSaveStateBytes(context: Context, itemId: String, system: RomSystem): ByteArray? {
+        return runCatching {
+            val f = autoSaveFile(context, itemId, system)
+            if (f.exists() && f.length() > 0L) f.readBytes() else null
+        }.getOrNull()
+    }
+
     fun hasSram(context: Context, itemId: String, system: RomSystem): Boolean {
         val f = sramFile(context, itemId, system)
         return f.exists() && f.length() > 0L

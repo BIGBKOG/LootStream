@@ -1,7 +1,9 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.util.Base64
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
@@ -48,6 +50,12 @@ data class DiscoveredHost(
 ) {
     val primaryUrl: String get() = urls.firstOrNull().orEmpty()
 }
+
+data class GameAutoSavePayload(
+    val stateBase64: String,
+    val sramBase64: String,
+    val updatedAt: Long = 0L
+)
 
 data class QuickPairPayload(
     val url: String,
@@ -620,5 +628,91 @@ object LootStreamHostClient {
             }
             ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
+    }
+
+    suspend fun fetchGameAutoSave(
+        context: Context,
+        server: HostServerConfig,
+        remoteItemId: String
+    ): GameAutoSavePayload? = withContext(Dispatchers.IO) {
+        if (remoteItemId.isBlank()) return@withContext null
+        runCatching {
+            val baseUrl = normalizeServerUrl(server.serverUrl)
+            val encodedId = Uri.encode(remoteItemId)
+            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val builder = Request.Builder()
+                .url("$baseUrl/api/games/$encodedId/autosave")
+                .get()
+            if (server.accessToken.isNotBlank()) {
+                builder.header("Authorization", "Bearer ${server.accessToken}")
+            }
+            client.newCall(builder.build()).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val raw = res.body?.string().orEmpty()
+                if (raw.isBlank()) return@use null
+                val json = JSONObject(raw)
+                if (!json.optBoolean("exists", false)) return@use null
+                val stateB64 = json.optString("stateBase64", "").trim()
+                val sramB64 = json.optString("sramBase64", "").trim()
+                if (stateB64.isEmpty() && sramB64.isEmpty()) return@use null
+                GameAutoSavePayload(
+                    stateBase64 = stateB64,
+                    sramBase64 = sramB64,
+                    updatedAt = json.optLong("updatedAt", 0L)
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun uploadGameAutoSave(
+        context: Context,
+        server: HostServerConfig,
+        remoteItemId: String,
+        title: String,
+        system: String,
+        coreId: String,
+        stateBytes: ByteArray?,
+        sramBytes: ByteArray?
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (remoteItemId.isBlank()) return@withContext false
+        val stateB64 = if (stateBytes != null && stateBytes.isNotEmpty()) {
+            Base64.encodeToString(stateBytes, Base64.NO_WRAP)
+        } else {
+            ""
+        }
+        val sramB64 = if (sramBytes != null && sramBytes.isNotEmpty()) {
+            Base64.encodeToString(sramBytes, Base64.NO_WRAP)
+        } else {
+            ""
+        }
+        if (stateB64.isEmpty() && sramB64.isEmpty()) return@withContext false
+        runCatching {
+            val baseUrl = normalizeServerUrl(server.serverUrl)
+            val encodedId = Uri.encode(remoteItemId)
+            val payload = JSONObject().apply {
+                put("title", title)
+                put("system", system)
+                put("coreId", coreId)
+                put("stateBase64", stateB64)
+                put("sramBase64", sramB64)
+            }
+            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .writeTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .build()
+            val builder = Request.Builder()
+                .url("$baseUrl/api/games/$encodedId/autosave")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            if (server.accessToken.isNotBlank()) {
+                builder.header("Authorization", "Bearer ${server.accessToken}")
+            }
+            client.newCall(builder.build()).execute().use { res ->
+                res.isSuccessful
+            }
+        }.getOrDefault(false)
     }
 }

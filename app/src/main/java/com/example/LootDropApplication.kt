@@ -30,16 +30,17 @@ class LootDropApplication : Application(), ImageLoaderFactory {
         val memoryPercent = when {
             isLowEnd -> 0.14
             isDataSaver -> 0.18
-            else -> 0.25
+            else -> 0.28
         }
         val diskCacheMb = when {
-            isLowEnd -> 35L
-            isDataSaver -> 50L
-            else -> 150L
+            isLowEnd -> 40L
+            isDataSaver -> 60L
+            else -> 220L
         }
 
         return ImageLoader.Builder(this)
             .okHttpClient { ApiClient.getOkHttpClient(this) }
+            .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(memoryPercent)
@@ -51,7 +52,7 @@ class LootDropApplication : Application(), ImageLoaderFactory {
                     .maxSizeBytes(diskCacheMb * 1024L * 1024L)
                     .build()
             }
-            .crossfade(!isLowEnd)
+            .crossfade(if (isLowEnd) 0 else 120)
             .respectCacheHeaders(false)
             .build()
     }

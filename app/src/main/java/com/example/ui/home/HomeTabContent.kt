@@ -65,10 +65,9 @@ import coil.compose.AsyncImage
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
-import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
-import com.example.i18n.localizedLabel
 import com.example.ui.components.mediaTypeIcon
+import com.example.ui.components.rememberOptimizedImageRequest
 import com.example.ui.components.sourceAccentColor
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGreen
@@ -80,7 +79,6 @@ import java.util.Locale
 @Composable
 fun HomeTabContent(
     continueWatchingItems: List<MediaItem>,
-    recentlyAddedItems: List<MediaItem>,
     servers: List<HostServerConfig>,
     stats: MediaLibraryStats,
     isSyncing: Boolean,
@@ -155,30 +153,6 @@ fun HomeTabContent(
                                 item = item,
                                 onCardClick = onItemClick,
                                 onPlayClick = { onPlayClick(it, continueWatchingItems) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (recentlyAddedItems.isNotEmpty()) {
-                item(key = "home_recently_added") {
-                    HomeSectionHeader(
-                        title = s.sectionRecentlyAdded,
-                        badge = "${recentlyAddedItems.size}",
-                        onAction = onOpenLibrary,
-                        actionLabel = s.actionSeeAll
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
-                    ) {
-                        items(recentlyAddedItems, key = { "recent_${it.id}" }) { item ->
-                            RecentlyAddedPosterCard(
-                                item = item,
-                                onCardClick = onItemClick,
-                                onPlayClick = { onPlayClick(it, recentlyAddedItems) }
                             )
                         }
                     }
@@ -480,9 +454,14 @@ private fun ContinueWatchingCarouselCard(
                     .height(124.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                if (item.effectiveThumbnail.isNotBlank()) {
+                val cwModel = rememberOptimizedImageRequest(
+                    url = item.backdropUrl.ifBlank { item.posterUrl },
+                    widthPx = 480,
+                    heightPx = 300
+                )
+                if (cwModel != null) {
                     AsyncImage(
-                        model = item.backdropUrl.ifBlank { item.posterUrl },
+                        model = cwModel,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -537,76 +516,6 @@ private fun ContinueWatchingCarouselCard(
                     text = item.formattedRemaining.ifBlank { item.subtitle.ifBlank { item.sourceType.label } },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentlyAddedPosterCard(
-    item: MediaItem,
-    onCardClick: (MediaItem) -> Unit,
-    onPlayClick: (MediaItem) -> Unit
-) {
-    val language = LocalAppLanguage.current
-    val sourceColor = sourceAccentColor(item.sourceType)
-    Card(
-        modifier = Modifier
-            .width(142.dp)
-            .clickable { onCardClick(item) }
-            .testTag("recent_card_${item.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                if (item.effectiveThumbnail.isNotBlank()) {
-                    AsyncImage(
-                        model = item.posterUrl.ifBlank { item.backdropUrl },
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(mediaTypeIcon(item.mediaType), contentDescription = null, tint = sourceColor, modifier = Modifier.size(36.dp))
-                    }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xAA0B0F19),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .size(36.dp)
-                        .clickable { onPlayClick(item) }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-            Column(modifier = Modifier.padding(10.dp)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = item.mediaType.localizedLabel(language),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

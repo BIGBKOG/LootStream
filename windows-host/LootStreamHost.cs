@@ -2970,7 +2970,7 @@ namespace LootStreamHost
         private readonly Color _textPrimary = Color.FromArgb(241, 245, 249);
         private readonly Color _textSecondary = Color.FromArgb(148, 163, 184);
 
-        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
         private readonly object _syncLock = new object();
         private readonly string _stateFilePath;
         private readonly List<string> _activityLog = new List<string>();
@@ -3099,6 +3099,7 @@ namespace LootStreamHost
         private readonly Dictionary<string, Dictionary<string, object>> _metadataCache = new Dictionary<string, Dictionary<string, object>>();
         private readonly Dictionary<string, Dictionary<int, Dictionary<string, object>>> _seasonEpisodesCache = new Dictionary<string, Dictionary<int, Dictionary<string, object>>>();
         private readonly Dictionary<string, Image> _remotePosterCache = new Dictionary<string, Image>();
+        private readonly List<string> _remotePosterOrder = new List<string>();
         private readonly HashSet<string> _remotePosterInFlight = new HashSet<string>();
 
         // GitHub Auto-Updater State & Controls
@@ -5955,7 +5956,7 @@ namespace LootStreamHost
             statStrip.Controls.Add(CreateStatTile("Music", music.ToString(), _green, "music", delegate { SwitchTab(AppTab.Music); }));
             _mediaGrid.Controls.Add(statStrip);
 
-            // Section Title + Quick Cards
+            // Section Title + Continue Watching / Search Results
             List<MediaEntry> homeItems = new List<MediaEntry>();
             string q = (_searchQuery ?? "").ToLowerInvariant();
             foreach (MediaEntry e in snapshot)
@@ -5968,6 +5969,11 @@ namespace LootStreamHost
                                (e.Title ?? "").ToLowerInvariant().Contains(q) ||
                                (e.Subtitle ?? "").ToLowerInvariant().Contains(q);
                     if (!hit) continue;
+                }
+                else
+                {
+                    ItemProgress p = progSnapshot.ContainsKey(e.Id) ? progSnapshot[e.Id] : null;
+                    if (p == null || p.PlaybackPositionMs <= 5000 || p.WatchStatus == "WATCHED") continue;
                 }
                 homeItems.Add(e);
             }
@@ -5982,7 +5988,7 @@ namespace LootStreamHost
             });
 
             Label lblRecentHdr = new Label();
-            lblRecentHdr.Text = string.IsNullOrEmpty(q) ? "Continue Watching & Recently Added" : "Search Results";
+            lblRecentHdr.Text = string.IsNullOrEmpty(q) ? "Continue Watching" : "Search Results";
             lblRecentHdr.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
             lblRecentHdr.ForeColor = _textPrimary;
             lblRecentHdr.BackColor = Color.Transparent;
@@ -6000,7 +6006,18 @@ namespace LootStreamHost
                 emptyHome.BorderColor = _border;
                 emptyHome.Margin = new Padding(6);
                 Label lblNone = new Label();
-                lblNone.Text = "Your library is empty. Click '+ Add Media Folder' above to point LootStream at your Movies, TV Shows, Games, or Music.";
+                if (snapshot.Count == 0)
+                {
+                    lblNone.Text = "Your library is empty. Click '+ Add Media Folder' above to point LootStream at your Movies, TV Shows, Games, or Music.";
+                }
+                else if (!string.IsNullOrEmpty(q))
+                {
+                    lblNone.Text = "No matching media files found for your search.";
+                }
+                else
+                {
+                    lblNone.Text = "Nothing in progress right now. Pick Movies, TV Shows, Games, or Music above to start watching.";
+                }
                 lblNone.ForeColor = _textSecondary;
                 lblNone.BackColor = _surface;
                 lblNone.Location = new Point(18, 34);
@@ -6258,35 +6275,70 @@ namespace LootStreamHost
             return card;
         }
 
+        private static string GetDiskImageCachePath(string url)
+        {
+            try
+            {
+                string cacheDir = Path.Combine(SelfInstaller.GetDefaultInstallDir(), "Cache", "Images");
+                if (!Directory.Exists(cacheDir)) Directory.CreateDirectory(cacheDir);
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(url ?? ""));
+                    StringBuilder sb = new StringBuilder(32);
+                    for (int i = 0; i < Math.Min(16, hash.Length); i++)
+                    {
+                        sb.Append(hash[i].ToString("x2"));
+                    }
+                    return Path.Combine(cacheDir, sb.ToString() + ".img");
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Image ResizeBitmapForCard(Image raw, int maxW)
+        {
+            int targetW = Math.Min(maxW, Math.Max(180, raw.Width));
+            int targetH = Math.Max(140, (int)(((double)targetW * raw.Height) / Math.Max(1, raw.Width)));
+            return new Bitmap(raw, new Size(targetW, targetH));
+        }
+
         private Image FetchOrGetCachedRemoteImage(string url, Action<Image> onLoadedUi)
         {
             if (string.IsNullOrEmpty(url)) return null;
+            string fetchUrl = ResizeImdbImage(url, false);
+            if (string.IsNullOrEmpty(fetchUrl)) fetchUrl = url;
+
             lock (_syncLock)
             {
                 Image cached;
-                if (_remotePosterCache.TryGetValue(url, out cached) && cached != null)
+                if (_remotePosterCache.TryGetValue(fetchUrl, out cached) && cached != null)
                 {
                     return cached;
                 }
-                if (_remotePosterInFlight.Contains(url)) return null;
-                _remotePosterInFlight.Add(url);
+                if (_remotePosterInFlight.Contains(fetchUrl)) return null;
+                _remotePosterInFlight.Add(fetchUrl);
             }
 
-            Thread t = new Thread((ThreadStart)delegate
+            ThreadPool.QueueUserWorkItem(delegate(object state)
             {
                 Image loadedImg = null;
+                string diskPath = GetDiskImageCachePath(fetchUrl);
                 try
                 {
-                    ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                    req.Method = "GET";
-                    req.Timeout = 7000;
-                    req.UserAgent = "LootStream-WindowsHost/1.1";
-                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                    using (Stream st = resp.GetResponseStream())
-                    using (Image raw = Image.FromStream(st))
+                    if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
                     {
-                        loadedImg = new Bitmap(raw, new Size(400, Math.Max(220, (int)((400.0 * raw.Height) / Math.Max(1, raw.Width)))));
+                        byte[] cachedBytes = File.ReadAllBytes(diskPath);
+                        if (cachedBytes != null && cachedBytes.Length > 128)
+                        {
+                            using (MemoryStream ms = new MemoryStream(cachedBytes))
+                            using (Image rawDisk = Image.FromStream(ms))
+                            {
+                                loadedImg = ResizeBitmapForCard(rawDisk, 440);
+                            }
+                        }
                     }
                 }
                 catch
@@ -6294,13 +6346,58 @@ namespace LootStreamHost
                     loadedImg = null;
                 }
 
+                if (loadedImg == null)
+                {
+                    try
+                    {
+                        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(fetchUrl);
+                        req.Method = "GET";
+                        req.Timeout = 4500;
+                        req.UserAgent = "LootStream-WindowsHost/1.2";
+                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                        using (Stream st = resp.GetResponseStream())
+                        using (MemoryStream msNet = new MemoryStream())
+                        {
+                            st.CopyTo(msNet);
+                            byte[] imgBytes = msNet.ToArray();
+                            if (imgBytes.Length > 128)
+                            {
+                                if (!string.IsNullOrEmpty(diskPath))
+                                {
+                                    try { File.WriteAllBytes(diskPath, imgBytes); } catch { }
+                                }
+                                using (MemoryStream msDecode = new MemoryStream(imgBytes))
+                                using (Image raw = Image.FromStream(msDecode))
+                                {
+                                    loadedImg = ResizeBitmapForCard(raw, 440);
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        loadedImg = null;
+                    }
+                }
+
                 lock (_syncLock)
                 {
-                    _remotePosterInFlight.Remove(url);
-                    if (loadedImg != null && !_remotePosterCache.ContainsKey(url))
+                    _remotePosterInFlight.Remove(fetchUrl);
+                    if (loadedImg != null && !_remotePosterCache.ContainsKey(fetchUrl))
                     {
-                        if (_remotePosterCache.Count > 120) _remotePosterCache.Clear();
-                        _remotePosterCache[url] = loadedImg;
+                        if (_remotePosterCache.Count >= 360)
+                        {
+                            int evictCount = Math.Min(80, _remotePosterOrder.Count);
+                            for (int i = 0; i < evictCount; i++)
+                            {
+                                string oldKey = _remotePosterOrder[0];
+                                _remotePosterOrder.RemoveAt(0);
+                                _remotePosterCache.Remove(oldKey);
+                            }
+                        }
+                        _remotePosterCache[fetchUrl] = loadedImg;
+                        _remotePosterOrder.Add(fetchUrl);
                     }
                 }
 
@@ -6312,8 +6409,6 @@ namespace LootStreamHost
                     });
                 }
             });
-            t.IsBackground = true;
-            t.Start();
             return null;
         }
 
@@ -7759,6 +7854,37 @@ namespace LootStreamHost
                     return;
                 }
 
+                if (path.StartsWith("/api/games/") && path.EndsWith("/autosave"))
+                {
+                    bool isLocal = IsLocalLoopback(req);
+                    if (!isLocal && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string trimmed = path.Substring("/api/games/".Length);
+                    trimmed = trimmed.Substring(0, trimmed.Length - "/autosave".Length).Trim('/');
+                    string itemId = Uri.UnescapeDataString(trimmed);
+                    if (string.IsNullOrEmpty(itemId))
+                    {
+                        WriteJson(res, 400, new Dictionary<string, object> { { "ok", false }, { "error", "Missing game itemId" } });
+                        return;
+                    }
+                    if (method == "GET")
+                    {
+                        WriteJson(res, 200, LoadGameAutoSave(itemId));
+                        return;
+                    }
+                    if (method == "POST")
+                    {
+                        Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                        Dictionary<string, object> saveResult = SaveGameAutoSave(itemId, payload);
+                        bool okSave = saveResult.ContainsKey("ok") && Convert.ToBoolean(saveResult["ok"]);
+                        WriteJson(res, okSave ? 200 : 400, saveResult);
+                        return;
+                    }
+                }
+
                 if (method == "GET" && path == "/api/metadata/lookup")
                 {
                     bool isLocal = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
@@ -8280,7 +8406,7 @@ namespace LootStreamHost
                     MediaEntry targetEntry = null;
                     lock (_syncLock)
                     {
-                        _byId.TryGetValue(reqItemId, out targetEntry);
+                        _catalogById.TryGetValue(reqItemId, out targetEntry);
                     }
                     if (targetEntry == null)
                     {
@@ -8662,13 +8788,22 @@ namespace LootStreamHost
 
             try
             {
+                string cacheDir = GetGameCacheDir();
+                string raCacheDir = cacheDir.Replace('\\', '/');
+                string appendCfgPath = Path.Combine(cacheDir, "retroarch_autosave.cfg");
+                string cfgText = "savestate_auto_save = \"true\"\r\n" +
+                    "savestate_auto_load = \"true\"\r\n" +
+                    "savestate_directory = \"" + raCacheDir + "\"\r\n" +
+                    "savefile_directory = \"" + raCacheDir + "\"\r\n";
+                File.WriteAllText(appendCfgPath, cfgText, Encoding.UTF8);
+
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = exePath;
-                psi.Arguments = "-L \"" + chosenCore + "\" \"" + launchRomPath + "\"";
+                psi.Arguments = "-L \"" + chosenCore + "\" --appendconfig \"" + appendCfgPath + "\" \"" + launchRomPath + "\"";
                 psi.WorkingDirectory = Path.GetDirectoryName(exePath) ?? "";
                 psi.UseShellExecute = false;
                 Process.Start(psi);
-                message = "Launched " + item.Title + " via " + chosenName;
+                message = "Launched " + item.Title + " via " + chosenName + " (auto-save cached)";
                 AppendLog(message);
                 return true;
             }
@@ -8676,6 +8811,203 @@ namespace LootStreamHost
             {
                 message = "Failed to start RetroArch: " + ex.Message;
                 return false;
+            }
+        }
+
+        private string GetGameCacheDir()
+        {
+            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(baseDir))
+            {
+                baseDir = SelfInstaller.GetAppDataDir();
+            }
+            string dir = Path.Combine(Path.Combine(Path.Combine(baseDir, "LootStreamHost"), "Cache"), "GameSaves");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static string SanitizeGameCacheKey(string itemId)
+        {
+            StringBuilder sb = new StringBuilder();
+            string raw = (itemId ?? "").Trim();
+            for (int i = 0; i < raw.Length && sb.Length < 80; i++)
+            {
+                char ch = raw[i];
+                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+                {
+                    sb.Append(ch);
+                }
+                else
+                {
+                    sb.Append('_');
+                }
+            }
+            string key = sb.ToString().Trim('_');
+            if (string.IsNullOrEmpty(key))
+            {
+                key = "game";
+            }
+            return key;
+        }
+
+        private Dictionary<string, object> LoadGameAutoSave(string itemId)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = true;
+            res["itemId"] = itemId;
+            res["exists"] = false;
+            try
+            {
+                string cacheDir = GetGameCacheDir();
+                string key = SanitizeGameCacheKey(itemId);
+                string statePath = Path.Combine(cacheDir, key + ".state");
+                string sramPath = Path.Combine(cacheDir, key + ".srm");
+                string metaPath = Path.Combine(cacheDir, key + ".meta.json");
+
+                string stateB64 = "";
+                string sramB64 = "";
+                int stateSize = 0;
+                int sramSize = 0;
+                if (File.Exists(statePath))
+                {
+                    byte[] sb = File.ReadAllBytes(statePath);
+                    if (sb.Length > 0)
+                    {
+                        stateSize = sb.Length;
+                        stateB64 = Convert.ToBase64String(sb);
+                    }
+                }
+                if (File.Exists(sramPath))
+                {
+                    byte[] sr = File.ReadAllBytes(sramPath);
+                    if (sr.Length > 0)
+                    {
+                        sramSize = sr.Length;
+                        sramB64 = Convert.ToBase64String(sr);
+                    }
+                }
+                if (string.IsNullOrEmpty(stateB64) && string.IsNullOrEmpty(sramB64))
+                {
+                    return res;
+                }
+
+                Dictionary<string, object> meta = new Dictionary<string, object>();
+                if (File.Exists(metaPath))
+                {
+                    meta = ParseJsonObject(File.ReadAllText(metaPath, Encoding.UTF8));
+                }
+
+                res["exists"] = true;
+                res["title"] = meta.ContainsKey("title") && meta["title"] != null ? meta["title"].ToString() : "";
+                res["system"] = meta.ContainsKey("system") && meta["system"] != null ? meta["system"].ToString() : "";
+                res["coreId"] = meta.ContainsKey("coreId") && meta["coreId"] != null ? meta["coreId"].ToString() : "";
+                res["updatedAt"] = meta.ContainsKey("updatedAt") && meta["updatedAt"] != null ? Convert.ToInt64(meta["updatedAt"]) : 0L;
+                res["stateSize"] = stateSize;
+                res["sramSize"] = sramSize;
+                res["stateBase64"] = stateB64;
+                res["sramBase64"] = sramB64;
+                return res;
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Failed to read game auto-save cache: " + ex.Message);
+                return res;
+            }
+        }
+
+        private Dictionary<string, object> SaveGameAutoSave(string itemId, Dictionary<string, object> payload)
+        {
+            const int maxBytes = 24 * 1024 * 1024;
+            try
+            {
+                string stateB64 = payload.ContainsKey("stateBase64") && payload["stateBase64"] != null ? payload["stateBase64"].ToString().Trim() : "";
+                string sramB64 = payload.ContainsKey("sramBase64") && payload["sramBase64"] != null ? payload["sramBase64"].ToString().Trim() : "";
+                string title = payload.ContainsKey("title") && payload["title"] != null ? payload["title"].ToString().Trim() : "";
+                string systemName = payload.ContainsKey("system") && payload["system"] != null ? payload["system"].ToString().Trim() : "";
+                string coreId = payload.ContainsKey("coreId") && payload["coreId"] != null ? payload["coreId"].ToString().Trim() : "";
+
+                if (string.IsNullOrEmpty(title))
+                {
+                    lock (_syncLock)
+                    {
+                        MediaEntry e;
+                        if (_catalogById.TryGetValue(itemId, out e) && e != null)
+                        {
+                            title = e.Title ?? "";
+                            if (string.IsNullOrEmpty(systemName)) systemName = e.RomSystem ?? "";
+                        }
+                    }
+                }
+
+                byte[] stateBytes = null;
+                byte[] sramBytes = null;
+                if (!string.IsNullOrEmpty(stateB64))
+                {
+                    stateBytes = Convert.FromBase64String(stateB64);
+                    if (stateBytes.Length > maxBytes)
+                    {
+                        return new Dictionary<string, object> { { "ok", false }, { "error", "Save state exceeds cache size limit." } };
+                    }
+                }
+                if (!string.IsNullOrEmpty(sramB64))
+                {
+                    sramBytes = Convert.FromBase64String(sramB64);
+                    if (sramBytes.Length > maxBytes)
+                    {
+                        return new Dictionary<string, object> { { "ok", false }, { "error", "SRAM exceeds cache size limit." } };
+                    }
+                }
+
+                if ((stateBytes == null || stateBytes.Length == 0) && (sramBytes == null || sramBytes.Length == 0))
+                {
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "No save data provided." } };
+                }
+
+                string cacheDir = GetGameCacheDir();
+                string key = SanitizeGameCacheKey(itemId);
+                string statePath = Path.Combine(cacheDir, key + ".state");
+                string sramPath = Path.Combine(cacheDir, key + ".srm");
+                string metaPath = Path.Combine(cacheDir, key + ".meta.json");
+
+                if (stateBytes != null && stateBytes.Length > 0)
+                {
+                    File.WriteAllBytes(statePath, stateBytes);
+                }
+                if (sramBytes != null && sramBytes.Length > 0)
+                {
+                    File.WriteAllBytes(sramPath, sramBytes);
+                }
+
+                long nowMs = ToUnixMs(DateTime.UtcNow);
+                int finalStateSize = File.Exists(statePath) ? (int)(new FileInfo(statePath).Length) : 0;
+                int finalSramSize = File.Exists(sramPath) ? (int)(new FileInfo(sramPath).Length) : 0;
+
+                Dictionary<string, object> meta = new Dictionary<string, object>();
+                meta["itemId"] = itemId;
+                meta["title"] = title;
+                meta["system"] = systemName;
+                meta["coreId"] = coreId;
+                meta["updatedAt"] = nowMs;
+                meta["hasState"] = finalStateSize > 0;
+                meta["hasSram"] = finalSramSize > 0;
+                meta["stateSize"] = finalStateSize;
+                meta["sramSize"] = finalSramSize;
+                File.WriteAllText(metaPath, _json.Serialize(meta), Encoding.UTF8);
+
+                AppendLog("Auto-saved game cache for " + (string.IsNullOrEmpty(title) ? itemId : title));
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "itemId", itemId },
+                    { "updatedAt", nowMs },
+                    { "stateSize", finalStateSize },
+                    { "sramSize", finalSramSize },
+                    { "cacheDir", cacheDir }
+                };
+            }
+            catch (Exception ex)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
             }
         }
 
@@ -9531,8 +9863,8 @@ namespace LootStreamHost
             {
                 u = "https://" + u.Substring(7);
             }
-            int targetW = dataSaver ? 420 : 720;
-            u = Regex.Replace(u, @"\._V1_[^.]*(\.\w+)$", "._V1_UX" + targetW + "_$1");
+            int targetW = dataSaver ? 320 : 480;
+            u = Regex.Replace(u, @"\._V1_[^/]*?(\.\w+)$", "._V1_UX" + targetW + "_$1");
             return u;
         }
 
@@ -9805,6 +10137,12 @@ namespace LootStreamHost
             {
                 string iid = (seriesImdbId ?? "").Trim();
                 if (!iid.StartsWith("tt", StringComparison.OrdinalIgnoreCase)) return outMap;
+                string tvKey = "tvmaze:" + iid.ToLowerInvariant() + ":s" + season;
+                lock (_syncLock)
+                {
+                    Dictionary<int, Dictionary<string, object>> cachedTv;
+                    if (_seasonEpisodesCache.TryGetValue(tvKey, out cachedTv)) return cachedTv;
+                }
                 Dictionary<string, object> show = HttpGetJsonSafe("https://api.tvmaze.com/lookup/shows?imdb=" + Uri.EscapeDataString(iid));
                 if (show == null || !show.ContainsKey("id") || show["id"] == null) return outMap;
                 string showId = show["id"].ToString().Trim();
@@ -9849,6 +10187,13 @@ namespace LootStreamHost
                     epOut["releaseYear"] = relYr;
                     epOut["providerName"] = "TVmaze";
                     outMap[eNum] = epOut;
+                }
+                if (outMap.Count > 0)
+                {
+                    lock (_syncLock)
+                    {
+                        _seasonEpisodesCache[tvKey] = outMap;
+                    }
                 }
             }
             catch { }
@@ -9926,14 +10271,6 @@ namespace LootStreamHost
                                 {
                                     imgUrl = ResizeImdbImage(imgObj["url"].ToString(), false);
                                 }
-                                if (string.IsNullOrEmpty(imgUrl) && epImdbId.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    Dictionary<string, object> epPage = FetchImdbTitlePageDetails(epImdbId, false);
-                                    if (epPage != null && epPage.ContainsKey("posterUrl") && epPage["posterUrl"] != null)
-                                    {
-                                        imgUrl = epPage["posterUrl"].ToString().Trim();
-                                    }
-                                }
 
                                 int? relYr = null;
                                 if (epItem.ContainsKey("releaseYear") && epItem["releaseYear"] != null)
@@ -9988,6 +10325,25 @@ namespace LootStreamHost
                     else
                     {
                         epMap[kv.Key] = MergeMetaFields(epMap[kv.Key], kv.Value);
+                    }
+                }
+                int fallbackCount = 0;
+                List<int> epKeys = new List<int>(epMap.Keys);
+                foreach (int ek in epKeys)
+                {
+                    if (fallbackCount >= 4) break;
+                    Dictionary<string, object> ev = epMap[ek];
+                    string bu = ev.ContainsKey("backdropUrl") && ev["backdropUrl"] != null ? ev["backdropUrl"].ToString() : "";
+                    string eIid = ev.ContainsKey("imdbId") && ev["imdbId"] != null ? ev["imdbId"].ToString() : "";
+                    if (string.IsNullOrEmpty(bu) && eIid.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        fallbackCount++;
+                        Dictionary<string, object> epPage = FetchImdbTitlePageDetails(eIid, false);
+                        if (epPage != null && epPage.ContainsKey("posterUrl") && epPage["posterUrl"] != null)
+                        {
+                            string pUrl = epPage["posterUrl"].ToString().Trim();
+                            if (!string.IsNullOrEmpty(pUrl)) ev["backdropUrl"] = pUrl;
+                        }
                     }
                 }
             }
@@ -12274,6 +12630,9 @@ namespace LootStreamHost
         [STAThread]
         public static void Main(string[] args)
         {
+            ServicePointManager.DefaultConnectionLimit = 24;
+            ServicePointManager.Expect100Continue = false;
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (!SelfInstaller.HandleInstallerArgsOrPrompt(args))

@@ -704,6 +704,7 @@ class LinuxHostStore:
         self.duration_cache: Dict[str, int] = {}
         self.metadata_cache: Dict[str, Optional[dict]] = {}
         self.season_episodes_cache: Dict[str, Dict[int, dict]] = {}
+        self._season_fetch_locks: Dict[str, threading.Lock] = {}
         self.metadata_by_id: Dict[str, dict] = {}
         self._enrich_thread: Optional[threading.Thread] = None
         self.quick_code: str = f"{secrets.randbelow(1000000):06d}"
@@ -1142,12 +1143,161 @@ class LinuxHostStore:
             launch_rom = tmp_rom
 
         try:
-            cmd = list(setup["exeCommand"]) + ["-L", chosen_core, launch_rom]
+            cache_dir = self.get_game_cache_dir()
+            append_cfg = os.path.join(cache_dir, "retroarch_autosave.cfg")
+            with open(append_cfg, "w", encoding="utf-8") as cf:
+                cf.write(
+                    'savestate_auto_save = "true"\n'
+                    'savestate_auto_load = "true"\n'
+                    f'savestate_directory = "{cache_dir}"\n'
+                    f'savefile_directory = "{cache_dir}"\n'
+                )
+            cmd = list(setup["exeCommand"]) + ["-L", chosen_core, "--appendconfig", append_cfg, launch_rom]
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            self.log_event(f"Launched RetroArch ({chosen_name}): {entry.get('title') or os.path.basename(file_path)}")
+            self.log_event(f"Launched RetroArch ({chosen_name}): {entry.get('title') or os.path.basename(file_path)} (auto-save cached)")
             return True, f"Launched {entry.get('title')} via {chosen_name}"
         except Exception as exc:
             return False, f"Failed to launch RetroArch: {exc}"
+
+    def get_game_cache_dir(self) -> str:
+        cache_root = os.environ.get("XDG_CACHE_HOME", "").strip() or os.path.expanduser("~/.cache")
+        cache_dir = os.path.abspath(os.path.join(cache_root, "lootstream-host", "game-saves"))
+        os.makedirs(cache_dir, exist_ok=True)
+        _enforce_owner_only(cache_dir, is_dir=True)
+        return cache_dir
+
+    def _sanitize_game_cache_key(self, item_id: str) -> str:
+        cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (item_id or "").strip()).strip("_")
+        return (cleaned[:80] if cleaned else "game")
+
+    def load_game_autosave(self, item_id: str) -> dict:
+        result: dict = {"ok": True, "itemId": item_id, "exists": False}
+        try:
+            cache_dir = self.get_game_cache_dir()
+            key = self._sanitize_game_cache_key(item_id)
+            state_path = os.path.join(cache_dir, f"{key}.state")
+            sram_path = os.path.join(cache_dir, f"{key}.srm")
+            meta_path = os.path.join(cache_dir, f"{key}.meta.json")
+
+            state_b64 = ""
+            sram_b64 = ""
+            state_size = 0
+            sram_size = 0
+            if os.path.isfile(state_path):
+                with open(state_path, "rb") as sf:
+                    sb = sf.read()
+                if sb:
+                    state_size = len(sb)
+                    state_b64 = base64.b64encode(sb).decode("ascii")
+            if os.path.isfile(sram_path):
+                with open(sram_path, "rb") as rf:
+                    rb = rf.read()
+                if rb:
+                    sram_size = len(rb)
+                    sram_b64 = base64.b64encode(rb).decode("ascii")
+            if not state_b64 and not sram_b64:
+                return result
+
+            meta: dict = {}
+            if os.path.isfile(meta_path):
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as mf:
+                        meta = json.loads(mf.read()) or {}
+                except Exception:
+                    meta = {}
+
+            result.update(
+                {
+                    "exists": True,
+                    "title": str(meta.get("title") or ""),
+                    "system": str(meta.get("system") or ""),
+                    "coreId": str(meta.get("coreId") or ""),
+                    "updatedAt": int(meta.get("updatedAt") or 0),
+                    "stateSize": state_size,
+                    "sramSize": sram_size,
+                    "stateBase64": state_b64,
+                    "sramBase64": sram_b64,
+                }
+            )
+            return result
+        except Exception as exc:
+            self.log_event(f"Failed to read game auto-save cache: {exc}")
+            return result
+
+    def save_game_autosave(self, item_id: str, payload: dict) -> Tuple[bool, dict]:
+        max_bytes = 24 * 1024 * 1024
+        try:
+            state_b64 = str(payload.get("stateBase64") or "").strip()
+            sram_b64 = str(payload.get("sramBase64") or "").strip()
+            title = str(payload.get("title") or "").strip()
+            system_name = str(payload.get("system") or "").strip()
+            core_id = str(payload.get("coreId") or "").strip()
+
+            if not title:
+                with self.lock:
+                    entry = self.by_id.get(item_id)
+                if entry:
+                    title = str(entry.get("title") or "")
+                    if not system_name:
+                        system_name = str(entry.get("romSystem") or "")
+
+            state_bytes = b""
+            sram_bytes = b""
+            if state_b64:
+                state_bytes = base64.b64decode(state_b64)
+                if len(state_bytes) > max_bytes:
+                    return False, {"ok": False, "error": "Save state exceeds cache size limit."}
+            if sram_b64:
+                sram_bytes = base64.b64decode(sram_b64)
+                if len(sram_bytes) > max_bytes:
+                    return False, {"ok": False, "error": "SRAM exceeds cache size limit."}
+            if not state_bytes and not sram_bytes:
+                return False, {"ok": False, "error": "No save data provided."}
+
+            cache_dir = self.get_game_cache_dir()
+            key = self._sanitize_game_cache_key(item_id)
+            state_path = os.path.join(cache_dir, f"{key}.state")
+            sram_path = os.path.join(cache_dir, f"{key}.srm")
+            meta_path = os.path.join(cache_dir, f"{key}.meta.json")
+
+            if state_bytes:
+                with open(state_path, "wb") as sf:
+                    sf.write(state_bytes)
+                _enforce_owner_only(state_path, is_dir=False)
+            if sram_bytes:
+                with open(sram_path, "wb") as rf:
+                    rf.write(sram_bytes)
+                _enforce_owner_only(sram_path, is_dir=False)
+
+            now_ms = int(time.time() * 1000)
+            final_state_size = os.path.getsize(state_path) if os.path.isfile(state_path) else 0
+            final_sram_size = os.path.getsize(sram_path) if os.path.isfile(sram_path) else 0
+            meta = {
+                "itemId": item_id,
+                "title": title,
+                "system": system_name,
+                "coreId": core_id,
+                "updatedAt": now_ms,
+                "hasState": final_state_size > 0,
+                "hasSram": final_sram_size > 0,
+                "stateSize": final_state_size,
+                "sramSize": final_sram_size,
+            }
+            with open(meta_path, "w", encoding="utf-8") as mf:
+                json.dump(meta, mf)
+            _enforce_owner_only(meta_path, is_dir=False)
+
+            self.log_event(f"Auto-saved game cache for {title or item_id}")
+            return True, {
+                "ok": True,
+                "itemId": item_id,
+                "updatedAt": now_ms,
+                "stateSize": final_state_size,
+                "sramSize": final_sram_size,
+                "cacheDir": cache_dir,
+            }
+        except Exception as exc:
+            return False, {"ok": False, "error": str(exc)}
 
     def refresh_quick_code(self) -> str:
         with self.lock:
@@ -1300,8 +1450,8 @@ class LinuxHostStore:
             return ""
         if u.lower().startswith("http://"):
             u = "https://" + u[7:]
-        target_w = "UX380" if data_saver else "UX720"
-        return re.sub(r"\._V1_[^.]*(\.\w+)$", f"._V1_{target_w}_\\1", u)
+        target_w = "UX320" if data_saver else "UX480"
+        return re.sub(r"\._V1_[^/]*?(\.\w+)$", f"._V1_{target_w}_\\1", u)
 
     @staticmethod
     def _imdb_qid_to_media_type(qid: str) -> Optional[str]:
@@ -1478,13 +1628,29 @@ class LinuxHostStore:
                     return found
         return None
 
+    def _get_season_lock(self, key: str) -> threading.Lock:
+        with self.lock:
+            lk = self._season_fetch_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._season_fetch_locks[key] = lk
+            return lk
+
     def _fetch_tvmaze_season_episodes(self, series_imdb_id: str, season: int) -> Dict[int, dict]:
         out_map: Dict[int, dict] = {}
         try:
             iid = (series_imdb_id or "").strip()
             if not iid.startswith("tt"):
                 return out_map
-            show = _http_get_json_safe(f"https://api.tvmaze.com/lookup/shows?imdb={quote(iid)}")
+            tv_key = f"tvmaze:{iid.lower()}:s{int(season)}"
+            with self.lock:
+                if tv_key in self.season_episodes_cache:
+                    return self.season_episodes_cache[tv_key]
+            with self._get_season_lock(tv_key):
+                with self.lock:
+                    if tv_key in self.season_episodes_cache:
+                        return self.season_episodes_cache[tv_key]
+                show = _http_get_json_safe(f"https://api.tvmaze.com/lookup/shows?imdb={quote(iid)}")
             if not isinstance(show, dict) or not show.get("id"):
                 return out_map
             ep_list = _http_get_json_any_safe(f"https://api.tvmaze.com/shows/{quote(str(show['id']))}/episodes")
@@ -1518,6 +1684,9 @@ class LinuxHostStore:
                     "releaseYear": rel_yr,
                     "providerName": "TVmaze",
                 }
+                if out_map:
+                    with self.lock:
+                        self.season_episodes_cache[tv_key] = out_map
         except Exception:
             pass
         return out_map
@@ -1531,77 +1700,98 @@ class LinuxHostStore:
             if ckey in self.season_episodes_cache:
                 return self.season_episodes_cache[ckey]
 
-        ep_map: Dict[int, dict] = {}
-        html_text = _http_get_text_safe(f"https://www.imdb.com/title/{quote(iid)}/episodes/?season={int(season)}")
-        if html_text:
-            m_next = re.search(
-                r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
-                html_text,
-                re.DOTALL | re.IGNORECASE,
-            )
-            if m_next:
-                try:
-                    data = json.loads(m_next.group(1).strip())
-                    items = (
-                        data.get("props", {})
-                        .get("pageProps", {})
-                        .get("contentData", {})
-                        .get("section", {})
-                        .get("episodes", {})
-                        .get("items", [])
-                    )
-                    if not items:
-                        items = self._find_imdb_episodes_array(data) or []
-                    for item in items:
-                        if not isinstance(item, dict):
-                            continue
-                        raw_ep = item.get("episode")
-                        try:
-                            ep_num = int(str(raw_ep).strip())
-                        except Exception:
-                            continue
-                        agg_raw = item.get("aggregateRating")
-                        vote_raw = agg_raw.get("voteAverage") if isinstance(agg_raw, dict) else agg_raw
-                        try:
-                            vote_val = round(float(vote_raw), 1) if vote_raw is not None and float(vote_raw) > 0 else None
-                        except Exception:
-                            vote_val = None
-                        ep_imdb_id = str(item.get("id") or "").strip()
-                        img_obj = item.get("image") or item.get("primaryImage") or {}
-                        img_url = self._resize_imdb_image(
-                            str(img_obj.get("url") or "") if isinstance(img_obj, dict) else "",
-                            data_saver=False,
-                        )
-                        if not img_url and ep_imdb_id.startswith("tt"):
-                            ep_page = self._fetch_imdb_title_page_details(ep_imdb_id, data_saver=False)
-                            if ep_page and ep_page.get("posterUrl"):
-                                img_url = str(ep_page["posterUrl"]).strip()
-                        ep_map[ep_num] = {
-                            "title": str(item.get("titleText") or "").strip(),
-                            "overview": str(item.get("plot") or "").strip(),
-                            "backdropUrl": img_url,
-                            "imdbId": ep_imdb_id,
-                            "communityRating": vote_val,
-                            "releaseYear": item.get("releaseYear") if isinstance(item.get("releaseYear"), int) else (
-                                (item.get("releaseYear") or {}).get("year") if isinstance(item.get("releaseYear"), dict) else None
-                            ),
-                            "providerName": "IMDb",
-                        }
-                except Exception:
-                    pass
-
-        if not ep_map or any(not (v.get("backdropUrl") or "").strip() for v in ep_map.values()):
-            tv_map = self._fetch_tvmaze_season_episodes(iid, season)
-            for ep_num, tv_ep in tv_map.items():
-                if ep_num not in ep_map:
-                    ep_map[ep_num] = tv_ep
-                else:
-                    ep_map[ep_num] = self._merge_meta_fields(ep_map[ep_num], tv_ep) or ep_map[ep_num]
-
-        if ep_map:
+        with self._get_season_lock(ckey):
             with self.lock:
-                self.season_episodes_cache[ckey] = ep_map
-        return ep_map
+                if ckey in self.season_episodes_cache:
+                    return self.season_episodes_cache[ckey]
+
+            ep_map: Dict[int, dict] = {}
+            html_text = _http_get_text_safe(f"https://www.imdb.com/title/{quote(iid)}/episodes/?season={int(season)}")
+            if html_text:
+                m_next = re.search(
+                    r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
+                    html_text,
+                    re.DOTALL | re.IGNORECASE,
+                )
+                if m_next:
+                    try:
+                        data = json.loads(m_next.group(1).strip())
+                        items = (
+                            data.get("props", {})
+                            .get("pageProps", {})
+                            .get("contentData", {})
+                            .get("section", {})
+                            .get("episodes", {})
+                            .get("items", [])
+                        )
+                        if not items:
+                            items = self._find_imdb_episodes_array(data) or []
+                        for item in items:
+                            if not isinstance(item, dict):
+                                continue
+                            raw_ep = item.get("episode")
+                            try:
+                                ep_num = int(str(raw_ep).strip())
+                            except Exception:
+                                continue
+                            agg_raw = item.get("aggregateRating")
+                            vote_raw = agg_raw.get("voteAverage") if isinstance(agg_raw, dict) else agg_raw
+                            try:
+                                vote_val = round(float(vote_raw), 1) if vote_raw is not None and float(vote_raw) > 0 else None
+                            except Exception:
+                                vote_val = None
+                            ep_imdb_id = str(item.get("id") or "").strip()
+                            img_obj = item.get("image") or item.get("primaryImage") or {}
+                            img_url = self._resize_imdb_image(
+                                str(img_obj.get("url") or "") if isinstance(img_obj, dict) else "",
+                                data_saver=False,
+                            )
+                            ep_map[ep_num] = {
+                                "title": str(item.get("titleText") or "").strip(),
+                                "overview": str(item.get("plot") or "").strip(),
+                                "backdropUrl": img_url,
+                                "imdbId": ep_imdb_id,
+                                "communityRating": vote_val,
+                                "releaseYear": item.get("releaseYear") if isinstance(item.get("releaseYear"), int) else (
+                                    (item.get("releaseYear") or {}).get("year") if isinstance(item.get("releaseYear"), dict) else None
+                                ),
+                                "providerName": "IMDb",
+                            }
+                    except Exception:
+                        pass
+
+            if not ep_map or any(not (v.get("backdropUrl") or "").strip() for v in ep_map.values()):
+                tv_map = self._fetch_tvmaze_season_episodes(iid, season)
+                for ep_num, tv_ep in tv_map.items():
+                    if ep_num not in ep_map:
+                        ep_map[ep_num] = tv_ep
+                    else:
+                        ep_map[ep_num] = self._merge_meta_fields(ep_map[ep_num], tv_ep) or ep_map[ep_num]
+
+                missing_ep_ids = [
+                    (ep_num, str(v.get("imdbId") or "").strip())
+                    for ep_num, v in ep_map.items()
+                    if not (v.get("backdropUrl") or "").strip() and str(v.get("imdbId") or "").strip().startswith("tt")
+                ][:6]
+                if missing_ep_ids:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=4) as ex:
+                        futs = {
+                            ep_num: ex.submit(self._fetch_imdb_title_page_details, eid, False)
+                            for ep_num, eid in missing_ep_ids
+                        }
+                        for ep_num, fut in futs.items():
+                            try:
+                                ep_page = fut.result(timeout=8)
+                                if ep_page and ep_page.get("posterUrl"):
+                                    ep_map[ep_num]["backdropUrl"] = str(ep_page["posterUrl"]).strip()
+                            except Exception:
+                                pass
+
+            if ep_map:
+                with self.lock:
+                    self.season_episodes_cache[ckey] = ep_map
+            return ep_map
 
     def _fetch_tmdb_episode_details(
         self,
@@ -2834,6 +3024,18 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if path.startswith("/api/games/") and path.endswith("/autosave"):
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            raw_id = path[len("/api/games/") : -len("/autosave")].strip("/")
+            item_id = unquote(raw_id)
+            if not item_id:
+                self._send_json(400, {"ok": False, "error": "Missing game itemId"})
+                return
+            self._send_json(200, self.store.load_game_autosave(item_id))
+            return
+
         if path == "/api/metadata/lookup":
             if not self._is_local_loopback() and not self.store.is_valid_token(self.headers.get("Authorization")):
                 self._send_json(401, {"error": "Unauthorized"})
@@ -3068,6 +3270,20 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         prog["playCount"] = int(prog.get("playCount", 0)) + 1
                 self.store._save_state()
             self._send_json(200, {"ok": True})
+            return
+
+        if path.startswith("/api/games/") and path.endswith("/autosave"):
+            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            raw_id = path[len("/api/games/") : -len("/autosave")].strip("/")
+            item_id = unquote(raw_id)
+            if not item_id:
+                self._send_json(400, {"ok": False, "error": "Missing game itemId"})
+                return
+            payload = self._read_json_body()
+            ok, result = self.store.save_game_autosave(item_id, payload)
+            self._send_json(200 if ok else 400, result)
             return
 
         if path.startswith("/api/host/") and not self._is_local_loopback():

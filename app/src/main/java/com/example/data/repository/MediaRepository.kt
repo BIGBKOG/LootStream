@@ -595,7 +595,7 @@ class MediaRepository(private val context: Context) {
             )
         }
 
-        val semaphore = Semaphore(3)
+        val semaphore = Semaphore(8)
         val updates = coroutineScope {
             candidates.map { item ->
                 async(Dispatchers.IO) {

@@ -117,6 +117,7 @@ fun MediaDetailDialog(
                 } else {
                     item.backdropUrl.ifBlank { item.posterUrl }
                 }
+                val heroModel = rememberOptimizedImageRequest(episodePictureUrl, widthPx = 720, heightPx = 440)
                 // Hero Backdrop
                 Box(
                     modifier = Modifier
@@ -124,9 +125,9 @@ fun MediaDetailDialog(
                         .height(210.dp)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    if (episodePictureUrl.isNotBlank()) {
+                    if (heroModel != null) {
                         AsyncImage(
-                            model = episodePictureUrl,
+                            model = heroModel,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -205,12 +206,17 @@ fun MediaDetailDialog(
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                     // Poster Thumbnail + Title / Year / Rating / Director header row
                     val cardThumbUrl = if (isEpisode) episodePictureUrl else item.posterUrl
+                    val cardThumbModel = rememberOptimizedImageRequest(
+                        url = cardThumbUrl,
+                        widthPx = if (isEpisode) 480 else 320,
+                        heightPx = if (isEpisode) 300 else 460
+                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.Top,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (cardThumbUrl.isNotBlank()) {
+                        if (cardThumbModel != null) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
@@ -221,7 +227,7 @@ fun MediaDetailDialog(
                                     .testTag("detail_poster_image")
                             ) {
                                 AsyncImage(
-                                    model = cardThumbUrl,
+                                    model = cardThumbModel,
                                     contentDescription = if (isEpisode) "${item.title} episode image" else "${item.title} poster",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

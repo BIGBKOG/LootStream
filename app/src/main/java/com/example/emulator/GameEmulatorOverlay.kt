@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,8 +66,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
+import com.example.data.remote.LootStreamHostClient
 import com.example.preferences.AppPreferences
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun GameEmulatorOverlay(
@@ -78,7 +83,7 @@ fun GameEmulatorOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    BackHandler { onClose() }
+    val coroutineScope = rememberCoroutineScope()
 
     var loadedRom by remember(item.id) { mutableStateOf<LoadedRomData?>(null) }
     var loadError by remember(item.id) { mutableStateOf<String?>(null) }
@@ -108,6 +113,9 @@ fun GameEmulatorOverlay(
     var occupiedSlots by remember(item.id) { mutableStateOf<Set<Int>>(emptySet()) }
     var hasSramFile by remember(item.id) { mutableStateOf(false) }
     var initialSramBase64 by remember(item.id) { mutableStateOf("") }
+    var initialAutoSaveStateBase64 by remember(item.id) { mutableStateOf("") }
+    var isAutoSavingOnExit by remember(item.id) { mutableStateOf(false) }
+    var pendingExitDeferred by remember { mutableStateOf<CompletableDeferred<Pair<ByteArray?, ByteArray?>>?>(null) }
     var cheats by remember(item.id) { mutableStateOf(EmulatorSaveStore.loadCheats(context, item.id)) }
     var isFastForwardActive by remember(item.id) { mutableStateOf(false) }
     var isRewindActive by remember(item.id) { mutableStateOf(false) }
@@ -137,17 +145,33 @@ fun GameEmulatorOverlay(
         loadedRom = null
         loadError = null
         isCoreReady = false
+        initialAutoSaveStateBase64 = ""
         val res = RomStreamLoader.loadRomForPlay(context, item, server)
         res.onSuccess { rom ->
-            loadedRom = rom
+            val remoteId = item.remoteItemId ?: item.id
+            val hostAuto = if (server != null) {
+                withTimeoutOrNull(2200L) {
+                    LootStreamHostClient.fetchGameAutoSave(context, server, remoteId)
+                }
+            } else null
+
             occupiedSlots = EmulatorSaveStore.getOccupiedSlots(context, item.id, rom.system)
-            val sramBytes = EmulatorSaveStore.loadSramBytes(context, item.id, rom.system)
-            hasSramFile = sramBytes != null && sramBytes.isNotEmpty()
-            initialSramBase64 = if (sramBytes != null && sramBytes.isNotEmpty()) {
-                Base64.encodeToString(sramBytes, Base64.NO_WRAP)
-            } else {
-                ""
+            val localSram = EmulatorSaveStore.loadSramBytes(context, item.id, rom.system)
+            val sramB64 = when {
+                !hostAuto?.sramBase64.isNullOrBlank() -> hostAuto!!.sramBase64
+                localSram != null && localSram.isNotEmpty() -> Base64.encodeToString(localSram, Base64.NO_WRAP)
+                else -> ""
             }
+            hasSramFile = sramB64.isNotEmpty()
+            initialSramBase64 = sramB64
+
+            val localAutoState = EmulatorSaveStore.loadAutoSaveStateBytes(context, item.id, rom.system)
+            initialAutoSaveStateBase64 = when {
+                !hostAuto?.stateBase64.isNullOrBlank() -> hostAuto!!.stateBase64
+                localAutoState != null && localAutoState.isNotEmpty() -> Base64.encodeToString(localAutoState, Base64.NO_WRAP)
+                else -> ""
+            }
+            loadedRom = rom
         }.onFailure { err ->
             loadError = err.message ?: "Unable to stream ROM cartridge"
         }
@@ -157,6 +181,16 @@ fun GameEmulatorOverlay(
         if (toastBanner != null) {
             delay(2600L)
             toastBanner = null
+        }
+    }
+
+    LaunchedEffect(item.id, isCoreReady) {
+        if (!isCoreReady) return@LaunchedEffect
+        while (true) {
+            delay(30_000L)
+            if (!isAutoSavingOnExit) {
+                webViewRef?.evaluateJavascript("window.__lsCaptureAutoSave && window.__lsCaptureAutoSave(false);", null)
+            }
         }
     }
 
@@ -209,6 +243,52 @@ fun GameEmulatorOverlay(
 
     val isRetroArch = engineMode == EmulationEngineMode.RETROARCH
 
+    fun triggerExitWithAutoSave() {
+        if (isAutoSavingOnExit) return
+        val rom = activeRom
+        val wv = webViewRef
+        if (rom == null || !isCoreReady || wv == null) {
+            onClose()
+            return
+        }
+        isAutoSavingOnExit = true
+        coroutineScope.launch {
+            val deferred = CompletableDeferred<Pair<ByteArray?, ByteArray?>>()
+            pendingExitDeferred = deferred
+            wv.post {
+                wv.evaluateJavascript("window.__lsCaptureAutoSave && window.__lsCaptureAutoSave(true);", null)
+            }
+            val captured = withTimeoutOrNull(2200L) { deferred.await() }
+            pendingExitDeferred = null
+            if (captured != null) {
+                val (stateBytes, sramBytes) = captured
+                if (stateBytes != null && stateBytes.isNotEmpty()) {
+                    EmulatorSaveStore.saveAutoSaveStateBytes(context, item.id, rom.system, stateBytes)
+                }
+                if (sramBytes != null && sramBytes.isNotEmpty()) {
+                    EmulatorSaveStore.saveSramBytes(context, item.id, rom.system, sramBytes)
+                }
+                if (server != null && ((stateBytes != null && stateBytes.isNotEmpty()) || (sramBytes != null && sramBytes.isNotEmpty()))) {
+                    withTimeoutOrNull(3000L) {
+                        LootStreamHostClient.uploadGameAutoSave(
+                            context = context,
+                            server = server,
+                            remoteItemId = item.remoteItemId ?: item.id,
+                            title = item.title,
+                            system = rom.system.id,
+                            coreId = resolvedCore.id,
+                            stateBytes = stateBytes,
+                            sramBytes = sramBytes
+                        )
+                    }
+                }
+            }
+            onClose()
+        }
+    }
+
+    BackHandler { triggerExitWithAutoSave() }
+
     Surface(
         color = Color(0xFF050811),
         modifier = modifier
@@ -233,7 +313,7 @@ fun GameEmulatorOverlay(
                 hasSaveFile = occupiedSlots.contains(activeSlot),
                 isFastForwardActive = isFastForwardActive,
                 isRewindActive = isRewindActive,
-                onBack = onClose,
+                onBack = { triggerExitWithAutoSave() },
                 onToggleTouch = {
                     val next = !showTouchControls
                     showTouchControls = next
@@ -340,9 +420,15 @@ fun GameEmulatorOverlay(
                                     fastForwardRatio = fastForwardRatio,
                                     rewindEnabled = rewindEnabled,
                                     initialSramBase64 = initialSramBase64,
+                                    initialAutoSaveStateBase64 = initialAutoSaveStateBase64,
                                     initialCheats = cheats,
                                     onWebViewCreated = { webViewRef = it },
-                                    onCoreReady = { isCoreReady = true },
+                                    onCoreReady = { resumedAutoSave ->
+                                        isCoreReady = true
+                                        if (resumedAutoSave) {
+                                            toastBanner = "Resumed auto-save from host cache"
+                                        }
+                                    },
                                     onBootError = { msg -> toastBanner = msg },
                                     onSaveStateReceived = { slot, bytes ->
                                         val ok = EmulatorSaveStore.saveStateBytes(context, item.id, activeRom.system, bytes, slot)
@@ -352,6 +438,32 @@ fun GameEmulatorOverlay(
                                     onSramReceived = { bytes ->
                                         if (EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, bytes)) {
                                             hasSramFile = true
+                                        }
+                                    },
+                                    onAutoSaveCaptured = { isExit, stateBytes, sramBytes ->
+                                        if (isExit) {
+                                            pendingExitDeferred?.complete(stateBytes to sramBytes)
+                                        } else {
+                                            coroutineScope.launch {
+                                                if (stateBytes != null && stateBytes.isNotEmpty()) {
+                                                    EmulatorSaveStore.saveAutoSaveStateBytes(context, item.id, activeRom.system, stateBytes)
+                                                }
+                                                if (sramBytes != null && sramBytes.isNotEmpty()) {
+                                                    EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, sramBytes)
+                                                }
+                                                if (server != null && ((stateBytes != null && stateBytes.isNotEmpty()) || (sramBytes != null && sramBytes.isNotEmpty()))) {
+                                                    LootStreamHostClient.uploadGameAutoSave(
+                                                        context = context,
+                                                        server = server,
+                                                        remoteItemId = item.remoteItemId ?: item.id,
+                                                        title = item.title,
+                                                        system = activeRom.system.id,
+                                                        coreId = resolvedCore.id,
+                                                        stateBytes = stateBytes,
+                                                        sramBytes = sramBytes
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 )
@@ -442,7 +554,38 @@ fun GameEmulatorOverlay(
                     }
                 }
 
-                if (toastBanner != null) {
+                if (isAutoSavingOnExit) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xAA050811))
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xF00F172A),
+                            border = BorderStroke(1.dp, Color(0xAA00E5FF))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFF00E5FF),
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.4.dp
+                                )
+                                Text(
+                                    text = if (server != null) "Auto-saving to host cache..." else "Auto-saving progress...",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                } else if (toastBanner != null) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color(0xEE0F172A),

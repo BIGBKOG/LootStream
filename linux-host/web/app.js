@@ -30,6 +30,9 @@
     arcadeFfActive: false,
     arcadeRewindActive: false,
     arcadeMenuOpen: false,
+    arcadeStarted: false,
+    arcadeClosing: false,
+    arcadeAutoSaveTimer: null,
   };
 
   const viewEl = document.getElementById("view-container");
@@ -200,13 +203,44 @@
     return raw.replace(/\s+/g, " ").trim() || item.title || "";
   }
 
+  const _prefetchedImgSet = new Set();
+
+  function fastImgUrl(url, width = 480) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    if (!/^https?:\/\//i.test(raw)) return raw;
+    let out = raw;
+    if (/^http:\/\//i.test(out) && /(media-amazon\.com|imdb\.com|tmdb\.org|tvmaze\.com)/i.test(out)) {
+      out = "https://" + out.slice(7);
+    }
+    if (out.includes("media-amazon.com") || out.includes("._V1_")) {
+      return out.replace(/\._V1_[^/]*?(\.\w+)$/i, `._V1_UX${width}_$1`);
+    }
+    if (width <= 540) {
+      out = out.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)(original|w780|w1280)(\/.+)$/i, "$1w500$3");
+    }
+    return out;
+  }
+
+  function prefetchImageUrls(urls, width = 480) {
+    (urls || []).slice(0, 28).forEach((raw) => {
+      const u = fastImgUrl(raw, width);
+      if (!u || _prefetchedImgSet.has(u)) return;
+      _prefetchedImgSet.add(u);
+      const img = new Image();
+      img.decoding = "async";
+      img.src = u;
+    });
+  }
+
   function getEpisodeImageUrl(item, showPoster) {
     if (!item) return "";
     const sPoster = showPoster || item.seriesPosterUrl || "";
+    const sPosterNorm = fastImgUrl(sPoster, 480);
     const bd = (item.backdropUrl || "").trim();
-    if (bd && bd !== sPoster) return bd;
+    if (bd && bd !== sPoster && fastImgUrl(bd, 480) !== sPosterNorm) return fastImgUrl(bd, 480);
     const p = (item.posterUrl || "").trim();
-    if (p && /^https?:\/\//i.test(p) && p !== sPoster) return p;
+    if (p && /^https?:\/\//i.test(p) && p !== sPoster && fastImgUrl(p, 480) !== sPosterNorm) return fastImgUrl(p, 480);
     return "";
   }
 
@@ -794,9 +828,9 @@
       }
       const g = grouped.get(key);
       g.items.push(ep);
-      const sPoster = ep.seriesPosterUrl || ep.posterUrl || "";
+      const sPoster = fastImgUrl(ep.seriesPosterUrl || ep.posterUrl || "", 440);
       if (!g.posterUrl && sPoster) g.posterUrl = sPoster;
-      if (!g.backdropUrl && (ep.backdropUrl || ep.posterUrl)) g.backdropUrl = ep.backdropUrl || ep.posterUrl;
+      if (!g.backdropUrl && (ep.backdropUrl || ep.posterUrl)) g.backdropUrl = fastImgUrl(ep.backdropUrl || ep.posterUrl, 520);
       if (!g.overview && (ep.seriesOverview || (!isGenericOverview(ep.overview) ? ep.overview : ""))) {
         g.overview = ep.seriesOverview || ep.overview;
       }
@@ -874,7 +908,7 @@
       : 0;
     const imgSrc = item.mediaType === "EPISODE"
       ? getEpisodeImageUrl(item)
-      : (item.backdropUrl || item.posterUrl || "");
+      : fastImgUrl(item.backdropUrl || item.posterUrl || "", 480);
     const subParts = [
       item.mediaType === "EPISODE" && item.seasonNumber != null
         ? `S${String(item.seasonNumber).padStart(2, "0")}E${String(item.episodeNumber || 1).padStart(2, "0")}`
@@ -923,11 +957,11 @@
     card.dataset.mediaType = item.mediaType || "MOVIE";
     const cardImg = item.mediaType === "EPISODE"
       ? getEpisodeImageUrl(item)
-      : (item.posterUrl || "");
+      : fastImgUrl(item.posterUrl || "", 440);
     const isRom = !!detectRomSystem(item);
     card.innerHTML = `
       <div class="poster-frame">
-        ${cardImg ? `<img src="${escapeHtml(cardImg)}" alt="${escapeHtml(item.title)}" />` : posterFallbackHtml(item.title, kind)}
+        ${cardImg ? `<img decoding="async" src="${escapeHtml(cardImg)}" alt="${escapeHtml(item.title)}" />` : posterFallbackHtml(item.title, kind)}
         ${item.watchStatus === "WATCHED" ? `<span class="poster-watched-dot" title="Watched">${svgIcon("check", 13)}</span>` : ""}
         ${item.communityRating
           ? `<span class="poster-corner-pill star">${svgIcon("star", 10)} ${Number(item.communityRating).toFixed(1)}</span>`
@@ -987,7 +1021,7 @@
     card.dataset.mediaType = "SERIES";
     card.innerHTML = `
       <div class="poster-frame">
-        ${show.posterUrl ? `<img src="${escapeHtml(show.posterUrl)}" alt="${escapeHtml(show.title)}" />` : posterFallbackHtml(show.title, "tv")}
+        ${show.posterUrl ? `<img decoding="async" src="${escapeHtml(fastImgUrl(show.posterUrl, 440))}" alt="${escapeHtml(show.title)}" />` : posterFallbackHtml(show.title, "tv")}
         ${show.communityRating ? `<span class="poster-corner-pill star">${svgIcon("star", 10)} ${Number(show.communityRating).toFixed(1)}</span>` : ""}
         <span class="poster-season-pill">${seasonCount} ${seasonCount === 1 ? "Season" : "Seasons"}</span>
         <div class="poster-hover-scrim">
@@ -1345,6 +1379,7 @@
 
       const epListEl = document.createElement("div");
       epListEl.className = "episode-list";
+      prefetchImageUrls(seasonEps.map((ep) => getEpisodeImageUrl(ep, activeShow.posterUrl)), 480);
       seasonEps.forEach((ep, idx) => {
         const epNum = ep.episodeNumber != null ? ep.episodeNumber : idx + 1;
         const epThumb = getEpisodeImageUrl(ep, activeShow.posterUrl);
@@ -1355,7 +1390,7 @@
         row.className = "episode-row";
         row.innerHTML = `
           <div class="ep-thumb">
-            ${epThumb ? `<img src="${escapeHtml(epThumb)}" alt="${escapeHtml(ep.title)}" />` : svgIcon("tv", 22)}
+            ${epThumb ? `<img decoding="async" src="${escapeHtml(epThumb)}" alt="${escapeHtml(ep.title)}" />` : svgIcon("tv", 22)}
             <span class="ep-num-badge">E${String(epNum).padStart(2, "0")}</span>
             ${prog > 1 ? `<div class="card-progress-bar"><div class="card-progress-fill" style="width:${prog}%"></div></div>` : ""}
           </div>
@@ -2958,7 +2993,75 @@
     }
   }
 
-  function openArcadeEmulator(item, romSys, opts = {}) {
+  async function fetchHostGameAutoSave(itemId) {
+    if (!itemId) return null;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 1500) : null;
+    try {
+      const res = await fetch(`/api/games/${encodeURIComponent(itemId)}/autosave`, {
+        cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || !data.exists) return null;
+      return data;
+    } catch (_) {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function captureAndUploadHostAutoSave(item, romSys, coreId, silent) {
+    if (!item || !state.arcadeStarted) return false;
+    const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
+    if (!frame || !frame.contentWindow || typeof frame.contentWindow.__lsCaptureExitSave !== "function") {
+      return false;
+    }
+    let snap = null;
+    try {
+      snap = frame.contentWindow.__lsCaptureExitSave();
+    } catch (_) {
+      snap = null;
+    }
+    if (!snap || (!snap.stateBase64 && !snap.sramBase64)) {
+      return false;
+    }
+    if (snap.sramBase64) {
+      try { localStorage.setItem("lootstream_sram_" + item.id, snap.sramBase64); } catch (_) {}
+    }
+    if (snap.stateBase64) {
+      try { localStorage.setItem("lootstream_autosave_" + item.id, snap.stateBase64); } catch (_) {}
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 2500) : null;
+    try {
+      const res = await fetch(`/api/games/${encodeURIComponent(item.id)}/autosave`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: item.title || "",
+          system: romSys || "",
+          coreId: coreId || "",
+          stateBase64: snap.stateBase64 || "",
+          sramBase64: snap.sramBase64 || "",
+        }),
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (res.ok) {
+        if (!silent) showToast("Auto-saved progress to host computer cache");
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function openArcadeEmulator(item, romSys, opts = {}) {
     closeTheater();
     const prefs = loadRetroArchPrefs();
     const engineMode = opts.engineMode || prefs.engineMode || "retroarch";
@@ -2984,6 +3087,8 @@
     state.arcadeFfActive = false;
     state.arcadeRewindActive = false;
     state.arcadeMenuOpen = false;
+    state.arcadeStarted = false;
+    state.arcadeClosing = false;
     if (arcadeMuteBtn) arcadeMuteBtn.textContent = "Mute";
     if (arcadeFfBtn) arcadeFfBtn.classList.remove("toggle-active");
     if (arcadeRewindBtn) arcadeRewindBtn.classList.remove("toggle-active");
@@ -3030,10 +3135,13 @@
     }
 
     if (arcadeStatusText) {
-      arcadeStatusText.textContent = `Loading ${coreObj.name}...`;
+      arcadeStatusText.textContent = `Checking host cache & loading ${coreObj.name}...`;
     }
     updateArcadeBindsHint();
     if (arcadeModal) arcadeModal.classList.remove("hidden");
+
+    const hostSave = opts.skipAutoResume ? null : await fetchHostGameAutoSave(item.id);
+    if (state.activeGame !== item || state.arcadeClosing) return;
 
     const origin = window.location.origin;
     const romUrl = origin + item.streamUrl + (item.streamUrl.includes("?") ? "&" : "?") + "extract=rom";
@@ -3041,7 +3149,8 @@
     const controlsJson = JSON.stringify(toEjsDefaultControls(binds));
     const gameIdSafe = String(item.id || item.title || "game").replace(/[^a-zA-Z0-9_-]/g, "_");
     const cheatsArr = loadCheatsForItem(item.id).map((ch) => [ch.desc || "Cheat", ch.code || "", !!ch.enabled]);
-    const savedSram = localStorage.getItem("lootstream_sram_" + item.id) || "";
+    const savedSram = (hostSave && hostSave.sramBase64) || localStorage.getItem("lootstream_sram_" + item.id) || "";
+    const autoStateB64 = (hostSave && hostSave.stateBase64) || "";
     const shaderVal = engineMode === "retroarch" ? (prefs.shader || "") : "";
     const ffRatio = prefs.fastForwardRatio || "3.0";
     const rewindOn = engineMode === "retroarch" && !!prefs.rewindEnabled;
@@ -3067,6 +3176,46 @@
     var initialCheats = ${JSON.stringify(cheatsArr)};
     var initialShader = ${JSON.stringify(shaderVal)};
     var initialSram = ${JSON.stringify(savedSram)};
+    var initialAutoState = ${JSON.stringify(autoStateB64)};
+    var coreStarted = false;
+
+    function bytesToBase64(bytes) {
+      if (!bytes || !bytes.length) return "";
+      var chunk = 0x8000;
+      var parts = [];
+      for (var i = 0; i < bytes.length; i += chunk) {
+        parts.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length))));
+      }
+      return btoa(parts.join(""));
+    }
+
+    window.__lsCaptureExitSave = function() {
+      var emu = window.EJS_emulator;
+      if (!emu || !emu.gameManager || !coreStarted) return null;
+      var stateBase64 = "";
+      var sramBase64 = "";
+      try {
+        if (emu.gameManager.saveSaveFiles) emu.gameManager.saveSaveFiles();
+      } catch (_) {}
+      try {
+        if (emu.gameManager.getState) {
+          var st = emu.gameManager.getState();
+          if (st && st.length) stateBase64 = bytesToBase64(st);
+        }
+      } catch (_) {}
+      try {
+        if (emu.gameManager.FS && emu.gameManager.getSaveFilePath) {
+          var p = emu.gameManager.getSaveFilePath();
+          if (p) {
+            var sr = emu.gameManager.FS.readFile(p);
+            if (sr && sr.length) sramBase64 = bytesToBase64(sr);
+          }
+        }
+      } catch (_) {}
+      if (!stateBase64 && !sramBase64) return null;
+      return { stateBase64: stateBase64, sramBase64: sramBase64 };
+    };
+
     var filePaths = {
       "version.json": ${JSON.stringify(origin + "/emulator/version.json")},
       "extractzip.js": ${JSON.stringify(origin + "/emulator/compression/extractzip.js")},
@@ -3128,6 +3277,7 @@
       window.EJS_emulator = emu;
 
       emu.on("start", function() {
+        coreStarted = true;
         try {
           if (emu.toggleVirtualGamepad) emu.toggleVirtualGamepad(false);
           if (initialShader && emu.changeSettingOption) {
@@ -3143,6 +3293,17 @@
             emu.gameManager.FS.writeFile(emu.gameManager.getSaveFilePath(), arrS);
             emu.gameManager.loadSaveFiles();
           }
+          if (initialAutoState && emu.gameManager && emu.gameManager.loadState) {
+            setTimeout(function() {
+              try {
+                var rawSt = atob(initialAutoState);
+                var arrSt = new Uint8Array(rawSt.length);
+                for (var s = 0; s < rawSt.length; s++) arrSt[s] = rawSt.charCodeAt(s);
+                emu.gameManager.loadState(arrSt);
+                window.parent.postMessage({ type: "lootstream_autosave_resumed" }, "*");
+              } catch (_) {}
+            }, 180);
+          }
           window.parent.postMessage({ type: "lootstream_emu_started" }, "*");
         } catch (err) {
           window.parent.postMessage({ type: "lootstream_emu_started" }, "*");
@@ -3152,10 +3313,7 @@
       emu.on("saveSave", function(data) {
         try {
           if (!data || !data.save) return;
-          var bytes = data.save;
-          var bin = "";
-          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-          window.parent.postMessage({ type: "lootstream_sram_saved", data: btoa(bin) }, "*");
+          window.parent.postMessage({ type: "lootstream_sram_saved", data: bytesToBase64(data.save) }, "*");
         } catch (_) {}
       });
     } catch (bootErr) {
@@ -3175,9 +3333,7 @@
         } else if (msg.type === "lootstream_save_state" && emu.gameManager && emu.gameManager.getState) {
           if (emu.gameManager.saveSaveFiles) emu.gameManager.saveSaveFiles();
           var st = emu.gameManager.getState();
-          var bin = "";
-          for (var i = 0; i < st.length; i++) bin += String.fromCharCode(st[i]);
-          window.parent.postMessage({ type: "lootstream_state_saved", slot: msg.slot || 0, data: btoa(bin) }, "*");
+          window.parent.postMessage({ type: "lootstream_state_saved", slot: msg.slot || 0, data: bytesToBase64(st) }, "*");
         } else if (msg.type === "lootstream_load_state" && msg.data && emu.gameManager && emu.gameManager.loadState) {
           var raw = atob(msg.data);
           var arr = new Uint8Array(raw.length);
@@ -3231,30 +3387,70 @@
     clearInterval(state.arcadeGamepadTimer);
     pollConnectedGamepadsUI();
     state.arcadeGamepadTimer = setInterval(pollConnectedGamepadsUI, 900);
+
+    clearInterval(state.arcadeAutoSaveTimer);
+    state.arcadeAutoSaveTimer = setInterval(() => {
+      if (state.activeGame === item && state.arcadeStarted && !state.arcadeClosing) {
+        captureAndUploadHostAutoSave(item, romSys, activeCoreId, true);
+      }
+    }, 30000);
   }
 
-  function closeArcadeEmulator() {
+  async function closeArcadeEmulator() {
+    if (state.arcadeClosing) return;
+    state.arcadeClosing = true;
     clearInterval(state.arcadeGamepadTimer);
+    clearInterval(state.arcadeAutoSaveTimer);
+    state.arcadeAutoSaveTimer = null;
+
+    const active = state.activeGame;
+    const sys = state.arcadeSys;
+    const coreId = state.arcadeCoreId;
+    if (active && state.arcadeStarted) {
+      if (arcadeStatusText) arcadeStatusText.textContent = "Auto-saving progress to host computer cache...";
+      await Promise.race([
+        captureAndUploadHostAutoSave(active, sys, coreId, false),
+        new Promise((resolve) => setTimeout(resolve, 2600)),
+      ]);
+    }
+
+    state.arcadeStarted = false;
+    state.activeGame = null;
+    state.arcadeClosing = false;
     if (arcadeMount) arcadeMount.innerHTML = "";
     if (arcadeModal) arcadeModal.classList.add("hidden");
     closeCheatsModal();
-    state.activeGame = null;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && state.activeGame && state.arcadeStarted && !state.arcadeClosing) {
+      captureAndUploadHostAutoSave(state.activeGame, state.arcadeSys, state.arcadeCoreId, true);
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    if (state.activeGame && state.arcadeStarted && !state.arcadeClosing) {
+      captureAndUploadHostAutoSave(state.activeGame, state.arcadeSys, state.arcadeCoreId, true);
+    }
+  });
+
   window.addEventListener("message", (ev) => {
     const msg = ev && ev.data;
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "lootstream_emu_started") {
-      if (arcadeStatusText) arcadeStatusText.textContent = "Running 60 FPS · Libretro Core Active · Keyboard & Controller ready";
+      state.arcadeStarted = true;
+      if (arcadeStatusText) arcadeStatusText.textContent = "Running 60 FPS · Libretro Core Active · Host Auto-Save Ready";
       const frame = arcadeMount ? arcadeMount.querySelector("iframe") : null;
       if (frame) {
         try {
           frame.focus();
         } catch (_) {}
       }
+    } else if (msg.type === "lootstream_autosave_resumed") {
+      if (arcadeStatusText) arcadeStatusText.textContent = "Resumed from host cache · 60 FPS · Auto-Save Active";
+      showToast("Resumed auto-save from host cache");
     } else if (msg.type === "lootstream_state_saved" && msg.data && state.activeGame) {
       const slotNum = Number(msg.slot || 0);
       const slotKey = "lootstream_save_" + state.activeGame.id + "_s" + slotNum;

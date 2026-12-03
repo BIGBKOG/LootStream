@@ -183,6 +183,7 @@ class MediaMetadataEnricher(
     private val sessionCache = ConcurrentHashMap<String, EnrichedMetadata>()
     private val negativeCache = ConcurrentHashMap.newKeySet<String>()
     private val seasonEpisodesCache = ConcurrentHashMap<String, Map<Int, ImdbSeasonEpisodeInfo>>()
+    private val seasonFetchLocks = ConcurrentHashMap<String, Any>()
     private val titleJsonLdCache = ConcurrentHashMap<String, ImdbTitleJsonLd>()
 
     fun isEligibleForAutoEnrichment(item: MediaItem): Boolean {
@@ -390,18 +391,9 @@ class MediaMetadataEnricher(
                 if (epInfo.overview.isNotBlank()) finalOverview = epInfo.overview
                 if (epInfo.imageUrl.isNotBlank()) finalBackdrop = epInfo.imageUrl
                 if (epInfo.rating != null) finalRating = epInfo.rating
-
-                if (finalBackdrop.isBlank() && epInfo.imdbId.startsWith("tt", ignoreCase = true)) {
-                    val epPage = fetchImdbTitleJsonLd(epInfo.imdbId, dataSaverMode)
-                    if (epPage.posterUrl.isNotBlank() && epPage.posterUrl != seriesPoster) {
-                        finalBackdrop = epPage.posterUrl
-                    }
-                    if (finalOverview.isBlank() && epPage.overview.isNotBlank()) finalOverview = epPage.overview
-                    if (finalRating == null && epPage.rating != null) finalRating = epPage.rating
-                }
             }
 
-            if (finalBackdrop.isBlank()) {
+            if (finalBackdrop.isBlank() || finalTitle.isBlank()) {
                 val tvMazeMap = fetchTvmazeSeasonEpisodes(
                     seriesImdbId = candidate.id,
                     season = seasonNum,
@@ -409,13 +401,22 @@ class MediaMetadataEnricher(
                 )
                 val mazeEp = tvMazeMap[epNum]
                 if (mazeEp != null) {
-                    if (mazeEp.imageUrl.isNotBlank()) finalBackdrop = mazeEp.imageUrl
+                    if (finalBackdrop.isBlank() && mazeEp.imageUrl.isNotBlank()) finalBackdrop = mazeEp.imageUrl
                     if (finalTitle.isBlank() && mazeEp.title.isNotBlank()) finalTitle = mazeEp.title
                     if ((finalOverview.isBlank() || finalOverview == seriesOverview) && mazeEp.overview.isNotBlank()) {
                         finalOverview = mazeEp.overview
                     }
                     if (finalRating == null && mazeEp.rating != null) finalRating = mazeEp.rating
                 }
+            }
+
+            if (finalBackdrop.isBlank() && epInfo != null && epInfo.imdbId.startsWith("tt", ignoreCase = true)) {
+                val epPage = fetchImdbTitleJsonLd(epInfo.imdbId, dataSaverMode)
+                if (epPage.posterUrl.isNotBlank() && epPage.posterUrl != seriesPoster) {
+                    finalBackdrop = epPage.posterUrl
+                }
+                if (finalOverview.isBlank() && epPage.overview.isNotBlank()) finalOverview = epPage.overview
+                if (finalRating == null && epPage.rating != null) finalRating = epPage.rating
             }
         }
 
@@ -446,7 +447,7 @@ class MediaMetadataEnricher(
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val items = root.optJSONArray("d") ?: return null
 
-        val targetWidth = if (dataSaverMode) 420 else 720
+        val targetWidth = if (dataSaverMode) 320 else 480
         val queryWords = normalized.split(Regex("""\s+""")).filter { it.length > 1 }.toSet()
 
         var best: ImdbSuggestionCandidate? = null
@@ -533,7 +534,7 @@ class MediaMetadataEnricher(
         val obj = runCatching { JSONObject(ldMatch.groupValues[1]) }.getOrNull() ?: return ImdbTitleJsonLd()
 
         val overview = decodeHtmlEntities(obj.optString("description").trim())
-        val image = resizeImdbImage(obj.optString("image").trim(), if (dataSaverMode) 420 else 720)
+        val image = resizeImdbImage(obj.optString("image").trim(), if (dataSaverMode) 320 else 480)
         val rating = obj.optJSONObject("aggregateRating")?.optDouble("ratingValue")?.takeIf { !it.isNaN() && it > 0.0 }
 
         val genres = mutableListOf<String>()
@@ -572,22 +573,26 @@ class MediaMetadataEnricher(
         val seasonKey = "$imdbId:s$season"
         seasonEpisodesCache[seasonKey]?.let { return it }
 
-        val html = httpGetText("https://www.imdb.com/title/$imdbId/episodes/?season=$season") ?: return emptyMap()
-        val nextMatch = Regex("""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-            .find(html) ?: return emptyMap()
-        val root = runCatching { JSONObject(nextMatch.groupValues[1]) }.getOrNull() ?: return emptyMap()
+        val lockObj = seasonFetchLocks.computeIfAbsent(seasonKey) { Any() }
+        synchronized(lockObj) {
+            seasonEpisodesCache[seasonKey]?.let { return it }
 
-        val items = root.optJSONObject("props")
-            ?.optJSONObject("pageProps")
-            ?.optJSONObject("contentData")
-            ?.optJSONObject("section")
-            ?.optJSONObject("episodes")
-            ?.optJSONArray("items")
-            ?: findImdbEpisodesArray(root)
-            ?: return emptyMap()
+            val html = httpGetText("https://www.imdb.com/title/$imdbId/episodes/?season=$season") ?: return emptyMap()
+            val nextMatch = Regex("""<script[^>]*id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+                .find(html) ?: return emptyMap()
+            val root = runCatching { JSONObject(nextMatch.groupValues[1]) }.getOrNull() ?: return emptyMap()
 
-        val map = mutableMapOf<Int, ImdbSeasonEpisodeInfo>()
-        val targetWidth = if (dataSaverMode) 560 else 960
+            val items = root.optJSONObject("props")
+                ?.optJSONObject("pageProps")
+                ?.optJSONObject("contentData")
+                ?.optJSONObject("section")
+                ?.optJSONObject("episodes")
+                ?.optJSONArray("items")
+                ?: findImdbEpisodesArray(root)
+                ?: return emptyMap()
+
+            val map = mutableMapOf<Int, ImdbSeasonEpisodeInfo>()
+            val targetWidth = if (dataSaverMode) 360 else 520
         for (i in 0 until items.length()) {
             val ep = items.optJSONObject(i) ?: continue
             val epNum = ep.optInt("episode", -1).takeIf { it > 0 }
@@ -611,10 +616,11 @@ class MediaMetadataEnricher(
                 rating = epRating
             )
         }
-        if (map.isNotEmpty()) {
-            seasonEpisodesCache[seasonKey] = map
+            if (map.isNotEmpty()) {
+                seasonEpisodesCache[seasonKey] = map
+            }
+            return map
         }
-        return map
     }
 
     private fun findImdbEpisodesArray(node: Any?): JSONArray? {
@@ -651,6 +657,10 @@ class MediaMetadataEnricher(
         val seasonKey = "tvmaze:${seriesImdbId.lowercase(Locale.US)}:s$season"
         seasonEpisodesCache[seasonKey]?.let { return it }
 
+        val lockObj = seasonFetchLocks.computeIfAbsent(seasonKey) { Any() }
+        synchronized(lockObj) {
+            seasonEpisodesCache[seasonKey]?.let { return it }
+
         val urls = buildList {
             if (seriesImdbId.startsWith("tt", ignoreCase = true)) {
                 add("https://api.tvmaze.com/lookup/shows?imdb=${URLEncoder.encode(seriesImdbId, "UTF-8")}&embed=episodes")
@@ -682,12 +692,13 @@ class MediaMetadataEnricher(
                     rating = rating
                 )
             }
-            if (map.isNotEmpty()) {
-                seasonEpisodesCache[seasonKey] = map
-                return map
+                if (map.isNotEmpty()) {
+                    seasonEpisodesCache[seasonKey] = map
+                    return map
+                }
             }
+            return emptyMap()
         }
-        return emptyMap()
     }
 
     private fun extractPersonNames(raw: Any?): List<String> {
@@ -712,8 +723,12 @@ class MediaMetadataEnricher(
     }
 
     private fun resizeImdbImage(url: String, width: Int): String {
-        if (url.isBlank()) return ""
-        return url.replace(Regex("""_V1_[^.]*\."""), "_V1_UX${width}_.")
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return ""
+        val https = if (trimmed.startsWith("http://", ignoreCase = true)) {
+            "https://${trimmed.substring(7)}"
+        } else trimmed
+        return https.replace(Regex("""\._V1_[^/]*?(\.\w+)$"""), "._V1_UX${width}_$1")
     }
 
     private fun decodeHtmlEntities(text: String): String {
