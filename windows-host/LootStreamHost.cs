@@ -99,6 +99,7 @@ namespace LootStreamHost
         public string RetroArchPath { get; set; }
         public string RetroArchCoresDir { get; set; }
         public bool? PreferNativeRetroArch { get; set; }
+        public bool? RemoteAccessTailscaleEnabled { get; set; }
 
         public HostState()
         {
@@ -127,6 +128,7 @@ namespace LootStreamHost
             RetroArchPath = "";
             RetroArchCoresDir = "";
             PreferNativeRetroArch = false;
+            RemoteAccessTailscaleEnabled = false;
         }
     }
 
@@ -3252,6 +3254,15 @@ namespace LootStreamHost
         private TextBox _txtRetroArchCoresDir;
         private CheckBox _chkPreferNativeRetroArch;
         private Label _lblRetroArchStatus;
+        private CheckBox _chkRemoteAccessTailscale;
+        private Label _lblTailscaleStatus;
+        private Label _lblFoldersTailscaleUrl;
+        private LinkLabel _lnkTailscaleDownload;
+        private volatile bool _tailscaleChecking;
+        private bool _tailscaleInstalled = true;
+        private bool _tailscaleLoggedIn = false;
+        private string _tailscaleIpv4 = "";
+        private string _tailscaleStatusMessage = "Remote access off";
         private volatile bool _httpsActive;
         private bool _autoWebFallbackTriggeredForCurrent;
         private ListBox _lstFolders;
@@ -3262,6 +3273,7 @@ namespace LootStreamHost
         private PictureBox _picHomeQr;
         private Label _lblHomeQuickCode;
         private Label _lblHomeLanUrl;
+        private Label _lblHomeTailscaleUrl;
 
         // Library Grid Container
         private Panel _libraryPage;
@@ -3386,6 +3398,10 @@ namespace LootStreamHost
             StartServer();
             SwitchTab(AppTab.Home);
             RefreshProfileUi();
+            if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
+            {
+                RefreshTailscaleStatusAsync(false, false);
+            }
             TriggerBackgroundUpdateCheck(false, 2000);
             if (!_state.ProfileSetupCompleted)
             {
@@ -4170,16 +4186,34 @@ namespace LootStreamHost
         private string GetQuickPairUri()
         {
             string lanUrl = GetLanUrl();
+            List<string> lanIps = GetAllLocalIpv4Addresses();
+            string localIp = lanIps.Count > 0 ? lanIps[0] : "127.0.0.1";
             string code;
             string name;
+            int port;
+            bool tsEnabled;
+            string tsIp;
             lock (_syncLock)
             {
                 code = _quickCode;
                 name = _state.ServerName;
+                port = _state.Port;
+                tsEnabled = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                tsIp = _tailscaleIpv4 ?? "";
             }
-            return "lootstream://pair?url=" + Uri.EscapeDataString(lanUrl) +
-                   "&code=" + Uri.EscapeDataString(code) +
-                   "&name=" + Uri.EscapeDataString(name);
+            Dictionary<string, object> qrPayload = new Dictionary<string, object>();
+            qrPayload["url"] = lanUrl;
+            qrPayload["localIp"] = localIp;
+            qrPayload["port"] = port;
+            qrPayload["code"] = code;
+            qrPayload["name"] = name;
+            if (tsEnabled && !string.IsNullOrEmpty(tsIp))
+            {
+                qrPayload["tailscaleIp"] = tsIp;
+                qrPayload["remoteIp"] = tsIp;
+                qrPayload["remoteUrl"] = GetActiveScheme() + "://" + tsIp + ":" + port;
+            }
+            return _json.Serialize(qrPayload);
         }
 
         private void RefreshQuickCode()
@@ -4189,19 +4223,65 @@ namespace LootStreamHost
             {
                 _quickCode = next;
             }
+            UpdateQrAndAddressLabels();
+            AppendLog("Generated new 6-digit Easy Login code: " + next);
+        }
+
+        private void UpdateQrAndAddressLabels()
+        {
+            string formatted = FormatSixDigitCode(_quickCode);
+            string lanUrl = GetLanUrl();
+            string tsUrl = GetTailscaleUrl();
+            bool tsEnabled;
+            string tsIp;
+            bool tsInstalled;
+            string tsStatusMsg;
+            lock (_syncLock)
+            {
+                tsEnabled = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                tsIp = _tailscaleIpv4 ?? "";
+                tsInstalled = _tailscaleInstalled;
+                tsStatusMsg = _tailscaleStatusMessage ?? "";
+            }
+
             RunOnUi(delegate
             {
-                string formatted = FormatSixDigitCode(next);
                 if (_lblQuickCode != null) _lblQuickCode.Text = "Code: " + formatted;
                 if (_lblSidebarQuickCode != null) _lblSidebarQuickCode.Text = "Easy Code: " + formatted;
+                if (_lblLanUrl != null) _lblLanUrl.Text = "LAN: " + lanUrl;
+                if (_lblFoldersTailscaleUrl != null)
+                {
+                    _lblFoldersTailscaleUrl.Text = tsEnabled && !string.IsNullOrEmpty(tsIp)
+                        ? ("Tailscale: " + tsIp + " (" + tsUrl + ")")
+                        : (tsEnabled ? ("Tailscale: " + tsStatusMsg) : "Remote Access (Tailscale): Off");
+                    _lblFoldersTailscaleUrl.ForeColor = (tsEnabled && !string.IsNullOrEmpty(tsIp)) ? _cyan : _textSecondary;
+                }
                 if (_lblHomeQuickCode != null) _lblHomeQuickCode.Text = formatted;
+                if (_lblHomeLanUrl != null) _lblHomeLanUrl.Text = "LAN: " + lanUrl;
+                if (_lblHomeTailscaleUrl != null)
+                {
+                    if (tsEnabled && !string.IsNullOrEmpty(tsIp))
+                    {
+                        _lblHomeTailscaleUrl.Text = "Tailscale: " + tsIp;
+                        _lblHomeTailscaleUrl.ForeColor = _green;
+                    }
+                    else if (tsEnabled)
+                    {
+                        _lblHomeTailscaleUrl.Text = tsInstalled ? "Tailscale: Connecting..." : "Tailscale: Not Installed";
+                        _lblHomeTailscaleUrl.ForeColor = _gold;
+                    }
+                    else
+                    {
+                        _lblHomeTailscaleUrl.Text = "Tailscale: Off";
+                        _lblHomeTailscaleUrl.ForeColor = _textSecondary;
+                    }
+                }
                 if (_picHomeQr != null)
                 {
                     if (_picHomeQr.Image != null) _picHomeQr.Image.Dispose();
                     _picHomeQr.Image = QrEncoder.RenderBitmap(GetQuickPairUri(), 4);
                 }
             });
-            AppendLog("Generated new 6-digit Easy Login code: " + next);
         }
 
         private void InitializeDesktopAppUi()
@@ -5155,7 +5235,7 @@ namespace LootStreamHost
 
             RoundedPanel pairStrip = new RoundedPanel();
             pairStrip.Location = new Point(18, 54);
-            pairStrip.Size = new Size(918, 68);
+            pairStrip.Size = new Size(918, 86);
             pairStrip.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             pairStrip.BackColor = _surface;
             pairStrip.CornerRadius = 14;
@@ -5166,26 +5246,36 @@ namespace LootStreamHost
             _lblQuickCode.Font = new Font("Consolas", 13.5f, FontStyle.Bold);
             _lblQuickCode.ForeColor = _cyan;
             _lblQuickCode.BackColor = Color.Transparent;
-            _lblQuickCode.Location = new Point(18, 20);
+            _lblQuickCode.Location = new Point(18, 16);
             _lblQuickCode.Size = new Size(170, 28);
 
             _lblLanUrl = new Label();
-            _lblLanUrl.Text = GetLanUrl();
-            _lblLanUrl.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
+            _lblLanUrl.Text = "LAN: " + GetLanUrl();
+            _lblLanUrl.Font = new Font("Consolas", 10f, FontStyle.Bold);
             _lblLanUrl.ForeColor = _green;
             _lblLanUrl.BackColor = Color.Transparent;
-            _lblLanUrl.Location = new Point(196, 22);
-            _lblLanUrl.Size = new Size(270, 24);
+            _lblLanUrl.Location = new Point(196, 16);
+            _lblLanUrl.Size = new Size(274, 22);
+
+            _lblFoldersTailscaleUrl = new Label();
+            _lblFoldersTailscaleUrl.Text = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
+                ? ("Tailscale: " + (!string.IsNullOrEmpty(_tailscaleIpv4) ? _tailscaleIpv4 : _tailscaleStatusMessage))
+                : "Remote Access (Tailscale): Off";
+            _lblFoldersTailscaleUrl.Font = new Font("Consolas", 9.2f, FontStyle.Bold);
+            _lblFoldersTailscaleUrl.ForeColor = !string.IsNullOrEmpty(_tailscaleIpv4) ? _cyan : _textSecondary;
+            _lblFoldersTailscaleUrl.BackColor = Color.Transparent;
+            _lblFoldersTailscaleUrl.Location = new Point(196, 44);
+            _lblFoldersTailscaleUrl.Size = new Size(340, 22);
 
             Button btnNewCode = CreatePillButton("New Code", _surfaceAlt, _cyan, 102, 34, 17, _border);
-            btnNewCode.Location = new Point(476, 17);
+            btnNewCode.Location = new Point(476, 12);
             btnNewCode.Click += delegate { RefreshQuickCode(); };
 
             CyberPillButton btnShowQr = CreatePillButton("Show QR Code", _green, _bg, 134, 34, 17, _cyan);
             btnShowQr.GradientStartColor = _green;
             btnShowQr.GradientEndColor = _cyan;
             btnShowQr.LeftGlyph = "qr";
-            btnShowQr.Location = new Point(588, 17);
+            btnShowQr.Location = new Point(588, 12);
             btnShowQr.Click += delegate { ShowQrLoginDialog(); };
 
             _lblMediaCount = new Label();
@@ -5194,20 +5284,21 @@ namespace LootStreamHost
             _lblMediaCount.ForeColor = _purple;
             _lblMediaCount.BackColor = Color.Transparent;
             _lblMediaCount.TextAlign = ContentAlignment.MiddleRight;
-            _lblMediaCount.Location = new Point(756, 21);
+            _lblMediaCount.Location = new Point(756, 18);
             _lblMediaCount.Size = new Size(144, 24);
             _lblMediaCount.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
             pairStrip.Controls.Add(_lblQuickCode);
             pairStrip.Controls.Add(_lblLanUrl);
+            pairStrip.Controls.Add(_lblFoldersTailscaleUrl);
             pairStrip.Controls.Add(btnNewCode);
             pairStrip.Controls.Add(btnShowQr);
             pairStrip.Controls.Add(_lblMediaCount);
 
             // Shared Folders + Paired Devices split
             RoundedPanel foldersCard = new RoundedPanel();
-            foldersCard.Location = new Point(18, 134);
-            foldersCard.Size = new Size(582, 240);
+            foldersCard.Location = new Point(18, 152);
+            foldersCard.Size = new Size(582, 232);
             foldersCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             foldersCard.BackColor = _surface;
             foldersCard.CornerRadius = 14;
@@ -5219,7 +5310,7 @@ namespace LootStreamHost
 
             _lstFolders = new ListBox();
             _lstFolders.Location = new Point(18, 40);
-            _lstFolders.Size = new Size(414, 182);
+            _lstFolders.Size = new Size(414, 174);
             _lstFolders.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             _lstFolders.BackColor = _surfaceAlt;
             _lstFolders.ForeColor = _textPrimary;
@@ -5249,8 +5340,8 @@ namespace LootStreamHost
             foldersCard.Controls.Add(btnRescan);
 
             RoundedPanel pairedCard = new RoundedPanel();
-            pairedCard.Location = new Point(612, 134);
-            pairedCard.Size = new Size(324, 240);
+            pairedCard.Location = new Point(612, 152);
+            pairedCard.Size = new Size(324, 232);
             pairedCard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             pairedCard.BackColor = _surface;
             pairedCard.CornerRadius = 14;
@@ -5262,7 +5353,7 @@ namespace LootStreamHost
 
             _lstPairedDevices = new ListBox();
             _lstPairedDevices.Location = new Point(16, 40);
-            _lstPairedDevices.Size = new Size(292, 182);
+            _lstPairedDevices.Size = new Size(292, 174);
             _lstPairedDevices.BackColor = _surfaceAlt;
             _lstPairedDevices.ForeColor = _textPrimary;
             _lstPairedDevices.BorderStyle = BorderStyle.FixedSingle;
@@ -5272,12 +5363,12 @@ namespace LootStreamHost
             pairedCard.Controls.Add(lblPaired);
             pairedCard.Controls.Add(_lstPairedDevices);
 
-            Label lblLog = MakeLabel("Server, Playback & Metadata Activity Log", 18, 388, _textSecondary);
+            Label lblLog = MakeLabel("Server, Playback & Metadata Activity Log", 18, 396, _textSecondary);
             lblLog.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             lblLog.BackColor = Color.Transparent;
             _txtLog = new TextBox();
-            _txtLog.Location = new Point(18, 412);
-            _txtLog.Size = new Size(918, 218);
+            _txtLog.Location = new Point(18, 420);
+            _txtLog.Size = new Size(918, 210);
             _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
@@ -5388,10 +5479,10 @@ namespace LootStreamHost
             httpsCard.Controls.Add(btnGenHttpsCert);
             httpsCard.Controls.Add(btnApplyHttpsRestart);
 
-            // Card 2: Server, Port, PIN & Discovery
+            // Card 2: Server, Port, PIN, Discovery & Remote Access (Tailscale)
             RoundedPanel cfgCard = new RoundedPanel();
             cfgCard.Location = new Point(18, 178);
-            cfgCard.Size = new Size(918, 140);
+            cfgCard.Size = new Size(918, 216);
             cfgCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             cfgCard.BackColor = _surface;
             cfgCard.CornerRadius = 14;
@@ -5451,7 +5542,7 @@ namespace LootStreamHost
             _chkUdpDiscovery.Checked = (!_state.UdpDiscoveryEnabled.HasValue || _state.UdpDiscoveryEnabled.Value);
             _chkUdpDiscovery.ForeColor = _textPrimary;
             _chkUdpDiscovery.BackColor = Color.Transparent;
-            _chkUdpDiscovery.Location = new Point(18, 90);
+            _chkUdpDiscovery.Location = new Point(18, 86);
             _chkUdpDiscovery.Size = new Size(370, 24);
             _chkUdpDiscovery.CheckedChanged += delegate
             {
@@ -5463,7 +5554,7 @@ namespace LootStreamHost
             };
 
             CyberPillButton btnFirewall = CreatePillButton("Configure Windows Firewall && URLACL", _surfaceAlt, _sky, 254, 32, 16, _border);
-            btnFirewall.Location = new Point(402, 86);
+            btnFirewall.Location = new Point(402, 82);
             btnFirewall.Click += delegate
             {
                 int targetPort = _state.Port;
@@ -5475,6 +5566,71 @@ namespace LootStreamHost
                 SelfInstaller.TryAddFirewallRule(targetPort);
                 AppendLog("Requested Windows Firewall & URLACL configuration for TCP " + targetPort + " / UDP 8766.");
             };
+
+            _chkRemoteAccessTailscale = new CheckBox();
+            _chkRemoteAccessTailscale.Text = "Remote Access (Tailscale) — detect 100.x.y.z IP & include in QR login";
+            _chkRemoteAccessTailscale.Checked = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+            _chkRemoteAccessTailscale.ForeColor = _cyan;
+            _chkRemoteAccessTailscale.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _chkRemoteAccessTailscale.BackColor = Color.Transparent;
+            _chkRemoteAccessTailscale.Location = new Point(18, 126);
+            _chkRemoteAccessTailscale.Size = new Size(490, 24);
+            _chkRemoteAccessTailscale.CheckedChanged += delegate
+            {
+                bool enabled = _chkRemoteAccessTailscale.Checked;
+                lock (_syncLock)
+                {
+                    _state.RemoteAccessTailscaleEnabled = enabled;
+                    SaveState();
+                }
+                if (enabled)
+                {
+                    RefreshTailscaleStatusAsync(true, true);
+                }
+                else
+                {
+                    lock (_syncLock)
+                    {
+                        _tailscaleStatusMessage = "Remote access off";
+                    }
+                    UpdateQrAndAddressLabels();
+                    RefreshSettingsUi();
+                }
+            };
+
+            CyberPillButton btnTailscaleRefresh = CreatePillButton("Check / Sign In Tailscale", _surfaceAlt, _green, 186, 30, 15, _border);
+            btnTailscaleRefresh.Location = new Point(518, 122);
+            btnTailscaleRefresh.Click += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.RemoteAccessTailscaleEnabled = true;
+                    SaveState();
+                }
+                if (_chkRemoteAccessTailscale != null) _chkRemoteAccessTailscale.Checked = true;
+                RefreshTailscaleStatusAsync(true, true);
+            };
+
+            _lnkTailscaleDownload = new LinkLabel();
+            _lnkTailscaleDownload.Text = "Download Tailscale for Windows";
+            _lnkTailscaleDownload.LinkColor = _sky;
+            _lnkTailscaleDownload.ActiveLinkColor = _cyan;
+            _lnkTailscaleDownload.BackColor = Color.Transparent;
+            _lnkTailscaleDownload.Location = new Point(714, 127);
+            _lnkTailscaleDownload.AutoSize = true;
+            _lnkTailscaleDownload.LinkClicked += delegate
+            {
+                try { Process.Start("https://tailscale.com/download/windows"); } catch { }
+            };
+
+            _lblTailscaleStatus = new Label();
+            _lblTailscaleStatus.Text = "LAN: " + GetLanUrl() + "  |  Tailscale: Off";
+            _lblTailscaleStatus.Font = new Font("Consolas", 9.2f, FontStyle.Bold);
+            _lblTailscaleStatus.ForeColor = _textSecondary;
+            _lblTailscaleStatus.BackColor = Color.Transparent;
+            _lblTailscaleStatus.Location = new Point(18, 162);
+            _lblTailscaleStatus.Size = new Size(880, 38);
+            _lblTailscaleStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             cfgCard.Controls.Add(lblName);
             cfgCard.Controls.Add(_txtServerName);
@@ -5488,10 +5644,14 @@ namespace LootStreamHost
             cfgCard.Controls.Add(_btnToggleServer);
             cfgCard.Controls.Add(_chkUdpDiscovery);
             cfgCard.Controls.Add(btnFirewall);
+            cfgCard.Controls.Add(_chkRemoteAccessTailscale);
+            cfgCard.Controls.Add(btnTailscaleRefresh);
+            cfgCard.Controls.Add(_lnkTailscaleDownload);
+            cfgCard.Controls.Add(_lblTailscaleStatus);
 
             // Card 3: Playback & Windows Startup Behavior
             RoundedPanel playbackCard = new RoundedPanel();
-            playbackCard.Location = new Point(18, 330);
+            playbackCard.Location = new Point(18, 406);
             playbackCard.Size = new Size(918, 126);
             playbackCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             playbackCard.BackColor = _surface;
@@ -5554,7 +5714,7 @@ namespace LootStreamHost
 
             // Card 4: Private Movie & TV Metadata Keys
             RoundedPanel metaKeysCard = new RoundedPanel();
-            metaKeysCard.Location = new Point(18, 468);
+            metaKeysCard.Location = new Point(18, 544);
             metaKeysCard.Size = new Size(918, 102);
             metaKeysCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             metaKeysCard.BackColor = _surface;
@@ -5622,7 +5782,7 @@ namespace LootStreamHost
 
             // Card 5: GitHub Releases Auto-Updater
             RoundedPanel updatesCard = new RoundedPanel();
-            updatesCard.Location = new Point(18, 582);
+            updatesCard.Location = new Point(18, 658);
             updatesCard.Size = new Size(918, 102);
             updatesCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             updatesCard.BackColor = _surface;
@@ -5677,7 +5837,7 @@ namespace LootStreamHost
 
             // Card 6: RetroArch Libretro Core Loader (Desktop & Web Arcade)
             RoundedPanel retroCard = new RoundedPanel();
-            retroCard.Location = new Point(18, 696);
+            retroCard.Location = new Point(18, 772);
             retroCard.Size = new Size(918, 134);
             retroCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             retroCard.BackColor = _surface;
@@ -5742,7 +5902,7 @@ namespace LootStreamHost
 
             // Card 7: Host Profiles & Content Rating Limits (G, PG, PG-13, R, NC-17)
             RoundedPanel profilesCard = new RoundedPanel();
-            profilesCard.Location = new Point(18, 842);
+            profilesCard.Location = new Point(18, 918);
             profilesCard.Size = new Size(918, 124);
             profilesCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             profilesCard.BackColor = _surface;
@@ -5847,6 +6007,31 @@ namespace LootStreamHost
                 if (_chkPreferNativeRetroArch != null) _chkPreferNativeRetroArch.Checked = (_state.PreferNativeRetroArch.HasValue && _state.PreferNativeRetroArch.Value);
                 if (_txtRetroArchPath != null) _txtRetroArchPath.Text = _state.RetroArchPath ?? "";
                 if (_txtRetroArchCoresDir != null) _txtRetroArchCoresDir.Text = _state.RetroArchCoresDir ?? "";
+                if (_chkRemoteAccessTailscale != null)
+                {
+                    bool tsOn = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                    if (_chkRemoteAccessTailscale.Checked != tsOn) _chkRemoteAccessTailscale.Checked = tsOn;
+                }
+                if (_lblTailscaleStatus != null)
+                {
+                    bool tsEnabled = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                    string lanUrl = GetLanUrl();
+                    if (!tsEnabled)
+                    {
+                        _lblTailscaleStatus.Text = "LAN: " + lanUrl + "  |  Tailscale: Off";
+                        _lblTailscaleStatus.ForeColor = _textSecondary;
+                    }
+                    else if (!string.IsNullOrEmpty(_tailscaleIpv4))
+                    {
+                        _lblTailscaleStatus.Text = "LAN: " + lanUrl + "  |  Tailscale: " + _tailscaleIpv4 + " (" + GetTailscaleUrl() + ")";
+                        _lblTailscaleStatus.ForeColor = _green;
+                    }
+                    else
+                    {
+                        _lblTailscaleStatus.Text = "LAN: " + lanUrl + "  |  " + (_tailscaleStatusMessage ?? "Checking Tailscale...");
+                        _lblTailscaleStatus.ForeColor = _gold;
+                    }
+                }
                 if (_lblRetroArchStatus != null)
                 {
                     Dictionary<string, object> raInfo = DiscoverRetroArchSetup();
@@ -6977,38 +7162,51 @@ namespace LootStreamHost
             lblQrHdr.Size = new Size(250, 22);
 
             _picHomeQr = new PictureBox();
-            _picHomeQr.Size = new Size(134, 134);
-            _picHomeQr.Location = new Point(70, 38);
+            _picHomeQr.Size = new Size(116, 116);
+            _picHomeQr.Location = new Point(79, 34);
             _picHomeQr.SizeMode = PictureBoxSizeMode.Zoom;
             _picHomeQr.BackColor = Color.White;
             _picHomeQr.Image = QrEncoder.RenderBitmap(GetQuickPairUri(), 4);
 
             _lblHomeQuickCode = new Label();
             _lblHomeQuickCode.Text = FormatSixDigitCode(_quickCode);
-            _lblHomeQuickCode.Font = new Font("Consolas", 16.5f, FontStyle.Bold);
+            _lblHomeQuickCode.Font = new Font("Consolas", 15.5f, FontStyle.Bold);
             _lblHomeQuickCode.ForeColor = _green;
             _lblHomeQuickCode.BackColor = Color.Transparent;
             _lblHomeQuickCode.TextAlign = ContentAlignment.MiddleCenter;
-            _lblHomeQuickCode.Location = new Point(12, 178);
-            _lblHomeQuickCode.Size = new Size(250, 28);
+            _lblHomeQuickCode.Location = new Point(12, 155);
+            _lblHomeQuickCode.Size = new Size(250, 26);
 
             _lblHomeLanUrl = new Label();
-            _lblHomeLanUrl.Text = GetLanUrl();
-            _lblHomeLanUrl.Font = new Font("Consolas", 8.5f);
+            _lblHomeLanUrl.Text = "LAN: " + GetLanUrl();
+            _lblHomeLanUrl.Font = new Font("Consolas", 8.2f);
             _lblHomeLanUrl.ForeColor = _cyan;
             _lblHomeLanUrl.BackColor = Color.Transparent;
             _lblHomeLanUrl.TextAlign = ContentAlignment.MiddleCenter;
-            _lblHomeLanUrl.Location = new Point(12, 206);
+            _lblHomeLanUrl.Location = new Point(12, 182);
             _lblHomeLanUrl.Size = new Size(250, 18);
 
+            _lblHomeTailscaleUrl = new Label();
+            bool tsHomeOn = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+            _lblHomeTailscaleUrl.Text = (tsHomeOn && !string.IsNullOrEmpty(_tailscaleIpv4))
+                ? ("Tailscale: " + _tailscaleIpv4)
+                : (tsHomeOn ? "Tailscale: Checking..." : "Tailscale: Off");
+            _lblHomeTailscaleUrl.Font = new Font("Consolas", 8.2f, FontStyle.Bold);
+            _lblHomeTailscaleUrl.ForeColor = (tsHomeOn && !string.IsNullOrEmpty(_tailscaleIpv4)) ? _green : _textSecondary;
+            _lblHomeTailscaleUrl.BackColor = Color.Transparent;
+            _lblHomeTailscaleUrl.TextAlign = ContentAlignment.MiddleCenter;
+            _lblHomeTailscaleUrl.Location = new Point(12, 202);
+            _lblHomeTailscaleUrl.Size = new Size(250, 18);
+
             CyberPillButton btnHomeNewCode = CreatePillButton("New 6-Digit Code", _surfaceAlt, _cyan, 166, 30, 15, _border);
-            btnHomeNewCode.Location = new Point(54, 230);
+            btnHomeNewCode.Location = new Point(54, 226);
             btnHomeNewCode.Click += delegate { RefreshQuickCode(); };
 
             qrCard.Controls.Add(lblQrHdr);
             qrCard.Controls.Add(_picHomeQr);
             qrCard.Controls.Add(_lblHomeQuickCode);
             qrCard.Controls.Add(_lblHomeLanUrl);
+            qrCard.Controls.Add(_lblHomeTailscaleUrl);
             qrCard.Controls.Add(btnHomeNewCode);
 
             topBand.Controls.Add(heroCard);
@@ -8243,8 +8441,8 @@ namespace LootStreamHost
         private void ShowQrLoginDialog()
         {
             Form dlg = new Form();
-            dlg.Text = "Easy Wi-Fi Android Login";
-            dlg.Size = new Size(390, 480);
+            dlg.Text = "Easy Wi-Fi & Tailscale Android Login";
+            dlg.Size = new Size(390, 524);
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
             dlg.MaximizeBox = false;
             dlg.MinimizeBox = false;
@@ -8254,7 +8452,7 @@ namespace LootStreamHost
             if (_appIcon != null) try { dlg.Icon = _appIcon; } catch { }
 
             RoundedPanel card = new RoundedPanel();
-            card.Size = new Size(346, 420);
+            card.Size = new Size(346, 464);
             card.Location = new Point(14, 12);
             card.BackColor = _surface;
             card.CornerRadius = 20;
@@ -8262,8 +8460,8 @@ namespace LootStreamHost
             card.TopAccentHeight = 0;
 
             PictureBox pic = new PictureBox();
-            pic.Size = new Size(224, 224);
-            pic.Location = new Point(61, 18);
+            pic.Size = new Size(216, 216);
+            pic.Location = new Point(65, 16);
             pic.SizeMode = PictureBoxSizeMode.Zoom;
             pic.BackColor = Color.White;
 
@@ -8272,28 +8470,49 @@ namespace LootStreamHost
             lblCode.ForeColor = _green;
             lblCode.BackColor = Color.Transparent;
             lblCode.TextAlign = ContentAlignment.MiddleCenter;
-            lblCode.Location = new Point(16, 252);
-            lblCode.Size = new Size(314, 38);
+            lblCode.Location = new Point(16, 240);
+            lblCode.Size = new Size(314, 36);
+
+            Label lblRoutes = new Label();
+            lblRoutes.Font = new Font("Consolas", 8.5f, FontStyle.Bold);
+            lblRoutes.ForeColor = _cyan;
+            lblRoutes.BackColor = Color.Transparent;
+            lblRoutes.TextAlign = ContentAlignment.MiddleCenter;
+            lblRoutes.Location = new Point(12, 278);
+            lblRoutes.Size = new Size(322, 42);
 
             Label lblInfo = new Label();
-            lblInfo.Text = "Scan this QR code or enter the 6-digit code\nin LootStream Android on the same Wi-Fi.";
-            lblInfo.Font = new Font("Segoe UI", 9.5f);
+            lblInfo.Text = "Scan this QR code or enter the 6-digit code\nin LootStream Android on Wi-Fi or Tailscale.";
+            lblInfo.Font = new Font("Segoe UI", 9.2f);
             lblInfo.ForeColor = _textSecondary;
             lblInfo.BackColor = Color.Transparent;
             lblInfo.TextAlign = ContentAlignment.MiddleCenter;
-            lblInfo.Location = new Point(16, 294);
+            lblInfo.Location = new Point(16, 326);
             lblInfo.Size = new Size(314, 42);
 
             CyberPillButton btnNew = CreatePillButton("Generate New Code", _green, _bg, 184, 36, 18, _cyan);
             btnNew.GradientStartColor = _green;
             btnNew.GradientEndColor = _cyan;
-            btnNew.Location = new Point(81, 354);
+            btnNew.Location = new Point(81, 386);
 
             Action renderDialog = delegate
             {
                 if (pic.Image != null) pic.Image.Dispose();
                 pic.Image = QrEncoder.RenderBitmap(GetQuickPairUri(), 6);
                 lblCode.Text = FormatSixDigitCode(_quickCode);
+                bool tsOn;
+                string tsIp;
+                lock (_syncLock)
+                {
+                    tsOn = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                    tsIp = _tailscaleIpv4 ?? "";
+                }
+                string routeText = "LAN: " + GetLanUrl();
+                if (tsOn && !string.IsNullOrEmpty(tsIp))
+                {
+                    routeText += "\nTailscale: " + tsIp + " (Port " + _state.Port + ")";
+                }
+                lblRoutes.Text = routeText;
             };
             renderDialog();
             btnNew.Click += delegate
@@ -8309,6 +8528,7 @@ namespace LootStreamHost
 
             card.Controls.Add(pic);
             card.Controls.Add(lblCode);
+            card.Controls.Add(lblRoutes);
             card.Controls.Add(lblInfo);
             card.Controls.Add(btnNew);
             dlg.Controls.Add(card);
@@ -8498,6 +8718,11 @@ namespace LootStreamHost
                             {
                                 _listener.Prefixes.Add(string.Format("https://{0}:{1}/", ip, parsedPort));
                             }
+                            string tsBindHttps = _tailscaleIpv4;
+                            if (!string.IsNullOrEmpty(tsBindHttps))
+                            {
+                                _listener.Prefixes.Add(string.Format("https://{0}:{1}/", tsBindHttps, parsedPort));
+                            }
                             _listener.Start();
                             startedHttps = true;
                         }
@@ -8527,6 +8752,11 @@ namespace LootStreamHost
                         {
                             _listener.Prefixes.Add(string.Format("http://{0}:{1}/", ip, parsedPort));
                         }
+                        string tsBindHttp = _tailscaleIpv4;
+                        if (!string.IsNullOrEmpty(tsBindHttp))
+                        {
+                            _listener.Prefixes.Add(string.Format("http://{0}:{1}/", tsBindHttp, parsedPort));
+                        }
                         _listener.Start();
                     }
                 }
@@ -8549,7 +8779,8 @@ namespace LootStreamHost
                     _btnToggleServer.BackColor = Color.FromArgb(239, 68, 68);
                     _btnToggleServer.ForeColor = Color.White;
                 }
-                if (_lblLanUrl != null) _lblLanUrl.Text = lanUrl;
+                if (_lblLanUrl != null) _lblLanUrl.Text = "LAN: " + lanUrl;
+                UpdateQrAndAddressLabels();
                 _btnLanStatus.Text = "ONLINE  " + lanUrl;
                 _btnLanStatus.BackColor = Color.FromArgb(16, 44, 40);
                 _btnLanStatus.ForeColor = _green;
@@ -8901,6 +9132,11 @@ namespace LootStreamHost
                         result["serverName"] = _state.ServerName;
                         result["version"] = SelfInstaller.AppVersion;
                         result["hostPlatform"] = "Windows";
+                        if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value && !string.IsNullOrEmpty(_tailscaleIpv4))
+                        {
+                            result["tailscaleIp"] = _tailscaleIpv4;
+                            result["remoteUrl"] = GetTailscaleUrl();
+                        }
                     }
                     RunOnUi(delegate { RefreshPairedDevicesList(); });
                     AppendLog("Paired Android device: " + deviceName);
@@ -8910,7 +9146,7 @@ namespace LootStreamHost
 
                 if (method == "GET" && path == "/api/library")
                 {
-                    if (!IsAuthorized(req))
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
                     {
                         WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
                         return;
@@ -8959,6 +9195,11 @@ namespace LootStreamHost
 
                 if ((method == "GET" || method == "HEAD") && path.StartsWith("/api/stream/"))
                 {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
                     string itemId = Uri.UnescapeDataString(path.Substring("/api/stream/".Length));
                     MediaEntry entry = null;
                     lock (_syncLock)
@@ -9001,6 +9242,11 @@ namespace LootStreamHost
 
                 if (method == "GET" && path.StartsWith("/api/artwork/"))
                 {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
                     string itemId = Uri.UnescapeDataString(path.Substring("/api/artwork/".Length));
                     string kind = req.QueryString["kind"] ?? "poster";
                     MediaEntry entry = null;
@@ -9034,6 +9280,11 @@ namespace LootStreamHost
 
                 if (method == "GET" && path.StartsWith("/api/items/") && path.EndsWith("/subtitles"))
                 {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
                     string rawSubId = path.Substring("/api/items/".Length);
                     rawSubId = rawSubId.Substring(0, rawSubId.Length - "/subtitles".Length).Trim('/');
                     string itemId = Uri.UnescapeDataString(rawSubId);
@@ -9344,6 +9595,12 @@ namespace LootStreamHost
                         stateResp["quickCode"] = _quickCode;
                         stateResp["quickPairUri"] = pairUri;
                         stateResp["lanUrls"] = lanUrls;
+                        stateResp["remoteAccessTailscaleEnabled"] = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                        stateResp["tailscaleIp"] = _tailscaleIpv4 ?? "";
+                        stateResp["tailscaleUrl"] = GetTailscaleUrl();
+                        stateResp["tailscaleInstalled"] = _tailscaleInstalled;
+                        stateResp["tailscaleLoggedIn"] = _tailscaleLoggedIn;
+                        stateResp["tailscaleStatus"] = _tailscaleStatusMessage ?? "";
                         stateResp["folders"] = new List<string>(_state.Folders);
                         stateResp["pairedDevices"] = new List<PairedDeviceInfo>(_state.PairedDevices);
                         stateResp["activityLog"] = new List<string>(_activityLog);
@@ -9525,12 +9782,26 @@ namespace LootStreamHost
                         {
                             _state.PreferNativeRetroArch = Convert.ToBoolean(payload["preferNativeRetroArch"]);
                         }
+                        if (payload.ContainsKey("remoteAccessTailscaleEnabled") && payload["remoteAccessTailscaleEnabled"] != null)
+                        {
+                            bool nextTs = Convert.ToBoolean(payload["remoteAccessTailscaleEnabled"]);
+                            _state.RemoteAccessTailscaleEnabled = nextTs;
+                            if (!nextTs)
+                            {
+                                _tailscaleStatusMessage = "Remote access off";
+                            }
+                        }
                         SaveState();
+                    }
+                    if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
+                    {
+                        RefreshTailscaleStatusAsync(true, false);
                     }
                     RunOnUi(delegate
                     {
                         if (_txtServerName != null) _txtServerName.Text = _state.ServerName;
                         if (_txtPin != null) _txtPin.Text = "";
+                        UpdateQrAndAddressLabels();
                         RefreshSettingsUi();
                     });
                     if (applyRestart && restartNeeded)
@@ -9722,6 +9993,50 @@ namespace LootStreamHost
                         { "restarting", true },
                         { "message", "Downloading & installing Windows update..." }
                     });
+                    return;
+                }
+
+                if (path == "/api/host/tailscale")
+                {
+                    if (method == "POST")
+                    {
+                        Dictionary<string, object> tsPayload = ParseJsonObject(ReadBody(req));
+                        bool tsEnable = tsPayload.ContainsKey("enabled") && tsPayload["enabled"] != null
+                            ? Convert.ToBoolean(tsPayload["enabled"])
+                            : true;
+                        bool interactiveLogin = tsPayload.ContainsKey("login") && tsPayload["login"] != null
+                            ? Convert.ToBoolean(tsPayload["login"])
+                            : tsEnable;
+                        lock (_syncLock)
+                        {
+                            _state.RemoteAccessTailscaleEnabled = tsEnable;
+                            if (!tsEnable) _tailscaleStatusMessage = "Remote access off";
+                            SaveState();
+                        }
+                        if (tsEnable)
+                        {
+                            RefreshTailscaleStatusAsync(interactiveLogin, false);
+                        }
+                        else
+                        {
+                            UpdateQrAndAddressLabels();
+                            RefreshSettingsUi();
+                        }
+                    }
+                    Dictionary<string, object> tsResp = new Dictionary<string, object>();
+                    lock (_syncLock)
+                    {
+                        tsResp["ok"] = true;
+                        tsResp["enabled"] = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value);
+                        tsResp["installed"] = _tailscaleInstalled;
+                        tsResp["loggedIn"] = _tailscaleLoggedIn;
+                        tsResp["tailscaleIp"] = _tailscaleIpv4 ?? "";
+                        tsResp["tailscaleUrl"] = GetTailscaleUrl();
+                        tsResp["status"] = _tailscaleStatusMessage ?? "";
+                        tsResp["downloadUrl"] = "https://tailscale.com/download/windows";
+                        tsResp["quickPairUri"] = GetQuickPairUri();
+                    }
+                    WriteJson(res, 200, tsResp);
                     return;
                 }
 
@@ -10968,6 +11283,8 @@ namespace LootStreamHost
                     string token = auth.Substring(7).Trim();
                     if (!string.IsNullOrEmpty(token) && _state.ValidTokens.Contains(token)) return true;
                 }
+                string queryToken = req.QueryString["token"];
+                if (!string.IsNullOrEmpty(queryToken) && _state.ValidTokens.Contains(queryToken.Trim())) return true;
                 return false;
             }
         }
@@ -10981,6 +11298,12 @@ namespace LootStreamHost
                 {
                     string token = auth.Substring(7).Trim();
                     if (!string.IsNullOrEmpty(token) && _state.ValidTokens.Contains(token)) return true;
+                }
+                string queryToken = req.QueryString["token"];
+                if (!string.IsNullOrEmpty(queryToken) && _state.ValidTokens.Contains(queryToken.Trim())) return true;
+                if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
+                {
+                    return false;
                 }
                 return string.IsNullOrEmpty(_state.Pin) && _state.ValidTokens.Count == 0;
             }
@@ -14650,11 +14973,42 @@ namespace LootStreamHost
             }
         }
 
+        private static bool IsTailscaleIpv4(string ip)
+        {
+            if (string.IsNullOrEmpty(ip)) return false;
+            string[] parts = ip.Trim().Split('.');
+            if (parts.Length != 4) return false;
+            int o1;
+            int o2;
+            int o3;
+            int o4;
+            if (!int.TryParse(parts[0], out o1) || !int.TryParse(parts[1], out o2) ||
+                !int.TryParse(parts[2], out o3) || !int.TryParse(parts[3], out o4))
+            {
+                return false;
+            }
+            if (o3 < 0 || o3 > 255 || o4 < 0 || o4 > 255) return false;
+            return o1 == 100 && o2 >= 64 && o2 <= 127;
+        }
+
         private string GetLanUrl()
         {
             List<string> ips = GetAllLocalIpv4Addresses();
             string ip = ips.Count > 0 ? ips[0] : "127.0.0.1";
             return string.Format("{0}://{1}:{2}", GetActiveScheme(), ip, _state.Port);
+        }
+
+        private string GetTailscaleUrl()
+        {
+            string tsIp;
+            int port;
+            lock (_syncLock)
+            {
+                tsIp = _tailscaleIpv4 ?? "";
+                port = _state.Port;
+            }
+            if (string.IsNullOrEmpty(tsIp)) return "";
+            return string.Format("{0}://{1}:{2}", GetActiveScheme(), tsIp, port);
         }
 
         private static List<string> GetAllLocalIpv4Addresses()
@@ -14666,17 +15020,330 @@ namespace LootStreamHost
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up) continue;
                     if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    string niDesc = ((ni.Name ?? "") + " " + (ni.Description ?? "")).ToLowerInvariant();
+                    if (niDesc.Contains("tailscale")) continue;
                     foreach (UnicastIPAddressInformation ua in ni.GetIPProperties().UnicastAddresses)
                     {
                         if (ua.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ua.Address))
                         {
-                            ips.Add(ua.Address.ToString());
+                            string ipStr = ua.Address.ToString();
+                            if (!IsTailscaleIpv4(ipStr)) ips.Add(ipStr);
                         }
                     }
                 }
             }
             catch { }
             return ips;
+        }
+
+        private static string FindTailscaleExePath()
+        {
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] candidates = new string[]
+            {
+                Path.Combine(pf, "Tailscale\\tailscale.exe"),
+                Path.Combine(pf86, "Tailscale\\tailscale.exe"),
+                Path.Combine(localApp, "Tailscale\\tailscale.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+            }
+            return "tailscale.exe";
+        }
+
+        private static bool RunTailscaleCli(string exePath, string arguments, int timeoutMs, out int exitCode, out string stdout, out string stderr, out bool missingBinary)
+        {
+            exitCode = -1;
+            stdout = "";
+            stderr = "";
+            missingBinary = false;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = exePath;
+                psi.Arguments = arguments;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.CreateNoWindow = true;
+                using (Process proc = Process.Start(psi))
+                {
+                    if (proc == null) return false;
+                    stdout = proc.StandardOutput.ReadToEnd();
+                    stderr = proc.StandardError.ReadToEnd();
+                    if (!proc.WaitForExit(timeoutMs))
+                    {
+                        try { proc.Kill(); } catch { }
+                        return false;
+                    }
+                    exitCode = proc.ExitCode;
+                    return true;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                missingBinary = true;
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string ParseFirstHttpsUrl(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string[] tokens = text.Split(new char[] { ' ', '\t', '\r', '\n', '"', '\'' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string tok in tokens)
+            {
+                if (tok.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || tok.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                {
+                    return tok.TrimEnd('.', ',', ')');
+                }
+            }
+            return "";
+        }
+
+        private void ShowTailscaleDownloadPrompt()
+        {
+            RunOnUi(delegate
+            {
+                Form dlg = new Form();
+                dlg.Text = "Install Tailscale for Windows";
+                dlg.Size = new Size(440, 230);
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.BackColor = _bg;
+                dlg.ForeColor = _textPrimary;
+                if (_appIcon != null) try { dlg.Icon = _appIcon; } catch { }
+
+                Label lblTitle = new Label();
+                lblTitle.Text = "Tailscale Was Not Found";
+                lblTitle.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold);
+                lblTitle.ForeColor = _cyan;
+                lblTitle.BackColor = Color.Transparent;
+                lblTitle.Location = new Point(22, 18);
+                lblTitle.AutoSize = true;
+
+                Label lblMsg = new Label();
+                lblMsg.Text = "Install Tailscale on this PC to enable remote 100.x.y.z streaming outside your home Wi-Fi network.";
+                lblMsg.Font = new Font("Segoe UI", 9.5f);
+                lblMsg.ForeColor = _textSecondary;
+                lblMsg.BackColor = Color.Transparent;
+                lblMsg.Location = new Point(22, 50);
+                lblMsg.Size = new Size(386, 44);
+
+                LinkLabel lnk = new LinkLabel();
+                lnk.Text = "https://tailscale.com/download/windows";
+                lnk.LinkColor = _sky;
+                lnk.ActiveLinkColor = _green;
+                lnk.BackColor = Color.Transparent;
+                lnk.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+                lnk.Location = new Point(22, 98);
+                lnk.AutoSize = true;
+                lnk.LinkClicked += delegate
+                {
+                    try { Process.Start("https://tailscale.com/download/windows"); } catch { }
+                };
+
+                CyberPillButton btnDownload = CreatePillButton("Download Tailscale", _green, _bg, 168, 34, 17, _cyan);
+                btnDownload.GradientStartColor = _green;
+                btnDownload.GradientEndColor = _cyan;
+                btnDownload.Location = new Point(22, 138);
+                btnDownload.Click += delegate
+                {
+                    try { Process.Start("https://tailscale.com/download/windows"); } catch { }
+                    dlg.Close();
+                };
+
+                CyberPillButton btnClose = CreatePillButton("Close", _surfaceAlt, _textPrimary, 96, 34, 17, _border);
+                btnClose.Location = new Point(202, 138);
+                btnClose.Click += delegate { dlg.Close(); };
+
+                dlg.Controls.Add(lblTitle);
+                dlg.Controls.Add(lblMsg);
+                dlg.Controls.Add(lnk);
+                dlg.Controls.Add(btnDownload);
+                dlg.Controls.Add(btnClose);
+                dlg.ShowDialog(this);
+            });
+        }
+
+        private void RefreshTailscaleStatusAsync(bool interactiveLoginIfLoggedOut, bool showMissingPrompt)
+        {
+            if (_tailscaleChecking) return;
+            _tailscaleChecking = true;
+
+            Thread tsThread = new Thread((ThreadStart)delegate
+            {
+                try
+                {
+                    string exe = FindTailscaleExePath();
+                    int code;
+                    string stdout;
+                    string stderr;
+                    bool missing;
+                    RunTailscaleCli(exe, "ip -4", 6000, out code, out stdout, out stderr, out missing);
+                    if (missing)
+                    {
+                        lock (_syncLock)
+                        {
+                            _tailscaleInstalled = false;
+                            _tailscaleLoggedIn = false;
+                            _tailscaleIpv4 = "";
+                            _tailscaleStatusMessage = "Tailscale not installed";
+                        }
+                        AppendLog("Tailscale CLI not found. Install Tailscale for Windows for remote access.");
+                        UpdateQrAndAddressLabels();
+                        RefreshSettingsUi();
+                        if (showMissingPrompt) ShowTailscaleDownloadPrompt();
+                        return;
+                    }
+
+                    string detectedIp = "";
+                    foreach (string line in (stdout ?? "").Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string cand = line.Trim();
+                        if (IsTailscaleIpv4(cand))
+                        {
+                            detectedIp = cand;
+                            break;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(detectedIp))
+                    {
+                        string prevIp;
+                        lock (_syncLock)
+                        {
+                            prevIp = _tailscaleIpv4 ?? "";
+                            _tailscaleInstalled = true;
+                            _tailscaleLoggedIn = true;
+                            _tailscaleIpv4 = detectedIp;
+                            _tailscaleStatusMessage = "Connected (" + detectedIp + ")";
+                        }
+                        AppendLog("Tailscale remote IP ready: " + detectedIp);
+                        if (_isRunning && !string.Equals(prevIp, detectedIp, StringComparison.Ordinal))
+                        {
+                            RunOnUi(delegate { RestartServerCleanly(); });
+                        }
+                        UpdateQrAndAddressLabels();
+                        RefreshSettingsUi();
+                        return;
+                    }
+
+                    lock (_syncLock)
+                    {
+                        _tailscaleInstalled = true;
+                        _tailscaleLoggedIn = false;
+                        _tailscaleIpv4 = "";
+                        _tailscaleStatusMessage = interactiveLoginIfLoggedOut ? "Opening Tailscale login..." : "Tailscale installed (sign in required)";
+                    }
+                    UpdateQrAndAddressLabels();
+                    RefreshSettingsUi();
+
+                    if (interactiveLoginIfLoggedOut)
+                    {
+                        AppendLog("Tailscale not logged in yet - starting `tailscale up`...");
+                        bool openedBrowser = false;
+                        try
+                        {
+                            ProcessStartInfo psiUp = new ProcessStartInfo();
+                            psiUp.FileName = exe;
+                            psiUp.Arguments = "up";
+                            psiUp.UseShellExecute = false;
+                            psiUp.RedirectStandardOutput = true;
+                            psiUp.RedirectStandardError = true;
+                            psiUp.CreateNoWindow = true;
+                            using (Process pUp = Process.Start(psiUp))
+                            {
+                                if (pUp != null)
+                                {
+                                    DateTime deadline = DateTime.UtcNow.AddSeconds(25);
+                                    while (DateTime.UtcNow < deadline && !pUp.HasExited)
+                                    {
+                                        string errChunk = "";
+                                        try { errChunk = pUp.StandardError.ReadLine() ?? ""; } catch { }
+                                        string urlFound = ParseFirstHttpsUrl(errChunk);
+                                        if (!string.IsNullOrEmpty(urlFound) && !openedBrowser)
+                                        {
+                                            openedBrowser = true;
+                                            try { Process.Start(urlFound); } catch { }
+                                            lock (_syncLock) { _tailscaleStatusMessage = "Complete Tailscale login in browser"; }
+                                            AppendLog("Opened Tailscale sign-in URL in browser: " + urlFound);
+                                            RefreshSettingsUi();
+                                        }
+                                        Thread.Sleep(350);
+                                    }
+                                    if (!openedBrowser)
+                                    {
+                                        string remOut = "";
+                                        string remErr = "";
+                                        try { remOut = pUp.StandardOutput.ReadToEnd(); } catch { }
+                                        try { remErr = pUp.StandardError.ReadToEnd(); } catch { }
+                                        string fallbackUrl = ParseFirstHttpsUrl(remOut + " " + remErr);
+                                        if (!string.IsNullOrEmpty(fallbackUrl))
+                                        {
+                                            openedBrowser = true;
+                                            try { Process.Start(fallbackUrl); } catch { }
+                                            AppendLog("Opened Tailscale sign-in URL in browser: " + fallbackUrl);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+
+                        for (int attempt = 0; attempt < 8; attempt++)
+                        {
+                            Thread.Sleep(1500);
+                            int c2;
+                            string o2;
+                            string e2;
+                            bool m2;
+                            if (RunTailscaleCli(exe, "ip -4", 4000, out c2, out o2, out e2, out m2))
+                            {
+                                foreach (string ln in (o2 ?? "").Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                                {
+                                    string cand2 = ln.Trim();
+                                    if (IsTailscaleIpv4(cand2))
+                                    {
+                                        lock (_syncLock)
+                                        {
+                                            _tailscaleLoggedIn = true;
+                                            _tailscaleIpv4 = cand2;
+                                            _tailscaleStatusMessage = "Connected (" + cand2 + ")";
+                                        }
+                                        AppendLog("Tailscale connected: " + cand2);
+                                        if (_isRunning)
+                                        {
+                                            RunOnUi(delegate { RestartServerCleanly(); });
+                                        }
+                                        UpdateQrAndAddressLabels();
+                                        RefreshSettingsUi();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    UpdateQrAndAddressLabels();
+                    RefreshSettingsUi();
+                }
+                finally
+                {
+                    _tailscaleChecking = false;
+                }
+            });
+            tsThread.IsBackground = true;
+            tsThread.Start();
         }
 
         private static string ReadBody(HttpListenerRequest req)

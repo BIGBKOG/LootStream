@@ -12,6 +12,7 @@ import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
+import com.example.preferences.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -38,6 +40,7 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class HostPairResult(
@@ -45,7 +48,9 @@ data class HostPairResult(
     val serverName: String,
     val serverVersion: String,
     val hostPlatform: String,
-    val accessToken: String
+    val accessToken: String,
+    val localUrl: String = "",
+    val remoteUrl: String = ""
 )
 
 data class DiscoveredHost(
@@ -69,7 +74,8 @@ data class GameAutoSavePayload(
 data class QuickPairPayload(
     val url: String,
     val code: String,
-    val name: String = ""
+    val name: String = "",
+    val remoteUrl: String = ""
 )
 
 data class HostSubtitleResult(
@@ -146,10 +152,27 @@ object LootStreamHostClient {
 
     const val DISCOVERY_PORT = 8766
     const val DEFAULT_HTTP_PORT = 8765
+    private const val LOCAL_CONNECT_TIMEOUT_MS = 2000L
+    private const val REMOTE_CONNECT_TIMEOUT_MS = 12_000L
+    private const val REMOTE_READ_TIMEOUT_MS = 30_000L
+    private const val REMOTE_WRITE_TIMEOUT_MS = 25_000L
     private const val DISCOVERY_MULTICAST_GROUP = "239.255.87.66"
     private const val DISCOVERY_PROBE = "LOOTSTREAM_DISCOVER_V1"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+    private val activeBaseUrlByServerId = ConcurrentHashMap<String, String>()
+
+    fun getActiveBaseUrl(server: HostServerConfig): String {
+        val active = activeBaseUrlByServerId[server.id]
+        if (!active.isNullOrBlank()) return active
+        val primary = server.serverUrl.trim().ifBlank { server.remoteUrl.trim() }
+        return runCatching { normalizeServerUrl(primary) }.getOrDefault(primary)
+    }
+
+    /**
+     * Normalizes a server URL cleanly without forcing a default port (e.g. never forces :8080)
+     * and preserving https:// URLs and any already-specified port.
+     */
     fun normalizeServerUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim().trimEnd('/')
         require(trimmed.isNotEmpty()) { "Host address cannot be empty" }
@@ -160,6 +183,60 @@ object LootStreamHostClient {
         } else {
             "http://$trimmed"
         }
+    }
+
+    /**
+     * Normalizes a host address/IP/URL for direct connections.
+     * - Preserves https:// URLs without forcing any port.
+     * - Preserves URLs that already specify a port (e.g. :8080, :8765, etc.).
+     * - Only appends defaultPortIfMissing (default 8765) for bare http:// hosts or raw IPs with no port.
+     */
+    fun normalizeEndpointUrl(rawUrl: String, defaultPortIfMissing: Int = DEFAULT_HTTP_PORT): String {
+        val normalized = normalizeServerUrl(rawUrl)
+        if (normalized.startsWith("https://", ignoreCase = true)) {
+            return normalized
+        }
+        val uri = runCatching { URI(normalized) }.getOrNull() ?: return normalized
+        if (uri.port > 0) {
+            return normalized
+        }
+        val authority = uri.rawAuthority.orEmpty()
+        val hasExplicitColonPort = if (authority.startsWith("[")) {
+            authority.substringAfter("]", "").contains(":")
+        } else {
+            authority.contains(":")
+        }
+        if (hasExplicitColonPort || defaultPortIfMissing !in 1..65535) {
+            return normalized
+        }
+        val host = uri.host ?: return normalized
+        val formattedHost = if (host.contains(":") && !host.startsWith("[")) "[$host]" else host
+        val path = uri.rawPath.orEmpty().trimEnd('/')
+        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+        return "http://$formattedHost:$defaultPortIfMissing$path$query"
+    }
+
+    private fun normalizeEndpointUrlOrBlank(rawUrl: String, defaultPortIfMissing: Int = DEFAULT_HTTP_PORT): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        return runCatching { normalizeEndpointUrl(trimmed, defaultPortIfMissing) }.getOrDefault("")
+    }
+
+    fun isTailscaleAddress(rawUrlOrHost: String): Boolean {
+        val candidate = rawUrlOrHost.trim()
+        if (candidate.isBlank()) return false
+        val normalized = runCatching { normalizeServerUrl(candidate) }.getOrNull() ?: candidate
+        val host = runCatching { URI(normalized).host }.getOrNull()
+            ?: candidate.substringAfter("://").substringBefore('/').substringBefore(':')
+        val lower = host.lowercase()
+        if (lower.endsWith(".ts.net")) return true
+        val parts = lower.split('.')
+        if (parts.size == 4) {
+            val o1 = parts[0].toIntOrNull()
+            val o2 = parts[1].toIntOrNull()
+            if (o1 == 100 && o2 != null && o2 in 64..127) return true
+        }
+        return false
     }
 
     fun parsePairQrPayload(rawText: String): QuickPairPayload? {
@@ -181,14 +258,33 @@ object LootStreamHostClient {
                         }
                     }
                 }
-                val rawUrl = params["url"].orEmpty().trim()
-                if (rawUrl.isBlank()) return@runCatching null
+                val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: DEFAULT_HTTP_PORT
+                val rawUrl = params["url"].orEmpty().ifBlank { params["localUrl"].orEmpty() }.trim()
+                val rawLocalIp = params["localIp"].orEmpty().ifBlank { params["lanIp"].orEmpty() }.trim()
+                val localUrl = when {
+                    rawUrl.isNotBlank() -> normalizeEndpointUrlOrBlank(rawUrl, port)
+                    rawLocalIp.isNotBlank() -> normalizeEndpointUrlOrBlank(rawLocalIp, port)
+                    else -> ""
+                }
+
+                val rawRemoteUrl = params["remoteUrl"].orEmpty().ifBlank { params["tailscaleUrl"].orEmpty() }.trim()
+                val rawRemoteIp = params["remoteIp"].orEmpty().ifBlank { params["tailscaleIp"].orEmpty() }.trim()
+                val remotePort = params["remotePort"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: port
+                val remoteUrl = when {
+                    rawRemoteUrl.isNotBlank() -> normalizeEndpointUrlOrBlank(rawRemoteUrl, remotePort)
+                    rawRemoteIp.isNotBlank() -> normalizeEndpointUrlOrBlank(rawRemoteIp, remotePort)
+                    else -> ""
+                }
+
+                val primaryUrl = localUrl.ifBlank { remoteUrl }
+                if (primaryUrl.isBlank()) return@runCatching null
                 val cleanCode = params["code"].orEmpty().filter { it.isDigit() }.take(6)
                 val name = params["name"].orEmpty().trim()
                 QuickPairPayload(
-                    url = normalizeServerUrl(rawUrl),
+                    url = primaryUrl,
                     code = cleanCode,
-                    name = name
+                    name = name,
+                    remoteUrl = remoteUrl
                 )
             }.getOrNull()
         }
@@ -196,30 +292,164 @@ object LootStreamHostClient {
         if (text.startsWith("{") && text.endsWith("}")) {
             return runCatching {
                 val obj = JSONObject(text)
-                val rawUrl = obj.optString("url").trim()
-                if (rawUrl.isBlank()) return@runCatching null
+                val port = obj.optInt("port", DEFAULT_HTTP_PORT).takeIf { it in 1..65535 } ?: DEFAULT_HTTP_PORT
+                val rawUrl = obj.optString("url").ifBlank { obj.optString("localUrl") }.trim()
+                val rawLocalIp = obj.optString("localIp").ifBlank { obj.optString("lanIp") }.trim()
+                val localUrl = when {
+                    rawUrl.isNotBlank() -> normalizeEndpointUrlOrBlank(rawUrl, port)
+                    rawLocalIp.isNotBlank() -> normalizeEndpointUrlOrBlank(rawLocalIp, port)
+                    else -> ""
+                }
+
+                val rawRemoteUrl = obj.optString("remoteUrl").ifBlank { obj.optString("tailscaleUrl") }.trim()
+                val rawRemoteIp = obj.optString("remoteIp").ifBlank { obj.optString("tailscaleIp") }.trim()
+                val remotePort = obj.optInt("remotePort", port).takeIf { it in 1..65535 } ?: port
+                val remoteUrl = when {
+                    rawRemoteUrl.isNotBlank() -> normalizeEndpointUrlOrBlank(rawRemoteUrl, remotePort)
+                    rawRemoteIp.isNotBlank() -> normalizeEndpointUrlOrBlank(rawRemoteIp, remotePort)
+                    else -> ""
+                }
+
+                val primaryUrl = localUrl.ifBlank { remoteUrl }
+                if (primaryUrl.isBlank()) return@runCatching null
                 val cleanCode = obj.optString("code", obj.optString("quickCode", ""))
                     .filter { it.isDigit() }
                     .take(6)
                 QuickPairPayload(
-                    url = normalizeServerUrl(rawUrl),
+                    url = primaryUrl,
                     code = cleanCode,
-                    name = obj.optString("name", obj.optString("serverName", "")).trim()
+                    name = obj.optString("name", obj.optString("serverName", "")).trim(),
+                    remoteUrl = remoteUrl
                 )
             }.getOrNull()
         }
 
         if (text.startsWith("http://", ignoreCase = true) || text.startsWith("https://", ignoreCase = true)) {
             return runCatching {
+                val normalized = normalizeServerUrl(text)
                 QuickPairPayload(
-                    url = normalizeServerUrl(text),
+                    url = normalized,
                     code = "",
-                    name = ""
+                    name = "",
+                    remoteUrl = if (isTailscaleAddress(normalized)) normalized else ""
                 )
             }.getOrNull()
         }
 
         return null
+    }
+
+    private fun resolveCandidateBaseUrls(context: Context, server: HostServerConfig): List<String> {
+        val prefs = AppPreferences(context.applicationContext)
+        val serverLocal = server.serverUrl.trim().takeIf { it.isNotEmpty() }?.let {
+            runCatching { normalizeServerUrl(it) }.getOrNull()
+        }
+        val serverRemote = server.remoteUrl.trim().takeIf { it.isNotEmpty() }?.let {
+            runCatching { normalizeServerUrl(it) }.getOrNull()
+        }
+        val prefLocal = prefs.localHostUrl.trim().takeIf { it.isNotEmpty() }?.let {
+            runCatching { normalizeServerUrl(it) }.getOrNull()
+        }
+        val prefRemote = prefs.remoteTailscaleUrl.trim().takeIf { it.isNotEmpty() }?.let {
+            runCatching { normalizeServerUrl(it) }.getOrNull()
+        }
+
+        val matchesSavedPrimary = prefLocal.isNullOrBlank() || prefLocal == serverLocal
+        val effectiveRemote = serverRemote ?: if (matchesSavedPrimary) prefRemote else null
+
+        ApiClient.registerHostCredentials(
+            localUrl = serverLocal ?: prefLocal,
+            remoteUrl = effectiveRemote,
+            token = server.accessToken.ifBlank { prefs.pairingToken }
+        )
+
+        val candidates = linkedSetOf<String>()
+        if (!serverLocal.isNullOrBlank()) {
+            candidates.add(serverLocal)
+        }
+        if (candidates.isEmpty() && !prefLocal.isNullOrBlank()) {
+            candidates.add(prefLocal)
+        }
+        if (!effectiveRemote.isNullOrBlank()) {
+            candidates.add(effectiveRemote)
+        }
+        return candidates.toList()
+    }
+
+    private fun buildClientForAttempt(
+        baseClient: OkHttpClient,
+        isLocalPrimaryWithFallback: Boolean,
+        customReadTimeoutMs: Long? = null,
+        customWriteTimeoutMs: Long? = null
+    ): OkHttpClient {
+        val connectMs = if (isLocalPrimaryWithFallback) LOCAL_CONNECT_TIMEOUT_MS else REMOTE_CONNECT_TIMEOUT_MS
+        val readMs = customReadTimeoutMs ?: if (isLocalPrimaryWithFallback) 6_000L else REMOTE_READ_TIMEOUT_MS
+        val writeMs = customWriteTimeoutMs ?: if (isLocalPrimaryWithFallback) 8_000L else REMOTE_WRITE_TIMEOUT_MS
+        return baseClient.newBuilder()
+            .connectTimeout(connectMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(writeMs, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private inline fun <T> executeWithFallback(
+        context: Context,
+        server: HostServerConfig,
+        customReadTimeoutMs: Long? = null,
+        customWriteTimeoutMs: Long? = null,
+        block: (baseUrl: String, client: OkHttpClient) -> T
+    ): T {
+        val candidates = resolveCandidateBaseUrls(context, server)
+        if (candidates.isEmpty()) {
+            throw HostOfflineException("No host URL configured")
+        }
+
+        val prefs = AppPreferences(context.applicationContext)
+        val effectiveRemote = server.remoteUrl.trim().ifBlank { prefs.remoteTailscaleUrl.trim() }
+        val baseClient = ApiClient.getNoCacheOkHttpClient(context)
+        var lastOfflineError: Throwable? = null
+
+        for ((index, baseUrl) in candidates.withIndex()) {
+            val hasFallback = index < candidates.lastIndex
+            val isLocalCandidate = hasFallback && !isTailscaleAddress(baseUrl)
+            val client = buildClientForAttempt(
+                baseClient = baseClient,
+                isLocalPrimaryWithFallback = isLocalCandidate || hasFallback,
+                customReadTimeoutMs = if (isLocalCandidate || hasFallback) {
+                    customReadTimeoutMs?.coerceAtMost(10_000L)
+                } else {
+                    customReadTimeoutMs
+                },
+                customWriteTimeoutMs = if (isLocalCandidate || hasFallback) {
+                    customWriteTimeoutMs?.coerceAtMost(10_000L)
+                } else {
+                    customWriteTimeoutMs
+                }
+            )
+            try {
+                val result = block(baseUrl, client)
+                activeBaseUrlByServerId[server.id] = baseUrl
+                ApiClient.markActiveHostRoute(server.serverUrl, effectiveRemote, baseUrl)
+                return result
+            } catch (err: Throwable) {
+                if (err.isOfflineHostError() && hasFallback) {
+                    lastOfflineError = err
+                    continue
+                }
+                throw err
+            }
+        }
+        throw mapHostError(lastOfflineError ?: HostOfflineException("Host computer is offline"))
+    }
+
+    private fun Request.Builder.withHostAuth(server: HostServerConfig, directProbe: Boolean = true): Request.Builder {
+        if (directProbe) {
+            header(ApiClient.HEADER_DIRECT_HOST_PROBE, "1")
+        }
+        if (server.accessToken.isNotBlank()) {
+            header("Authorization", "Bearer ${server.accessToken}")
+        }
+        return this
     }
 
     suspend fun discoverLanHosts(context: Context): List<DiscoveredHost> = withContext(Dispatchers.IO) {
@@ -346,9 +576,13 @@ object LootStreamHostClient {
         found.values.toList()
     }
 
-    private fun probeHostInfo(client: okhttp3.OkHttpClient, baseUrl: String): DiscoveredHost? {
+    private fun probeHostInfo(client: OkHttpClient, baseUrl: String): DiscoveredHost? {
         return runCatching {
-            val req = Request.Builder().url("$baseUrl/api/info").get().build()
+            val req = Request.Builder()
+                .url("$baseUrl/api/info")
+                .header(ApiClient.HEADER_DIRECT_HOST_PROBE, "1")
+                .get()
+                .build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return null
                 val body = res.body?.string().orEmpty()
@@ -404,17 +638,36 @@ object LootStreamHostClient {
         context: Context,
         quickCode: String,
         knownHosts: List<DiscoveredHost>,
-        preferredUrl: String? = null
+        preferredUrl: String? = null,
+        remoteUrl: String? = null
     ): Result<Pair<String, HostPairResult>> = withContext(Dispatchers.IO) {
         val cleanCode = quickCode.filter { it.isDigit() }
         if (cleanCode.length != 6) {
             return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit Easy Login code shown on your PC"))
         }
 
-        if (!preferredUrl.isNullOrBlank()) {
-            val res = pairWithHost(context, preferredUrl, pin = "", quickCode = cleanCode)
+        val normalizedPreferred = preferredUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { normalizeEndpointUrl(it) }
+        val normalizedRemote = remoteUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { normalizeEndpointUrl(it) }
+
+        if (!normalizedPreferred.isNullOrBlank()) {
+            val timeoutMs = if (!normalizedRemote.isNullOrBlank() || knownHosts.isNotEmpty()) LOCAL_CONNECT_TIMEOUT_MS else REMOTE_CONNECT_TIMEOUT_MS
+            val res = pairWithHost(context, normalizedPreferred, pin = "", quickCode = cleanCode, connectTimeoutMs = timeoutMs)
             if (res.isSuccess) {
-                return@withContext Result.success(normalizeServerUrl(preferredUrl) to res.getOrThrow())
+                val result = res.getOrThrow().copy(localUrl = normalizedPreferred, remoteUrl = normalizedRemote.orEmpty())
+                return@withContext Result.success(normalizedPreferred to result)
+            }
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("Incorrect", ignoreCase = true)) {
+                return@withContext Result.failure(res.exceptionOrNull()!!)
+            }
+        }
+
+        // If user entered a remote Tailscale URL/IP explicitly without a local URL, try it first before slow LAN scan
+        if (normalizedPreferred.isNullOrBlank() && !normalizedRemote.isNullOrBlank()) {
+            val res = pairWithHost(context, normalizedRemote, pin = "", quickCode = cleanCode, connectTimeoutMs = REMOTE_CONNECT_TIMEOUT_MS)
+            if (res.isSuccess) {
+                val result = res.getOrThrow().copy(localUrl = normalizedPreferred.orEmpty(), remoteUrl = normalizedRemote)
+                return@withContext Result.success(normalizedRemote to result)
             }
             val msg = res.exceptionOrNull()?.message.orEmpty()
             if (msg.contains("Incorrect", ignoreCase = true)) {
@@ -423,23 +676,17 @@ object LootStreamHostClient {
         }
 
         val hosts = knownHosts.ifEmpty { discoverLanHosts(context) }
-        if (hosts.isEmpty()) {
-            return@withContext Result.failure(
-                IllegalStateException(
-                    "No LootStream Host found on this Wi-Fi. Open your Linux or Windows Host on the same Wi-Fi, or scan the QR code / enter IP manually."
-                )
-            )
-        }
-
         var lastAuthError: Throwable? = null
         var lastConnError: Throwable? = null
 
         for (host in hosts) {
             for (url in host.urls) {
-                if (url == preferredUrl) continue
-                val res = pairWithHost(context, url, pin = "", quickCode = cleanCode)
+                val normalizedCandidate = normalizeServerUrl(url)
+                if (normalizedCandidate == normalizedPreferred) continue
+                val res = pairWithHost(context, normalizedCandidate, pin = "", quickCode = cleanCode, connectTimeoutMs = LOCAL_CONNECT_TIMEOUT_MS)
                 if (res.isSuccess) {
-                    return@withContext Result.success(normalizeServerUrl(url) to res.getOrThrow())
+                    val result = res.getOrThrow().copy(localUrl = normalizedCandidate, remoteUrl = normalizedRemote.orEmpty())
+                    return@withContext Result.success(normalizedCandidate to result)
                 }
                 val err = res.exceptionOrNull()
                 if (err?.message?.contains("Incorrect", ignoreCase = true) == true) {
@@ -451,6 +698,24 @@ object LootStreamHostClient {
             }
         }
 
+        if (!normalizedRemote.isNullOrBlank() && !normalizedPreferred.isNullOrBlank() && normalizedRemote != normalizedPreferred) {
+            val res = pairWithHost(context, normalizedRemote, pin = "", quickCode = cleanCode, connectTimeoutMs = REMOTE_CONNECT_TIMEOUT_MS)
+            if (res.isSuccess) {
+                val result = res.getOrThrow().copy(localUrl = normalizedPreferred, remoteUrl = normalizedRemote)
+                return@withContext Result.success(normalizedPreferred to result)
+            }
+            val err = res.exceptionOrNull()
+            if (err != null) lastConnError = err
+        }
+
+        if (hosts.isEmpty() && normalizedRemote.isNullOrBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "No LootStream Host found on this Wi-Fi. Open your Linux or Windows Host on the same Wi-Fi, or scan the QR code / enter Tailscale IP."
+                )
+            )
+        }
+
         Result.failure(lastAuthError ?: lastConnError ?: IllegalStateException("Could not pair using that 6-digit code"))
     }
 
@@ -458,57 +723,104 @@ object LootStreamHostClient {
         context: Context,
         rawUrl: String,
         pin: String,
-        quickCode: String = ""
+        quickCode: String = "",
+        remoteFallbackUrl: String = "",
+        connectTimeoutMs: Long = REMOTE_CONNECT_TIMEOUT_MS
     ): Result<HostPairResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val baseUrl = normalizeServerUrl(rawUrl)
-            val client = ApiClient.getNoCacheOkHttpClient(context)
-            val cleanQuickCode = quickCode.filter { it.isDigit() }
+        val candidates = linkedSetOf<String>()
+        val primary = normalizeEndpointUrlOrBlank(rawUrl)
+        val remote = normalizeEndpointUrlOrBlank(remoteFallbackUrl)
+        if (primary.isNotBlank()) candidates.add(primary)
+        if (remote.isNotBlank()) candidates.add(remote)
+        if (candidates.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Host address cannot be empty"))
+        }
 
-            val payload = JSONObject().apply {
-                if (cleanQuickCode.isNotEmpty()) {
-                    put("quickCode", cleanQuickCode)
-                } else {
-                    put("pin", pin.trim())
+        val cleanQuickCode = quickCode.filter { it.isDigit() }
+        var lastError: Throwable? = null
+
+        for ((idx, baseUrl) in candidates.withIndex()) {
+            val hasNext = idx < candidates.size - 1
+            val effectiveConnectMs = if (hasNext) LOCAL_CONNECT_TIMEOUT_MS else connectTimeoutMs
+            val effectiveReadMs = if (hasNext) 6_000L else REMOTE_READ_TIMEOUT_MS
+
+            val attempt = runCatching {
+                val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
+                    .connectTimeout(effectiveConnectMs, TimeUnit.MILLISECONDS)
+                    .readTimeout(effectiveReadMs, TimeUnit.MILLISECONDS)
+                    .writeTimeout(REMOTE_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .build()
+
+                val payload = JSONObject().apply {
+                    if (cleanQuickCode.isNotEmpty()) {
+                        put("quickCode", cleanQuickCode)
+                    } else {
+                        put("pin", pin.trim())
+                    }
+                    put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" })
                 }
-                put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" })
-            }
 
-            val pairRequest = Request.Builder()
-                .url("$baseUrl/api/pair")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
+                val pairRequest = Request.Builder()
+                    .url("$baseUrl/api/pair")
+                    .header(ApiClient.HEADER_DIRECT_HOST_PROBE, "1")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
 
-            client.newCall(pairRequest).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val code = response.code
-                    val serverErr = runCatching { JSONObject(body).optString("error") }.getOrDefault("")
-                    error(
-                        when {
-                            serverErr.isNotBlank() -> serverErr
-                            code == 401 && cleanQuickCode.isNotEmpty() -> "Incorrect 6-digit code"
-                            code == 401 -> "Incorrect pairing PIN"
-                            else -> "Host pairing failed (HTTP $code)"
-                        }
+                client.newCall(pairRequest).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        val serverErr = runCatching { JSONObject(body).optString("error") }.getOrDefault("")
+                        error(
+                            when {
+                                serverErr.isNotBlank() -> serverErr
+                                code == 401 && cleanQuickCode.isNotEmpty() -> "Incorrect 6-digit code"
+                                code == 401 -> "Incorrect pairing PIN"
+                                else -> "Host pairing failed (HTTP $code)"
+                            }
+                        )
+                    }
+                    val json = JSONObject(body)
+                    val serverId = json.optString("serverId").ifBlank { "host_${baseUrl.hashCode()}" }
+                    val serverName = json.optString("serverName").ifBlank { "LootStream PC Host" }
+                    val version = json.optString("version", "1.0.0")
+                    val platform = json.optString("hostPlatform", "Windows")
+                    val token = json.optString("token", "")
+                    val serverReportedRemote = json.optString("tailscaleIp").ifBlank {
+                        json.optString("remoteIp")
+                    }.trim().let { normalizeEndpointUrlOrBlank(it) }
+                    val effectiveRemote = remote.ifBlank { serverReportedRemote }
+                    val effectiveLocal = if (primary.isNotBlank() && !isTailscaleAddress(primary)) primary else baseUrl
+
+                    activeBaseUrlByServerId[serverId] = baseUrl
+                    ApiClient.registerHostCredentials(effectiveLocal, effectiveRemote, token)
+                    ApiClient.markActiveHostRoute(effectiveLocal, effectiveRemote, baseUrl)
+
+                    HostPairResult(
+                        serverId = serverId,
+                        serverName = serverName,
+                        serverVersion = version,
+                        hostPlatform = platform,
+                        accessToken = token,
+                        localUrl = effectiveLocal,
+                        remoteUrl = effectiveRemote
                     )
                 }
-                val json = JSONObject(body)
-                val serverId = json.optString("serverId").ifBlank { "host_${baseUrl.hashCode()}" }
-                val serverName = json.optString("serverName").ifBlank { "LootStream PC Host" }
-                val version = json.optString("version", "1.0.0")
-                val platform = json.optString("hostPlatform", "Windows")
-                val token = json.optString("token", "")
-
-                HostPairResult(
-                    serverId = serverId,
-                    serverName = serverName,
-                    serverVersion = version,
-                    hostPlatform = platform,
-                    accessToken = token
-                )
             }
-        }.recoverCatching { throw mapHostError(it) }
+
+            if (attempt.isSuccess) {
+                return@withContext attempt
+            }
+
+            val err = attempt.exceptionOrNull()!!
+            if (err.isOfflineHostError() && hasNext) {
+                lastError = err
+                continue
+            }
+            return@withContext Result.failure(mapHostError(err))
+        }
+
+        Result.failure(mapHostError(lastError ?: HostOfflineException("Host computer is offline")))
     }
 
     suspend fun probeServerStatus(
@@ -516,24 +828,20 @@ object LootStreamHostClient {
         server: HostServerConfig
     ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(2500, TimeUnit.MILLISECONDS)
-                .readTimeout(4000, TimeUnit.MILLISECONDS)
-                .build()
-            val builder = Request.Builder()
-                .url("$baseUrl/api/info")
-                .get()
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Host probe failed (HTTP ${response.code})")
+            executeWithFallback(context, server, customReadTimeoutMs = 10_000L) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/info")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        error("Host probe failed (HTTP ${response.code})")
+                    }
+                    val body = response.body?.string().orEmpty()
+                    val root = JSONObject(body)
+                    parseProfilesPayload(root, server)
                 }
-                val body = response.body?.string().orEmpty()
-                val root = JSONObject(body)
-                parseProfilesPayload(root, server)
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -548,37 +856,32 @@ object LootStreamHostClient {
         server: HostServerConfig
     ): Result<HostLibrarySyncResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(4, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .build()
+            executeWithFallback(context, server, customReadTimeoutMs = REMOTE_READ_TIMEOUT_MS) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/library")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
 
-            val builder = Request.Builder()
-                .url("$baseUrl/api/library")
-                .get()
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-
-            client.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Host library sync failed (HTTP ${response.code})")
+                client.newCall(req).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        error("Host library sync failed (HTTP ${response.code})")
+                    }
+                    val body = response.body?.string().orEmpty()
+                    val root = JSONObject(body)
+                    val items = parseLibraryJson(body, server, resolvedBaseUrl = baseUrl)
+                    val profilesPayload = if (root.has("profiles")) {
+                        parseProfilesPayload(root, server)
+                    } else {
+                        null
+                    }
+                    val watchEvents = parseWatchEventsJson(root, server)
+                    HostLibrarySyncResult(
+                        items = items,
+                        profilesPayload = profilesPayload,
+                        watchEvents = watchEvents
+                    )
                 }
-                val body = response.body?.string().orEmpty()
-                val root = JSONObject(body)
-                val items = parseLibraryJson(body, server)
-                val profilesPayload = if (root.has("profiles")) {
-                    parseProfilesPayload(root, server)
-                } else {
-                    null
-                }
-                val watchEvents = parseWatchEventsJson(root, server)
-                HostLibrarySyncResult(
-                    items = items,
-                    profilesPayload = profilesPayload,
-                    watchEvents = watchEvents
-                )
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -675,24 +978,20 @@ object LootStreamHostClient {
         server: HostServerConfig
     ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .build()
-            val builder = Request.Builder()
-                .url("$baseUrl/api/profiles")
-                .get()
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
-                    error(err.ifBlank { "Unable to fetch profiles (HTTP ${response.code})" })
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/profiles")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
+                        error(err.ifBlank { "Unable to fetch profiles (HTTP ${response.code})" })
+                    }
+                    parseProfilesPayload(JSONObject(raw), server)
                 }
-                parseProfilesPayload(JSONObject(raw), server)
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -706,30 +1005,26 @@ object LootStreamHostClient {
         select: Boolean = true
     ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(4, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .build()
             val payload = JSONObject().apply {
                 put("name", name.trim())
                 put("maxRating", maxRating.wireValue)
                 if (avatarColorHex.isNotBlank()) put("avatarColorHex", avatarColorHex)
                 put("select", select)
             }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/profiles")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
-                    error(err.ifBlank { "Unable to create profile (HTTP ${response.code})" })
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/profiles")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
+                        error(err.ifBlank { "Unable to create profile (HTTP ${response.code})" })
+                    }
+                    parseProfilesPayload(JSONObject(raw), server)
                 }
-                parseProfilesPayload(JSONObject(raw), server)
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -740,27 +1035,23 @@ object LootStreamHostClient {
         profileId: String
     ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .build()
             val payload = JSONObject().apply {
                 put("profileId", profileId)
             }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/profiles/select")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
-                    error(err.ifBlank { "Unable to switch profile (HTTP ${response.code})" })
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/profiles/select")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
+                        error(err.ifBlank { "Unable to switch profile (HTTP ${response.code})" })
+                    }
+                    parseProfilesPayload(JSONObject(raw), server)
                 }
-                parseProfilesPayload(JSONObject(raw), server)
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -773,29 +1064,25 @@ object LootStreamHostClient {
         maxRating: ContentRatingLimit? = null
     ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(profileId)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(4, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .build()
             val payload = JSONObject().apply {
                 if (!name.isNullOrBlank()) put("name", name.trim())
                 if (maxRating != null) put("maxRating", maxRating.wireValue)
             }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/profiles/$encodedId/update")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
-                    error(err.ifBlank { "Unable to update profile (HTTP ${response.code})" })
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/profiles/$encodedId/update")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
+                        error(err.ifBlank { "Unable to update profile (HTTP ${response.code})" })
+                    }
+                    parseProfilesPayload(JSONObject(raw), server)
                 }
-                parseProfilesPayload(JSONObject(raw), server)
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -806,31 +1093,31 @@ object LootStreamHostClient {
         profileId: String
     ): Result<HostProfilesSyncPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(profileId)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .build()
-            val builder = Request.Builder()
-                .url("$baseUrl/api/profiles/$encodedId/delete")
-                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
-                    error(err.ifBlank { "Unable to delete profile (HTTP ${response.code})" })
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/profiles/$encodedId/delete")
+                    .withHostAuth(server)
+                    .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
+                        error(err.ifBlank { "Unable to delete profile (HTTP ${response.code})" })
+                    }
+                    parseProfilesPayload(JSONObject(raw), server)
                 }
-                parseProfilesPayload(JSONObject(raw), server)
             }
         }.recoverCatching { throw mapHostError(it) }
     }
 
-    fun parseLibraryJson(rawJson: String, server: HostServerConfig): List<MediaItem> {
-        val baseUrl = normalizeServerUrl(server.serverUrl)
+    fun parseLibraryJson(
+        rawJson: String,
+        server: HostServerConfig,
+        resolvedBaseUrl: String = normalizeServerUrl(server.serverUrl)
+    ): List<MediaItem> {
+        val baseUrl = normalizeServerUrl(resolvedBaseUrl)
         val root = JSONObject(rawJson)
         val array = root.optJSONArray("items") ?: JSONArray()
         val now = System.currentTimeMillis()
@@ -966,7 +1253,6 @@ object LootStreamHostClient {
         mediaType: String = ""
     ) = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val payload = JSONObject().apply {
                 put("positionMs", positionMs.coerceAtLeast(0L))
                 put("durationMs", durationMs.coerceAtLeast(0L))
@@ -981,13 +1267,14 @@ object LootStreamHostClient {
                 if (mediaTitle.isNotBlank()) put("title", mediaTitle)
                 if (mediaType.isNotBlank()) put("mediaType", mediaType)
             }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$remoteItemId/progress")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$remoteItemId/progress")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().close()
             }
-            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
     }
 
@@ -998,15 +1285,15 @@ object LootStreamHostClient {
         favorite: Boolean
     ) = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val payload = JSONObject().apply { put("isFavorite", favorite) }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$remoteItemId/favorite")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$remoteItemId/favorite")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().close()
             }
-            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
     }
 
@@ -1017,15 +1304,15 @@ object LootStreamHostClient {
         watchStatus: WatchStatus
     ) = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val payload = JSONObject().apply { put("watchStatus", watchStatus.name) }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$remoteItemId/watched")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$remoteItemId/watched")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().close()
             }
-            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().close()
         }
     }
 
@@ -1036,32 +1323,28 @@ object LootStreamHostClient {
     ): GameAutoSavePayload? = withContext(Dispatchers.IO) {
         if (remoteItemId.isBlank()) return@withContext null
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(remoteItemId)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(4, TimeUnit.SECONDS)
-                .build()
-            val builder = Request.Builder()
-                .url("$baseUrl/api/games/$encodedId/autosave")
-                .get()
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                val raw = res.body?.string().orEmpty()
-                if (raw.isBlank()) return@use null
-                val json = JSONObject(raw)
-                if (!json.optBoolean("exists", false)) return@use null
-                val stateB64 = json.optString("stateBase64", "").trim()
-                val sramB64 = json.optString("sramBase64", "").trim()
-                if (stateB64.isEmpty() && sramB64.isEmpty()) return@use null
-                GameAutoSavePayload(
-                    stateBase64 = stateB64,
-                    sramBase64 = sramB64,
-                    updatedAt = json.optLong("updatedAt", 0L)
-                )
+            executeWithFallback(context, server, customReadTimeoutMs = 15_000L) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/games/$encodedId/autosave")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    val raw = res.body?.string().orEmpty()
+                    if (raw.isBlank()) return@use null
+                    val json = JSONObject(raw)
+                    if (!json.optBoolean("exists", false)) return@use null
+                    val stateB64 = json.optString("stateBase64", "").trim()
+                    val sramB64 = json.optString("sramBase64", "").trim()
+                    if (stateB64.isEmpty() && sramB64.isEmpty()) return@use null
+                    GameAutoSavePayload(
+                        stateBase64 = stateB64,
+                        sramBase64 = sramB64,
+                        updatedAt = json.optLong("updatedAt", 0L)
+                    )
+                }
             }
         }.getOrNull()
     }
@@ -1089,7 +1372,6 @@ object LootStreamHostClient {
         }
         if (stateB64.isEmpty() && sramB64.isEmpty()) return@withContext false
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(remoteItemId)
             val payload = JSONObject().apply {
                 put("title", title)
@@ -1098,19 +1380,20 @@ object LootStreamHostClient {
                 put("stateBase64", stateB64)
                 put("sramBase64", sramB64)
             }
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .writeTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(6, TimeUnit.SECONDS)
-                .build()
-            val builder = Request.Builder()
-                .url("$baseUrl/api/games/$encodedId/autosave")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { res ->
-                res.isSuccessful
+            executeWithFallback(
+                context = context,
+                server = server,
+                customReadTimeoutMs = 15_000L,
+                customWriteTimeoutMs = 15_000L
+            ) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/games/$encodedId/autosave")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    res.isSuccessful
+                }
             }
         }.getOrDefault(false)
     }
@@ -1131,17 +1414,17 @@ object LootStreamHostClient {
     ): String? = withContext(Dispatchers.IO) {
         if (remoteItemId.isBlank()) return@withContext null
         runCatching {
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(remoteItemId)
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$encodedId/subtitles?format=vtt")
-                .get()
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                res.body?.string()?.takeIf { it.isNotBlank() }
+            executeWithFallback(context, server, customReadTimeoutMs = 15_000L) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$encodedId/subtitles?format=vtt")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    res.body?.string()?.takeIf { it.isNotBlank() }
+                }
             }
         }.getOrNull()
     }
@@ -1153,33 +1436,33 @@ object LootStreamHostClient {
     ): Result<HostSubtitleResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(remoteItemId.isNotBlank()) { "Missing host item ID" }
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(remoteItemId)
-            val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(120, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .build()
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$encodedId/subtitles/generate")
-                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            client.newCall(builder.build()).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!res.isSuccessful) {
-                    val serverErr = json?.optString("error").orEmpty()
-                    error(serverErr.ifBlank { "Host subtitle generation failed (HTTP ${res.code})" })
+            executeWithFallback(
+                context = context,
+                server = server,
+                customReadTimeoutMs = 120_000L,
+                customWriteTimeoutMs = 20_000L
+            ) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$encodedId/subtitles/generate")
+                    .withHostAuth(server)
+                    .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!res.isSuccessful) {
+                        val serverErr = json?.optString("error").orEmpty()
+                        error(serverErr.ifBlank { "Host subtitle generation failed (HTTP ${res.code})" })
+                    }
+                    val relUrl = json?.optString("subtitleUrl").orEmpty()
+                    HostSubtitleResult(
+                        subtitleUrl = resolveSubtitleEndpointUrl(baseUrl, relUrl, encodedId),
+                        source = json?.optString("source").orEmpty(),
+                        message = json?.optString("message").orEmpty(),
+                        content = json?.optString("content").orEmpty()
+                    )
                 }
-                val relUrl = json?.optString("subtitleUrl").orEmpty()
-                HostSubtitleResult(
-                    subtitleUrl = resolveSubtitleEndpointUrl(baseUrl, relUrl, encodedId),
-                    source = json?.optString("source").orEmpty(),
-                    message = json?.optString("message").orEmpty(),
-                    content = json?.optString("content").orEmpty()
-                )
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -1193,32 +1476,32 @@ object LootStreamHostClient {
     ): Result<HostSubtitleResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(remoteItemId.isNotBlank()) { "Missing host item ID" }
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(remoteItemId)
             val payload = JSONObject().apply {
                 put("content", content)
                 put("format", format)
             }
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$encodedId/subtitles/save")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
-                val json = runCatching { JSONObject(raw) }.getOrNull()
-                if (!res.isSuccessful) {
-                    val serverErr = json?.optString("error").orEmpty()
-                    error(serverErr.ifBlank { "Unable to save subtitles on host (HTTP ${res.code})" })
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$encodedId/subtitles/save")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!res.isSuccessful) {
+                        val serverErr = json?.optString("error").orEmpty()
+                        error(serverErr.ifBlank { "Unable to save subtitles on host (HTTP ${res.code})" })
+                    }
+                    val relUrl = json?.optString("subtitleUrl").orEmpty()
+                    HostSubtitleResult(
+                        subtitleUrl = resolveSubtitleEndpointUrl(baseUrl, relUrl, encodedId),
+                        source = "custom",
+                        message = json?.optString("message").orEmpty(),
+                        content = json?.optString("content").orEmpty()
+                    )
                 }
-                val relUrl = json?.optString("subtitleUrl").orEmpty()
-                HostSubtitleResult(
-                    subtitleUrl = resolveSubtitleEndpointUrl(baseUrl, relUrl, encodedId),
-                    source = "custom",
-                    message = json?.optString("message").orEmpty(),
-                    content = json?.optString("content").orEmpty()
-                )
             }
         }.recoverCatching { throw mapHostError(it) }
     }
@@ -1230,16 +1513,16 @@ object LootStreamHostClient {
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
             require(remoteItemId.isNotBlank()) { "Missing host item ID" }
-            val baseUrl = normalizeServerUrl(server.serverUrl)
             val encodedId = Uri.encode(remoteItemId)
-            val builder = Request.Builder()
-                .url("$baseUrl/api/items/$encodedId/subtitles/delete")
-                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
-            if (server.accessToken.isNotBlank()) {
-                builder.header("Authorization", "Bearer ${server.accessToken}")
-            }
-            ApiClient.getNoCacheOkHttpClient(context).newCall(builder.build()).execute().use { res ->
-                res.isSuccessful
+            executeWithFallback(context, server) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/items/$encodedId/subtitles/delete")
+                    .withHostAuth(server)
+                    .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    res.isSuccessful
+                }
             }
         }.recoverCatching { throw mapHostError(it) }
     }

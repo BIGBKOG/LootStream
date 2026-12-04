@@ -193,6 +193,7 @@ data class HostServerConfig(
     val id: String,
     val name: String,
     val serverUrl: String,
+    val remoteUrl: String = "",
     val hostPlatform: String = "Windows",
     val accessToken: String = "",
     val deviceId: String = "",

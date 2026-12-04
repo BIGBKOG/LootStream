@@ -10,6 +10,10 @@
 
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+    </queries>
+
     <application
         android:name=".LootDropApplication"
         android:allowBackup="true"

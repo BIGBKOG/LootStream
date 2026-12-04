@@ -417,6 +417,10 @@ class AppPreferences(context: Context) {
         private const val KEY_EMULATOR_REWIND_ENABLED = "key_emulator_rewind_enabled"
         private const val KEY_EMULATOR_SAVE_SLOT = "key_emulator_save_slot"
         private const val KEY_OFFLINE_DOWNLOAD_MODE = "key_offline_download_mode"
+        private const val KEY_LOCAL_HOST_URL = "key_local_host_url"
+        private const val KEY_REMOTE_TAILSCALE_URL = "key_remote_tailscale_url"
+        private const val KEY_PAIRING_TOKEN = "key_pairing_token"
+        private const val KEY_TAILSCALE_REMOTE_ENABLED = "key_tailscale_remote_enabled"
     }
 
     var themeMode: ThemeMode
@@ -633,4 +637,20 @@ class AppPreferences(context: Context) {
     var isOfflineModeEnabled: Boolean
         get() = prefs.getBoolean(KEY_OFFLINE_DOWNLOAD_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_OFFLINE_DOWNLOAD_MODE, value).apply()
+
+    var localHostUrl: String
+        get() = prefs.getString(KEY_LOCAL_HOST_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LOCAL_HOST_URL, value.trim()).apply()
+
+    var remoteTailscaleUrl: String
+        get() = prefs.getString(KEY_REMOTE_TAILSCALE_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_REMOTE_TAILSCALE_URL, value.trim()).apply()
+
+    var pairingToken: String
+        get() = prefs.getString(KEY_PAIRING_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PAIRING_TOKEN, value.trim()).apply()
+
+    var isTailscaleRemoteEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TAILSCALE_REMOTE_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_TAILSCALE_REMOTE_ENABLED, value).apply()
 }

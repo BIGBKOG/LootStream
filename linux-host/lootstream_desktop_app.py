@@ -678,6 +678,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         "retroarch_path": tk.StringVar(value=str(getattr(store, "retroarch_path", "") or "")),
         "retroarch_cores_dir": tk.StringVar(value=str(getattr(store, "retroarch_cores_dir", "") or "")),
         "prefer_native_retroarch": tk.BooleanVar(value=bool(getattr(store, "prefer_native_retroarch", False))),
+        "remote_access_tailscale": tk.BooleanVar(value=bool(getattr(store, "remote_access_tailscale_enabled", False))),
         "tmdb_key": tk.StringVar(value=""),
         "omdb_key": tk.StringVar(value=""),
         "now_playing_proc": None,
@@ -1152,6 +1153,9 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     def current_pair_uri() -> str:
         scheme_cur = store.active_scheme() if hasattr(store, "active_scheme") else "http"
         base_url = lan_urls[0] if lan_urls else f"{scheme_cur}://127.0.0.1:{store.port}"
+        local_ip = base_url.split("://", 1)[-1].split(":", 1)[0]
+        if hasattr(store, "build_quick_pair_uri"):
+            return store.build_quick_pair_uri(base_url, local_ip)
         with store.lock:
             code = store.quick_code
             name = store.server_name
@@ -1161,6 +1165,35 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             f"&code={quote(code, safe='')}"
             f"&name={quote(name, safe='')}"
         )
+
+    def copy_to_clipboard(text_val: str, label_name: str = "Value") -> None:
+        if not text_val:
+            return
+        try:
+            root.clipboard_clear()
+            root.clipboard_append(text_val)
+            lbl_now_playing.configure(text=f"Copied {label_name}: {text_val}", fg=CYAN)
+        except Exception:
+            pass
+
+    def refresh_tailscale_ui_async(trigger_up: bool = False) -> None:
+        def worker() -> None:
+            if hasattr(store, "detect_tailscale_status"):
+                res = store.detect_tailscale_status(trigger_up=trigger_up)
+            else:
+                res = {}
+
+            def finish() -> None:
+                refresh_sidebar_tailscale_label()
+                if state_ui["tab"] in ("home", "folders", "settings"):
+                    refresh_current_tab()
+                if trigger_up and not res.get("tailscaleIp"):
+                    msg = res.get("status") or "Run: sudo tailscale up"
+                    messagebox.showinfo("Tailscale Remote Access", msg)
+
+            root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def draw_qr_on_canvas(canvas: tk.Canvas, uri: str) -> None:
         canvas.delete("all")
@@ -1966,6 +1999,21 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         code = store.quick_code
         lbl_code = tk.Label(qr_card, text=f"{code[:3]} {code[3:]}", bg=SURFACE, fg=GREEN, font=("Monospace", 15, "bold"))
         lbl_code.pack()
+        tk.Label(qr_card, text=f"LAN: {lan_primary}", bg=SURFACE, fg=MUTED, font=("Monospace", 8)).pack(pady=(2, 0))
+        if getattr(store, "remote_access_tailscale_enabled", False):
+            ts_ip_home = getattr(store, "tailscale_ipv4", "")
+            ts_text_home = (
+                f"Tailscale: {ts_ip_home}:{store.port}"
+                if ts_ip_home
+                else ("Tailscale: sudo tailscale up" if getattr(store, "tailscale_installed", False) else "Tailscale: Not installed")
+            )
+            tk.Label(
+                qr_card,
+                text=ts_text_home,
+                bg=SURFACE,
+                fg=GREEN if ts_ip_home else GOLD,
+                font=("Monospace", 8, "bold" if ts_ip_home else "normal"),
+            ).pack(pady=(1, 0))
 
         def do_new_code() -> None:
             new_c = store.refresh_quick_code()
@@ -2042,6 +2090,25 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
             height=32,
             radius=16,
         ).pack(side=tk.RIGHT)
+
+        net_box = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=14, pady=10)
+        net_box.pack(fill=tk.X, pady=(0, 10))
+        ts_snap_fld = store.get_tailscale_snapshot() if hasattr(store, "get_tailscale_snapshot") else {}
+        ts_ip_fld = ts_snap_fld.get("tailscaleIp") or ""
+        ts_enabled_fld = bool(ts_snap_fld.get("enabled", False))
+        net_left = tk.Frame(net_box, bg=SURFACE)
+        net_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(net_left, text=f"Local Wi-Fi URL:  {lan_primary}", bg=SURFACE, fg=TEXT, font=("Monospace", 9.5, "bold")).pack(anchor="w")
+        if ts_enabled_fld:
+            ts_lbl_txt = f"Tailscale IP:  {ts_ip_fld}  ({ts_snap_fld.get('tailscaleUrl')})" if ts_ip_fld else f"Tailscale:  {ts_snap_fld.get('status') or 'Run: sudo tailscale up'}"
+            tk.Label(net_left, text=ts_lbl_txt, bg=SURFACE, fg=GREEN if ts_ip_fld else GOLD, font=("Monospace", 9)).pack(anchor="w", pady=(2, 0))
+        else:
+            tk.Label(net_left, text="Remote Access (Tailscale): Off — enable in Settings to stream over cellular/remote Wi-Fi", bg=SURFACE, fg=MUTED, font=("Sans", 8.5)).pack(anchor="w", pady=(2, 0))
+        net_right = tk.Frame(net_box, bg=SURFACE)
+        net_right.pack(side=tk.RIGHT)
+        if ts_ip_fld and ts_enabled_fld:
+            PillButton(net_right, text="Copy Tailscale IP", command=lambda v=ts_ip_fld: copy_to_clipboard(v, "Tailscale IP"), bg_color=SURFACE_ALT, fg_color=GREEN, parent_bg=SURFACE, border_color=BORDER, width=136, height=28, radius=14).pack(side=tk.LEFT, padx=(0, 6))
+        PillButton(net_right, text="Configure Tailscale", command=lambda: switch_tab("settings"), bg_color=SURFACE_ALT, fg_color=CYAN, parent_bg=SURFACE, border_color=BORDER, width=136, height=28, radius=14).pack(side=tk.LEFT)
 
         fld_box = tk.Frame(content, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
         fld_box.pack(fill=tk.BOTH, expand=True)
@@ -2148,6 +2215,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 udp_discovery_enabled=bool(state_ui["udp_discovery"].get()),
                 auto_web_fallback=bool(state_ui["auto_web_fallback"].get()),
                 prefer_web_player=bool(state_ui["prefer_web_player"].get()),
+                remote_access_tailscale_enabled=bool(state_ui["remote_access_tailscale"].get()),
             )
             state_ui["pin"].set("")
             if restart_if_needed and res_u.get("restartRequired") and getattr(store, "_relaunch_callback", None):
@@ -2201,6 +2269,124 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         PillButton(srv_btns, text="Save Settings", command=lambda: save_all_settings_action(False), bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=118, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 6))
         if store.pin:
             PillButton(srv_btns, text="Clear PIN", command=clear_pin_cfg, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, border_color=BORDER, width=96, height=30, radius=15).pack(side=tk.LEFT)
+
+        # Card 2.5: Remote Access (Tailscale)
+        ts_snap_cfg = store.get_tailscale_snapshot() if hasattr(store, "get_tailscale_snapshot") else {}
+        ts_ip_cfg = ts_snap_cfg.get("tailscaleIp") or ""
+        ts_auth_cfg = ts_snap_cfg.get("authUrl") or ""
+        ts_dl_cfg = ts_snap_cfg.get("downloadUrl") or "https://tailscale.com/download/linux"
+        ts_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        ts_shell.pack(fill=tk.X, pady=(0, 12))
+        ts_cfg = tk.Frame(ts_shell, bg=SURFACE, padx=18, pady=14)
+        ts_cfg.pack(fill=tk.X)
+
+        ts_hdr_badge = (
+            f"CONNECTED · {ts_ip_cfg}"
+            if ts_ip_cfg
+            else ("OFF" if not state_ui["remote_access_tailscale"].get() else "ACTION NEEDED")
+        )
+        tk.Label(
+            ts_cfg,
+            text=f"Remote Access (Tailscale)   ·   {ts_hdr_badge}",
+            bg=SURFACE,
+            fg=GREEN if ts_ip_cfg else (GOLD if state_ui["remote_access_tailscale"].get() else MUTED),
+            font=("Sans", 10.5, "bold"),
+        ).pack(anchor="w", pady=(0, 4))
+
+        def toggle_tailscale_cfg() -> None:
+            is_on = bool(state_ui["remote_access_tailscale"].get())
+            store.update_config(remote_access_tailscale_enabled=is_on)
+            refresh_sidebar_tailscale_label()
+            if is_on:
+                refresh_tailscale_ui_async(trigger_up=False)
+            else:
+                refresh_current_tab()
+
+        tk.Checkbutton(
+            ts_cfg,
+            text="Enable Remote Access (Tailscale) — include 100.x.y.z IP in QR & enforce token auth",
+            variable=state_ui["remote_access_tailscale"],
+            command=toggle_tailscale_cfg,
+            bg=SURFACE,
+            fg=TEXT,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).pack(anchor="w")
+
+        ts_status_txt = ts_snap_cfg.get("status") or "Checking Tailscale..."
+        tk.Label(
+            ts_cfg,
+            text=f"Status: {ts_status_txt}",
+            bg=SURFACE,
+            fg=GREEN if ts_ip_cfg else (CORAL if not ts_snap_cfg.get("installed", True) else GOLD),
+            font=("Sans", 9),
+            wraplength=720,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 4))
+
+        if ts_ip_cfg:
+            tk.Label(
+                ts_cfg,
+                text=f"Local IP: {lan_primary}   |   Tailscale URL: {ts_snap_cfg.get('tailscaleUrl')}",
+                bg=SURFACE,
+                fg=TEXT,
+                font=("Monospace", 9),
+            ).pack(anchor="w", pady=(0, 8))
+
+        ts_btns = tk.Frame(ts_cfg, bg=SURFACE)
+        ts_btns.pack(anchor="w", pady=(2, 0))
+        PillButton(
+            ts_btns,
+            text="Check / Connect Tailscale",
+            command=lambda: refresh_tailscale_ui_async(trigger_up=True),
+            bg_color=CYAN,
+            fg_color=BG,
+            parent_bg=SURFACE,
+            border_color=CYAN,
+            width=184,
+            height=30,
+            radius=15,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        if ts_ip_cfg:
+            PillButton(
+                ts_btns,
+                text="Copy Tailscale IP",
+                command=lambda v=ts_ip_cfg: copy_to_clipboard(v, "Tailscale IP"),
+                bg_color=SURFACE_ALT,
+                fg_color=GREEN,
+                parent_bg=SURFACE,
+                border_color=BORDER,
+                width=136,
+                height=30,
+                radius=15,
+            ).pack(side=tk.LEFT, padx=(0, 8))
+        if ts_auth_cfg:
+            PillButton(
+                ts_btns,
+                text="Open Auth URL",
+                command=lambda u=ts_auth_cfg: open_release_url(u),
+                bg_color=SURFACE_ALT,
+                fg_color=GOLD,
+                parent_bg=SURFACE,
+                border_color=GOLD,
+                width=124,
+                height=30,
+                radius=15,
+            ).pack(side=tk.LEFT, padx=(0, 8))
+        if not ts_snap_cfg.get("installed", True):
+            PillButton(
+                ts_btns,
+                text="Download Tailscale",
+                command=lambda u=ts_dl_cfg: open_release_url(u),
+                bg_color=SURFACE_ALT,
+                fg_color=GOLD,
+                parent_bg=SURFACE,
+                border_color=GOLD,
+                width=144,
+                height=30,
+                radius=15,
+            ).pack(side=tk.LEFT)
 
         # Card 3: Playback & Website Player Preferences
         pb_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
@@ -2665,10 +2851,27 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     lbl_sb_code = tk.Label(side_pair, text=f"{sb_code_str[:3]} {sb_code_str[3:]}", bg=SURFACE_CARD, fg=GREEN, font=("Monospace", 15, "bold"))
     lbl_sb_code.pack(anchor="w", pady=(2, 2))
     tk.Label(side_pair, text=lan_primary, bg=SURFACE_CARD, fg=MUTED, font=("Monospace", 7.5)).pack(anchor="w")
+    lbl_sb_tailscale = tk.Label(side_pair, text="", bg=SURFACE_CARD, fg=GREEN, font=("Monospace", 7.5))
+
+    def refresh_sidebar_tailscale_label() -> None:
+        if getattr(store, "remote_access_tailscale_enabled", False):
+            ts_ip_sb = getattr(store, "tailscale_ipv4", "")
+            lbl_sb_tailscale.configure(
+                text=f"TS: {ts_ip_sb}:{store.port}" if ts_ip_sb else "TS: sudo tailscale up",
+                fg=GREEN if ts_ip_sb else GOLD,
+            )
+            if not lbl_sb_tailscale.winfo_ismapped():
+                lbl_sb_tailscale.pack(anchor="w", pady=(1, 0))
+        elif lbl_sb_tailscale.winfo_ismapped():
+            lbl_sb_tailscale.pack_forget()
+
+    refresh_sidebar_tailscale_label()
 
     refresh_current_tab()
     refresh_update_ui()
     root.after(2800, refresh_update_ui)
+    if getattr(store, "remote_access_tailscale_enabled", False):
+        root.after(900, lambda: refresh_tailscale_ui_async(trigger_up=False))
     if not getattr(store, "profile_setup_completed", True):
         root.after(450, lambda: open_profiles_dialog(True))
 

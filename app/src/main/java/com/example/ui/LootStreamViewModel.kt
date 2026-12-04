@@ -124,6 +124,12 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     val serverOnlineStatus: StateFlow<Map<String, Boolean>> = repository.serverOnlineStatus
 
+    private val _isTailscaleRemoteEnabled = MutableStateFlow(preferences.isTailscaleRemoteEnabled)
+    val isTailscaleRemoteEnabled: StateFlow<Boolean> = _isTailscaleRemoteEnabled.asStateFlow()
+
+    private val _remoteTailscaleUrl = MutableStateFlow(preferences.remoteTailscaleUrl)
+    val remoteTailscaleUrl: StateFlow<String> = _remoteTailscaleUrl.asStateFlow()
+
     val hostProfiles: StateFlow<List<HostProfile>> = repository.observeHostProfiles()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
@@ -849,17 +855,35 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setTailscaleRemoteEnabled(enabled: Boolean) {
+        preferences.isTailscaleRemoteEnabled = enabled
+        _isTailscaleRemoteEnabled.value = enabled
+    }
+
+    fun setRemoteTailscaleUrl(url: String) {
+        val trimmed = url.trim()
+        preferences.remoteTailscaleUrl = trimmed
+        _remoteTailscaleUrl.value = trimmed
+    }
+
     fun connectHostServer(
         url: String,
         pin: String,
+        remoteUrl: String = "",
         onComplete: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
+        val effectiveRemote = remoteUrl.trim().ifBlank { _remoteTailscaleUrl.value }
+        if (effectiveRemote.isNotBlank()) {
+            setRemoteTailscaleUrl(effectiveRemote)
+        }
         viewModelScope.launch {
             _isSyncing.value = true
             _errorMessage.value = null
-            val res = repository.connectHostServer(url, pin)
+            val res = repository.connectHostServer(url, pin, remoteUrl = effectiveRemote)
             _isSyncing.value = false
             res.onSuccess { srv ->
+                _remoteTailscaleUrl.value = preferences.remoteTailscaleUrl
+                _isTailscaleRemoteEnabled.value = preferences.isTailscaleRemoteEnabled
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
                 refreshStorageMetrics()
@@ -875,18 +899,26 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     fun connectWithSixDigitCode(
         code: String,
         preferredUrl: String? = null,
+        remoteUrl: String? = null,
         onComplete: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
+        val effectiveRemote = remoteUrl?.trim()?.ifBlank { null } ?: _remoteTailscaleUrl.value.ifBlank { null }
+        if (!effectiveRemote.isNullOrBlank()) {
+            setRemoteTailscaleUrl(effectiveRemote)
+        }
         viewModelScope.launch {
             _isSyncing.value = true
             _errorMessage.value = null
             val res = repository.connectHostWithQuickCode(
                 quickCode = code,
                 knownHosts = _discoveredHosts.value,
-                preferredUrl = preferredUrl
+                preferredUrl = preferredUrl,
+                remoteUrl = effectiveRemote
             )
             _isSyncing.value = false
             res.onSuccess { srv ->
+                _remoteTailscaleUrl.value = preferences.remoteTailscaleUrl
+                _isTailscaleRemoteEnabled.value = preferences.isTailscaleRemoteEnabled
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
                 refreshStorageMetrics()
@@ -910,16 +942,28 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             onComplete(false, msg)
             return
         }
+        if (parsed.url.isNotBlank() && !LootStreamHostClient.isTailscaleAddress(parsed.url)) {
+            preferences.localHostUrl = parsed.url
+        } else if (parsed.url.isNotBlank() && preferences.localHostUrl.isBlank()) {
+            preferences.localHostUrl = parsed.url
+        }
+        if (parsed.remoteUrl.isNotBlank()) {
+            setRemoteTailscaleUrl(parsed.remoteUrl)
+            setTailscaleRemoteEnabled(true)
+        }
         viewModelScope.launch {
             _isSyncing.value = true
             _errorMessage.value = null
             val res = repository.connectHostServer(
                 rawUrl = parsed.url,
                 pin = "",
-                quickCode = parsed.code
+                quickCode = parsed.code,
+                remoteUrl = parsed.remoteUrl
             )
             _isSyncing.value = false
             res.onSuccess { srv ->
+                _remoteTailscaleUrl.value = preferences.remoteTailscaleUrl
+                _isTailscaleRemoteEnabled.value = preferences.isTailscaleRemoteEnabled
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
                 refreshStorageMetrics()

@@ -338,6 +338,41 @@ def extract_rom_bytes(full_path: str) -> Optional[Tuple[bytes, str, str]]:
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
+def is_tailscale_ipv4(ip: str) -> bool:
+    parts = str(ip or "").strip().split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        o1 = int(parts[0])
+        o2 = int(parts[1])
+        o3 = int(parts[2])
+        o4 = int(parts[3])
+    except ValueError:
+        return False
+    return o1 == 100 and (64 <= o2 <= 127) and (0 <= o3 <= 255) and (0 <= o4 <= 255)
+
+
+def get_tailscale_ipv4_address() -> str:
+    ts_bin = shutil.which("tailscale") or ("/usr/bin/tailscale" if os.path.isfile("/usr/bin/tailscale") else "")
+    if not ts_bin:
+        return ""
+    try:
+        res = subprocess.run(
+            [ts_bin, "ip", "-4"],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+        )
+        if res.returncode == 0:
+            for line in (res.stdout or "").splitlines():
+                cand = line.strip()
+                if is_tailscale_ipv4(cand):
+                    return cand
+    except Exception:
+        pass
+    return ""
+
+
 def get_lan_ipv4_addresses() -> List[str]:
     ips: List[str] = []
     try:
@@ -346,7 +381,7 @@ def get_lan_ipv4_addresses() -> List[str]:
         sock.connect(("10.255.255.255", 1))
         primary = sock.getsockname()[0]
         sock.close()
-        if primary and not primary.startswith("127."):
+        if primary and not primary.startswith("127.") and not is_tailscale_ipv4(primary):
             ips.append(primary)
     except Exception:
         pass
@@ -354,10 +389,12 @@ def get_lan_ipv4_addresses() -> List[str]:
     try:
         out = subprocess.check_output(["ip", "-4", "-o", "addr", "show"], text=True, timeout=1.5)
         for line in out.splitlines():
+            if " tailscale" in line.lower():
+                continue
             m = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", line)
             if m:
                 ip = m.group(1)
-                if not ip.startswith("127.") and ip not in ips:
+                if not ip.startswith("127.") and not is_tailscale_ipv4(ip) and ip not in ips:
                     ips.append(ip)
     except Exception:
         pass
@@ -394,9 +431,10 @@ def ensure_self_signed_tls_cert(
         os.makedirs(os.path.dirname(out_cert), mode=0o700, exist_ok=True)
         os.makedirs(os.path.dirname(out_key), mode=0o700, exist_ok=True)
         lan_ips = get_lan_ipv4_addresses()
+        ts_ip = get_tailscale_ipv4_address()
         hostname = socket.gethostname()
         san_entries = ["DNS:localhost", f"DNS:{hostname}", "IP:127.0.0.1", "IP:::1"]
-        for ip in lan_ips:
+        for ip in lan_ips + ([ts_ip] if ts_ip else []):
             entry = f"IP:{ip}"
             if entry not in san_entries:
                 san_entries.append(entry)
@@ -928,6 +966,13 @@ class LinuxHostStore:
         self.retroarch_path: str = ""
         self.retroarch_cores_dir: str = ""
         self.prefer_native_retroarch: bool = False
+        self.remote_access_tailscale_enabled: bool = False
+        self.tailscale_installed: bool = False
+        self.tailscale_logged_in: bool = False
+        self.tailscale_ipv4: str = ""
+        self.tailscale_auth_url: str = ""
+        self.tailscale_status_message: str = "Remote access off"
+        self._tailscale_lock = threading.Lock()
 
         self.auto_check_updates: bool = True
         self.last_update_check_at: int = 0
@@ -973,6 +1018,8 @@ class LinuxHostStore:
                 self.folders.append(abs_f)
 
         self.scan_library()
+        if self.remote_access_tailscale_enabled:
+            threading.Thread(target=lambda: self.detect_tailscale_status(trigger_up=False), daemon=True).start()
 
     def active_scheme(self) -> str:
         return "https" if self.https_active else "http"
@@ -1064,6 +1111,8 @@ class LinuxHostStore:
             self.retroarch_cores_dir = str(data.get("retroarchCoresDir") or "").strip()
             if "preferNativeRetroArch" in data:
                 self.prefer_native_retroarch = bool(data.get("preferNativeRetroArch", False))
+            if "remoteAccessTailscaleEnabled" in data:
+                self.remote_access_tailscale_enabled = bool(data.get("remoteAccessTailscaleEnabled", False))
         except Exception:
             pass
 
@@ -1091,6 +1140,7 @@ class LinuxHostStore:
                         "retroarchPath": self.retroarch_path,
                         "retroarchCoresDir": self.retroarch_cores_dir,
                         "preferNativeRetroArch": self.prefer_native_retroarch,
+                        "remoteAccessTailscaleEnabled": self.remote_access_tailscale_enabled,
                         "folders": self.folders,
                         "tokens": sorted(self.tokens),
                         "progress": self.progress,
@@ -1396,9 +1446,11 @@ class LinuxHostStore:
         retroarch_path: Optional[str] = None,
         retroarch_cores_dir: Optional[str] = None,
         prefer_native_retroarch: Optional[bool] = None,
+        remote_access_tailscale_enabled: Optional[bool] = None,
     ) -> dict:
         restart_needed = False
         cert_msg = ""
+        ts_turned_on = False
         with self.lock:
             if server_name is not None and server_name.strip():
                 self.server_name = server_name.strip()
@@ -1439,7 +1491,16 @@ class LinuxHostStore:
                 self.retroarch_cores_dir = str(retroarch_cores_dir).strip()
             if prefer_native_retroarch is not None:
                 self.prefer_native_retroarch = bool(prefer_native_retroarch)
+            if remote_access_tailscale_enabled is not None:
+                new_ts = bool(remote_access_tailscale_enabled)
+                if new_ts and not self.remote_access_tailscale_enabled:
+                    ts_turned_on = True
+                self.remote_access_tailscale_enabled = new_ts
+                if not new_ts:
+                    self.tailscale_status_message = "Remote access off"
             self._save_state()
+        if ts_turned_on:
+            self.detect_tailscale_status(trigger_up=False)
 
         if self.use_https:
             ok_cert, c_out, k_out, c_msg = ensure_self_signed_tls_cert(
@@ -1992,6 +2053,179 @@ class LinuxHostStore:
             ),
         }
 
+    def get_tailscale_url(self) -> str:
+        with self.lock:
+            ts_ip = self.tailscale_ipv4
+            port = self.port
+            scheme = self.active_scheme()
+        return f"{scheme}://{ts_ip}:{port}" if ts_ip else ""
+
+    def get_tailscale_snapshot(self) -> dict:
+        with self.lock:
+            enabled = bool(self.remote_access_tailscale_enabled)
+            installed = bool(self.tailscale_installed)
+            logged_in = bool(self.tailscale_logged_in)
+            ts_ip = self.tailscale_ipv4
+            auth_url = self.tailscale_auth_url
+            status = self.tailscale_status_message or ("Remote access off" if not enabled else "Checking Tailscale...")
+            ts_url = f"{self.active_scheme()}://{ts_ip}:{self.port}" if ts_ip else ""
+        return {
+            "enabled": enabled,
+            "installed": installed,
+            "loggedIn": logged_in,
+            "tailscaleIp": ts_ip,
+            "tailscaleUrl": ts_url,
+            "authUrl": auth_url,
+            "status": status,
+            "downloadUrl": "https://tailscale.com/download/linux",
+        }
+
+    def detect_tailscale_status(self, trigger_up: bool = False) -> dict:
+        with self._tailscale_lock:
+            ts_bin = shutil.which("tailscale") or ("/usr/bin/tailscale" if os.path.isfile("/usr/bin/tailscale") else "")
+            if not ts_bin:
+                with self.lock:
+                    self.tailscale_installed = False
+                    self.tailscale_logged_in = False
+                    self.tailscale_ipv4 = ""
+                    self.tailscale_auth_url = ""
+                    self.tailscale_status_message = (
+                        "Tailscale is not installed — install it from https://tailscale.com/download/linux"
+                        if self.remote_access_tailscale_enabled
+                        else "Remote access off"
+                    )
+                return self.get_tailscale_snapshot()
+
+            found_ip = ""
+            try:
+                ip_res = subprocess.run(
+                    [ts_bin, "ip", "-4"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2.5,
+                )
+                if ip_res.returncode == 0:
+                    for line in (ip_res.stdout or "").splitlines():
+                        cand = line.strip()
+                        if is_tailscale_ipv4(cand):
+                            found_ip = cand
+                            break
+            except Exception:
+                found_ip = ""
+
+            if found_ip:
+                with self.lock:
+                    prev_ip = self.tailscale_ipv4
+                    self.tailscale_installed = True
+                    self.tailscale_logged_in = True
+                    self.tailscale_ipv4 = found_ip
+                    self.tailscale_auth_url = ""
+                    self.tailscale_status_message = f"Connected ({found_ip})"
+                if prev_ip != found_ip:
+                    self.log_event(f"Tailscale ready at {found_ip}")
+                return self.get_tailscale_snapshot()
+
+            auth_url = ""
+            backend_state = ""
+            try:
+                st_res = subprocess.run(
+                    [ts_bin, "status", "--json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                )
+                raw_json = (st_res.stdout or "").strip()
+                if raw_json.startswith("{"):
+                    parsed_st = json.loads(raw_json)
+                    backend_state = str(parsed_st.get("BackendState") or "")
+                    auth_url = str(parsed_st.get("AuthURL") or "").strip()
+            except Exception:
+                pass
+
+            if trigger_up and not auth_url:
+                try:
+                    up_res = subprocess.run(
+                        [ts_bin, "up", "--timeout=2s"],
+                        capture_output=True,
+                        text=True,
+                        stdin=subprocess.DEVNULL,
+                        timeout=3.5,
+                    )
+                    combined = f"{up_res.stdout or ''}\n{up_res.stderr or ''}"
+                    m_url = re.search(r"https://[^\s\"'<>]+", combined)
+                    if m_url:
+                        auth_url = m_url.group(0).rstrip(".,);")
+                    if up_res.returncode == 0:
+                        recheck_ip = get_tailscale_ipv4_address()
+                        if recheck_ip:
+                            with self.lock:
+                                self.tailscale_installed = True
+                                self.tailscale_logged_in = True
+                                self.tailscale_ipv4 = recheck_ip
+                                self.tailscale_auth_url = ""
+                                self.tailscale_status_message = f"Connected ({recheck_ip})"
+                            self.log_event(f"Tailscale connected at {recheck_ip}")
+                            return self.get_tailscale_snapshot()
+                except subprocess.TimeoutExpired as exc:
+                    partial = f"{exc.stdout or ''}\n{exc.stderr or ''}"
+                    if isinstance(partial, bytes):
+                        partial = partial.decode("utf-8", errors="replace")
+                    m_url = re.search(r"https://[^\s\"'<>]+", partial)
+                    if m_url:
+                        auth_url = m_url.group(0).rstrip(".,);")
+                except Exception:
+                    pass
+
+            if auth_url and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and trigger_up:
+                try:
+                    webbrowser.open(auth_url)
+                except Exception:
+                    pass
+
+            if auth_url:
+                msg = f"Tailscale login required — sign in at {auth_url} or run: sudo tailscale up"
+            elif backend_state == "Stopped":
+                msg = "Tailscale is stopped — run: sudo tailscale up"
+            else:
+                msg = "Tailscale is not logged in — run: sudo tailscale up"
+
+            with self.lock:
+                self.tailscale_installed = True
+                self.tailscale_logged_in = False
+                self.tailscale_ipv4 = ""
+                self.tailscale_auth_url = auth_url
+                self.tailscale_status_message = msg
+            self.log_event(msg)
+            return self.get_tailscale_snapshot()
+
+    def build_quick_pair_uri(
+        self,
+        primary_url: Optional[str] = None,
+        local_ip: Optional[str] = None,
+    ) -> str:
+        lan_ips = get_lan_ipv4_addresses()
+        eff_local_ip = (local_ip or (lan_ips[0] if lan_ips else "127.0.0.1")).strip()
+        scheme = self.active_scheme()
+        eff_url = (primary_url or f"{scheme}://{eff_local_ip}:{self.port}").strip()
+        with self.lock:
+            code = self.quick_code
+            name = self.server_name
+            port = self.port
+            ts_enabled = bool(self.remote_access_tailscale_enabled)
+            ts_ip = self.tailscale_ipv4
+        payload = {
+            "url": eff_url,
+            "localIp": eff_local_ip,
+            "port": port,
+            "code": code,
+            "name": name,
+        }
+        if ts_enabled and ts_ip:
+            payload["tailscaleIp"] = ts_ip
+            payload["remoteIp"] = ts_ip
+            payload["remoteUrl"] = f"{scheme}://{ts_ip}:{port}"
+        return json.dumps(payload, separators=(",", ":"))
+
     def refresh_quick_code(self) -> str:
         with self.lock:
             self.quick_code = f"{secrets.randbelow(1000000):06d}"
@@ -2113,19 +2347,32 @@ class LinuxHostStore:
         self.trigger_background_enrichment(force=False)
         return scanned
 
-    def is_valid_token(self, auth_header: Optional[str]) -> bool:
-        with self.lock:
-            if auth_header and auth_header.lower().startswith("bearer "):
-                token = auth_header[7:].strip()
-                return bool(token) and token in self.tokens
-            return False
+    @staticmethod
+    def extract_token(auth_header: Optional[str], token_param: Optional[str] = None) -> str:
+        if auth_header and auth_header.lower().startswith("bearer "):
+            tok = auth_header[7:].strip()
+            if tok:
+                return tok
+        if token_param:
+            tok = str(token_param).strip()
+            if tok:
+                return tok
+        return ""
 
-    def is_authorized(self, auth_header: Optional[str]) -> bool:
+    def is_valid_token(self, auth_header: Optional[str], token_param: Optional[str] = None) -> bool:
+        token = self.extract_token(auth_header, token_param)
+        if not token:
+            return False
         with self.lock:
-            if auth_header and auth_header.lower().startswith("bearer "):
-                token = auth_header[7:].strip()
-                if token and token in self.tokens:
-                    return True
+            return token in self.tokens
+
+    def is_authorized(self, auth_header: Optional[str], token_param: Optional[str] = None) -> bool:
+        token = self.extract_token(auth_header, token_param)
+        with self.lock:
+            if token and token in self.tokens:
+                return True
+            if self.remote_access_tailscale_enabled:
+                return False
             return (not self.pin) and (len(self.tokens) == 0)
 
     def has_metadata_keys(self) -> bool:
@@ -3648,9 +3895,24 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    def _query_token(self, parsed) -> str:
+        qs = parse_qs(parsed.query)
+        return (qs.get("token") or [""])[0].strip()
+
+    def _is_request_authorized(self, parsed) -> bool:
+        return self.store.is_authorized(self.headers.get("Authorization"), self._query_token(parsed))
+
+    def _is_request_token_valid(self, parsed) -> bool:
+        return self.store.is_valid_token(self.headers.get("Authorization"), self._query_token(parsed))
+
     def do_HEAD(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/stream/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             qs = parse_qs(parsed.query)
             extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
             self._serve_stream(parsed.path, head_only=True, extract_rom=extract_rom)
@@ -3719,7 +3981,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/library":
-            if not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             items = self.store.build_public_items()
@@ -3741,7 +4003,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/stats":
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             profiles_payload = self.store.get_profiles_payload()
@@ -3760,19 +4022,25 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/profiles":
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             self._send_json(200, self.store.get_profiles_payload())
             return
 
         if path.startswith("/api/stream/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
             qs = parse_qs(parsed.query)
             extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
             self._serve_stream(path, head_only=False, extract_rom=extract_rom)
             return
 
         if path.startswith("/api/artwork/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
             item_id = unquote(path[len("/api/artwork/") :])
             qs = parse_qs(parsed.query)
             kind = (qs.get("kind") or ["poster"])[0]
@@ -3801,6 +4069,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/items/") and path.endswith("/subtitles"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
             raw_id = path[len("/api/items/") : -len("/subtitles")].strip("/")
             item_id = unquote(raw_id)
             qs = parse_qs(parsed.query)
@@ -3831,7 +4102,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/games/") and path.endswith("/autosave"):
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             raw_id = path[len("/api/games/") : -len("/autosave")].strip("/")
@@ -3843,7 +4114,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/metadata/lookup":
-            if not self._is_local_loopback() and not self.store.is_valid_token(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_token_valid(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             qs = parse_qs(parsed.query)
@@ -3879,7 +4150,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/metadata/search":
-            if not self._is_local_loopback() and not self.store.is_valid_token(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_token_valid(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             qs = parse_qs(parsed.query)
@@ -3917,17 +4188,15 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             scheme = self.store.active_scheme()
             lan_urls = [f"{scheme}://{ip}:{self.store.port}" for ip in lan_ips]
             primary_url = lan_urls[0] if lan_urls else f"{scheme}://127.0.0.1:{self.store.port}"
+            local_ip = lan_ips[0] if lan_ips else "127.0.0.1"
             tmdb_set, omdb_set = self.store.get_metadata_provider_status()
             upd_info = self.store.get_update_status()
             cert_resolved, key_resolved = self.store.resolve_tls_paths()
             profiles_payload = self.store.get_profiles_payload()
+            ts_snap = self.store.get_tailscale_snapshot()
+            quick_pair_uri = self.store.build_quick_pair_uri(primary_url, local_ip)
             with self.store.lock:
                 quick_code = self.store.quick_code
-                quick_pair_uri = (
-                    f"lootstream://pair?url={quote(primary_url, safe='')}"
-                    f"&code={quote(quick_code, safe='')}"
-                    f"&name={quote(self.store.server_name, safe='')}"
-                )
                 self._send_json(
                     200,
                     {
@@ -3951,6 +4220,14 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "retroarchPath": self.store.retroarch_path,
                         "retroarchCoresDir": self.store.retroarch_cores_dir,
                         "preferNativeRetroArch": self.store.prefer_native_retroarch,
+                        "remoteAccessTailscaleEnabled": ts_snap["enabled"],
+                        "tailscaleInstalled": ts_snap["installed"],
+                        "tailscaleLoggedIn": ts_snap["loggedIn"],
+                        "tailscaleIp": ts_snap["tailscaleIp"],
+                        "tailscaleUrl": ts_snap["tailscaleUrl"],
+                        "tailscaleStatus": ts_snap["status"],
+                        "tailscaleAuthUrl": ts_snap["authUrl"],
+                        "tailscaleDownloadUrl": ts_snap["downloadUrl"],
                         "requiresPin": bool(self.store.pin),
                         "metadataProvidersConfigured": True,
                         "imdbEnabled": True,
@@ -3971,6 +4248,23 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "items": items,
                     },
                 )
+            return
+
+        if path == "/api/host/tailscale":
+            qs = parse_qs(parsed.query)
+            do_refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+            if do_refresh:
+                ts_snap = self.store.detect_tailscale_status(trigger_up=False)
+            else:
+                ts_snap = self.store.get_tailscale_snapshot()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    **ts_snap,
+                    "quickPairUri": self.store.build_quick_pair_uri(),
+                },
+            )
             return
 
         if path == "/api/retroarch/cores":
@@ -4037,6 +4331,10 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     {"deviceName": device_name, "pairedAt": int(time.time() * 1000)}
                 )
                 self.store._save_state()
+                ts_enabled = bool(self.store.remote_access_tailscale_enabled)
+                ts_ip = self.store.tailscale_ipv4
+                scheme = self.store.active_scheme()
+                port = self.store.port
                 resp = {
                     "token": token,
                     "serverId": self.store.server_id,
@@ -4044,13 +4342,15 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     "version": APP_VERSION,
                     "hostPlatform": "Linux",
                 }
+                if ts_enabled and ts_ip:
+                    resp["tailscaleIp"] = ts_ip
+                    resp["remoteUrl"] = f"{scheme}://{ts_ip}:{port}"
             self.store.log_event(f"Paired Android device: {device_name}")
             self._send_json(200, resp)
             return
 
         if path.startswith("/api/items/"):
-            is_local_loopback = self.client_address[0] in ("127.0.0.1", "::1")
-            if not is_local_loopback and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             rest = path[len("/api/items/") :]
@@ -4114,7 +4414,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/games/") and path.endswith("/autosave"):
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             raw_id = path[len("/api/games/") : -len("/autosave")].strip("/")
@@ -4128,7 +4428,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/profiles":
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             payload = self._read_json_body()
@@ -4142,7 +4442,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/profiles/select":
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             payload = self._read_json_body()
@@ -4151,7 +4451,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/profiles/"):
-            if not self._is_local_loopback() and not self.store.is_authorized(self.headers.get("Authorization")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
             rest = path[len("/api/profiles/") :]
@@ -4222,6 +4522,11 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 retroarch_path=payload.get("retroarchPath") if "retroarchPath" in payload else None,
                 retroarch_cores_dir=payload.get("retroarchCoresDir") if "retroarchCoresDir" in payload else None,
                 prefer_native_retroarch=payload.get("preferNativeRetroArch") if "preferNativeRetroArch" in payload else None,
+                remote_access_tailscale_enabled=(
+                    payload.get("remoteAccessTailscaleEnabled")
+                    if "remoteAccessTailscaleEnabled" in payload
+                    else None
+                ),
             )
             apply_restart = bool(payload.get("applyRestart", False)) and bool(res.get("restartRequired"))
             if apply_restart and self.store._relaunch_callback is not None:
@@ -4230,6 +4535,35 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             else:
                 res["restarting"] = False
             self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if path == "/api/host/tailscale":
+            payload = self._read_json_body()
+            trigger_login = bool(payload.get("login", False))
+            if "enabled" in payload:
+                next_enabled = bool(payload.get("enabled"))
+                with self.store.lock:
+                    self.store.remote_access_tailscale_enabled = next_enabled
+                    if not next_enabled:
+                        self.store.tailscale_status_message = "Remote access off"
+                    self.store._save_state()
+                self.store.log_event(
+                    "Enabled Tailscale Remote Access" if next_enabled else "Disabled Tailscale Remote Access"
+                )
+            with self.store.lock:
+                is_enabled = bool(self.store.remote_access_tailscale_enabled)
+            if is_enabled or trigger_login:
+                ts_snap = self.store.detect_tailscale_status(trigger_up=trigger_login)
+            else:
+                ts_snap = self.store.get_tailscale_snapshot()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    **ts_snap,
+                    "quickPairUri": self.store.build_quick_pair_uri(),
+                },
+            )
             return
 
         if path == "/api/retroarch/launch":
@@ -4263,13 +4597,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             new_code = self.store.refresh_quick_code()
             lan_ips = get_lan_ipv4_addresses()
             scheme = self.store.active_scheme()
-            primary_url = f"{scheme}://{lan_ips[0]}:{self.store.port}" if lan_ips else f"{scheme}://127.0.0.1:{self.store.port}"
-            with self.store.lock:
-                quick_pair_uri = (
-                    f"lootstream://pair?url={quote(primary_url, safe='')}"
-                    f"&code={quote(new_code, safe='')}"
-                    f"&name={quote(self.store.server_name, safe='')}"
-                )
+            local_ip = lan_ips[0] if lan_ips else "127.0.0.1"
+            primary_url = f"{scheme}://{local_ip}:{self.store.port}"
+            quick_pair_uri = self.store.build_quick_pair_uri(primary_url, local_ip)
             self._send_json(200, {"ok": True, "quickCode": new_code, "quickPairUri": quick_pair_uri})
             return
 
@@ -4731,6 +5061,12 @@ def main() -> None:
     print(f"LootStream Linux Host running at {local_url}")
     for u in lan_urls:
         print(f"  Android LAN URL: {u}")
+    if store_ref.remote_access_tailscale_enabled:
+        ts_info = store_ref.detect_tailscale_status(trigger_up=False)
+        if ts_info.get("tailscaleUrl"):
+            print(f"  Tailscale Remote URL: {ts_info['tailscaleUrl']}")
+        else:
+            print(f"  Tailscale Remote: {ts_info.get('status') or 'Run: sudo tailscale up'}")
     print(f"  Indexed items: {len(store_ref.catalog)}")
     active_p = store_ref.get_active_profile()
     print(f"  Active Profile: {active_p['name']} (Max Rating: {active_p['maxRating']})")

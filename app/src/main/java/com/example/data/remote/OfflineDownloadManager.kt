@@ -104,7 +104,11 @@ class OfflineDownloadManager(
                     }
 
                     val server = item.serverId?.takeIf { it.isNotBlank() }?.let { serverDao.getById(it)?.toDomain() }
-                    val requestBuilder = Request.Builder().url(item.streamUrl).get()
+                    if (server != null) {
+                        ApiClient.registerHostCredentials(server.serverUrl, server.remoteUrl, server.accessToken)
+                    }
+                    val resolvedStreamUrl = ApiClient.resolveActiveUrl(context, item.streamUrl)
+                    val requestBuilder = Request.Builder().url(resolvedStreamUrl).get()
                     if (server != null && server.accessToken.isNotBlank()) {
                         requestBuilder.header("Authorization", "Bearer ${server.accessToken}")
                     }

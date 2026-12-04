@@ -967,6 +967,21 @@
     }
     const lan = (state.host && state.host.lanUrls && state.host.lanUrls[0]) || "http://127.0.0.1:8765";
     document.getElementById("sidebar-lan-url").textContent = lan;
+    const tsSideEl = document.getElementById("sidebar-tailscale-url");
+    if (tsSideEl) {
+      if (state.host && state.host.remoteAccessTailscaleEnabled) {
+        if (state.host.tailscaleUrl) {
+          tsSideEl.textContent = `TS: ${state.host.tailscaleUrl}`;
+          tsSideEl.style.color = "var(--accent-2)";
+        } else {
+          tsSideEl.textContent = state.host.tailscaleInstalled ? "TS: Login required" : "TS: Not installed";
+          tsSideEl.style.color = "var(--gold)";
+        }
+        tsSideEl.classList.remove("hidden");
+      } else {
+        tsSideEl.classList.add("hidden");
+      }
+    }
     const qCodeEl = document.getElementById("sidebar-quick-code");
     if (qCodeEl) {
       qCodeEl.textContent = state.host && state.host.quickCode ? formatSixDigit(state.host.quickCode) : "------";
@@ -1726,6 +1741,39 @@
     viewEl.appendChild(list);
   }
 
+  async function toggleTailscaleRemote(enabled, triggerLogin = false) {
+    try {
+      const body = {};
+      if (typeof enabled === "boolean") body.enabled = enabled;
+      if (triggerLogin) body.login = true;
+      showToast(triggerLogin ? "Checking / signing in to Tailscale..." : (enabled ? "Enabling Tailscale Remote Access..." : "Disabling Tailscale Remote Access..."));
+      const res = await apiJson("/api/host/tailscale", { method: "POST", body: JSON.stringify(body) });
+      if (state.host) {
+        state.host.remoteAccessTailscaleEnabled = !!res.enabled;
+        state.host.tailscaleInstalled = !!res.installed;
+        state.host.tailscaleLoggedIn = !!res.loggedIn;
+        state.host.tailscaleIp = res.tailscaleIp || "";
+        state.host.tailscaleUrl = res.tailscaleUrl || "";
+        state.host.tailscaleStatus = res.status || "";
+        if (res.authUrl !== undefined) state.host.tailscaleAuthUrl = res.authUrl;
+        if (res.downloadUrl) state.host.tailscaleDownloadUrl = res.downloadUrl;
+        if (res.quickPairUri) state.host.quickPairUri = res.quickPairUri;
+      }
+      updateSidebarCounters();
+      renderCurrentView();
+      if (res.tailscaleIp) {
+        showToast(`Tailscale ready at ${res.tailscaleIp}`);
+      } else if (res.status) {
+        showToast(res.status);
+      }
+      if (triggerLogin || enabled) {
+        setTimeout(() => refreshState(), 1800);
+      }
+    } catch (_) {
+      showToast("Could not update Tailscale settings");
+    }
+  }
+
   function renderHostView() {
     const host = state.host || {};
     const lanUrls = host.lanUrls || [];
@@ -1733,6 +1781,11 @@
     const logs = (host.activityLog || []).slice().reverse();
     const quickCode = host.quickCode || "000000";
     const pairUri = host.quickPairUri || `lootstream://pair?url=${encodeURIComponent(lanUrls[0] || "http://127.0.0.1:8765")}&code=${quickCode}`;
+    const tsEnabled = !!host.remoteAccessTailscaleEnabled;
+    const tsIp = host.tailscaleIp || "";
+    const tsUrl = host.tailscaleUrl || "";
+    const tsAuthUrl = host.tailscaleAuthUrl || "";
+    const tsDownloadUrl = host.tailscaleDownloadUrl || (host.hostPlatform === "Windows" ? "https://tailscale.com/download/windows" : "https://tailscale.com/download/linux");
 
     viewEl.innerHTML = `
       <div class="section-header">
@@ -1746,12 +1799,12 @@
     const grid = document.createElement("div");
     grid.className = "panel-grid";
 
-    // Easy Wi-Fi Login Card
+    // Easy Wi-Fi & Tailscale Login Card
     const pairCard = document.createElement("div");
     pairCard.className = "panel-card";
     pairCard.innerHTML = `
       <div class="section-header" style="margin-bottom:0">
-        <h3>Easy Wi-Fi Android Login</h3>
+        <h3>Easy Wi-Fi &amp; Remote Android Login</h3>
         <button class="btn-ghost btn-pill btn-sm" id="host-refresh-code-btn">New Code</button>
       </div>
       <div class="easy-pair-widget">
@@ -1759,15 +1812,40 @@
         <div class="easy-pair-meta">
           <span class="easy-pair-label">6-DIGIT QUICK CODE</span>
           <div class="quick-code-display">${escapeHtml(formatSixDigit(quickCode))}</div>
-          <div class="quick-code-hint">Open LootStream Android on the same Wi-Fi, tap <strong>Connect Host</strong>, and scan this QR or enter the 6-digit code.</div>
+          <div class="quick-code-hint">Open LootStream Android, tap <strong>Connect Host</strong>, and scan this QR or enter the 6-digit code.</div>
         </div>
       </div>
       <div class="field-group" style="margin-top:6px">
         <label>Active Android LAN URLs (${host.httpsActive ? "HTTPS TLS" : "HTTP"})</label>
         ${lanUrls.map((u) => `<div class="folder-item"><code>${escapeHtml(u)}</code><button class="btn-ghost btn-pill btn-sm copy-btn" data-url="${escapeHtml(u)}">Copy</button></div>`).join("")}
       </div>
+      <div class="switch-row" style="margin-top:8px">
+        <label for="host-tailscale-toggle">Remote Access (Tailscale)</label>
+        <input type="checkbox" id="host-tailscale-toggle" ${tsEnabled ? "checked" : ""} />
+      </div>
+      ${tsEnabled ? `
+      <div class="field-group" style="margin-top:6px">
+        <label>Tailscale Remote Endpoint</label>
+        ${tsIp ? `
+          <div class="folder-item"><code>${escapeHtml(tsUrl || tsIp)}</code><button class="btn-ghost btn-pill btn-sm copy-btn" data-url="${escapeHtml(tsIp)}">Copy IP</button></div>
+        ` : `
+          <div style="font-size:12px;color:var(--gold);line-height:1.45;margin-bottom:6px">${escapeHtml(host.tailscaleStatus || "Tailscale login required (run: sudo tailscale up)")}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn-glass btn-pill btn-sm" id="host-tailscale-login-btn" type="button">Check / Sign In Tailscale</button>
+            ${tsAuthUrl ? `<a class="btn-ghost btn-pill btn-sm" style="text-decoration:none" href="${escapeHtml(tsAuthUrl)}" target="_blank" rel="noopener">Open Auth URL</a>` : ""}
+            ${!host.tailscaleInstalled ? `<a class="btn-ghost btn-pill btn-sm" style="text-decoration:none" href="${escapeHtml(tsDownloadUrl)}" target="_blank" rel="noopener">Download Tailscale</a>` : ""}
+          </div>
+        `}
+      </div>` : ""}
     `;
     pairCard.querySelector("#host-refresh-code-btn").addEventListener("click", refreshQuickCode);
+    pairCard.querySelector("#host-tailscale-toggle").addEventListener("change", (e) => {
+      toggleTailscaleRemote(!!e.target.checked, false);
+    });
+    const hostTsLoginBtn = pairCard.querySelector("#host-tailscale-login-btn");
+    if (hostTsLoginBtn) {
+      hostTsLoginBtn.addEventListener("click", () => toggleTailscaleRemote(true, true));
+    }
     pairCard.querySelectorAll(".copy-btn").forEach((b) => {
       b.addEventListener("click", () => copyText(b.dataset.url));
     });
@@ -1964,6 +2042,51 @@
       b.addEventListener("click", () => copyText(b.dataset.url));
     });
     grid.appendChild(srvCard);
+
+    // 2.5 Remote Access (Tailscale) Card
+    const tsEnabledCfg = !!host.remoteAccessTailscaleEnabled;
+    const tsIpCfg = host.tailscaleIp || "";
+    const tsUrlCfg = host.tailscaleUrl || "";
+    const tsAuthCfg = host.tailscaleAuthUrl || "";
+    const tsDlCfg = host.tailscaleDownloadUrl || (isWindowsHost ? "https://tailscale.com/download/windows" : "https://tailscale.com/download/linux");
+    const tsCard = document.createElement("div");
+    tsCard.className = "panel-card";
+    tsCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>Remote Access (Tailscale)</h3>
+        <span class="version-pill ${tsIpCfg ? "ready" : ""}">${tsIpCfg ? `Connected (${escapeHtml(tsIpCfg)})` : (tsEnabledCfg ? "Needs Setup" : "Off")}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-sec);line-height:1.45">
+        Stream your library securely from anywhere over Tailscale. Includes your <code>100.x.y.z</code> Tailscale IP in the pairing QR code and requires token authentication on all requests.
+      </div>
+      <div class="switch-row">
+        <label for="cfg-tailscale-enabled">Enable Remote Access (Tailscale)</label>
+        <input type="checkbox" id="cfg-tailscale-enabled" ${tsEnabledCfg ? "checked" : ""} />
+      </div>
+      <div style="font-size:12px;color:${tsIpCfg ? "var(--accent-2)" : (tsEnabledCfg ? "var(--gold)" : "var(--text-muted)")};line-height:1.45">
+        ${escapeHtml(host.tailscaleStatus || (tsEnabledCfg ? "Checking Tailscale..." : "Remote access off"))}
+      </div>
+      ${tsIpCfg ? `
+      <div class="field-group">
+        <label>Tailscale IP / URL</label>
+        <div class="folder-item"><code>${escapeHtml(tsUrlCfg || tsIpCfg)}</code><button class="btn-ghost btn-pill btn-sm copy-btn" data-url="${escapeHtml(tsIpCfg)}">Copy IP</button></div>
+      </div>` : ""}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-primary btn-pill btn-sm" id="cfg-ts-connect-btn" type="button">Check / Sign In Tailscale</button>
+        ${tsAuthCfg ? `<a class="btn-glass btn-pill btn-sm" style="text-decoration:none" href="${escapeHtml(tsAuthCfg)}" target="_blank" rel="noopener">Open Auth URL</a>` : ""}
+        ${!host.tailscaleInstalled ? `<a class="btn-glass btn-pill btn-sm" style="text-decoration:none" href="${escapeHtml(tsDlCfg)}" target="_blank" rel="noopener">Download Tailscale</a>` : ""}
+      </div>
+    `;
+    tsCard.querySelector("#cfg-tailscale-enabled").addEventListener("change", (e) => {
+      toggleTailscaleRemote(!!e.target.checked, false);
+    });
+    tsCard.querySelector("#cfg-ts-connect-btn").addEventListener("click", () => {
+      toggleTailscaleRemote(true, true);
+    });
+    tsCard.querySelectorAll(".copy-btn").forEach((b) => {
+      b.addEventListener("click", () => copyText(b.dataset.url));
+    });
+    grid.appendChild(tsCard);
 
     // 3. Playback & Web Theater Behavior Card
     const playCard = document.createElement("div");
@@ -3115,6 +3238,9 @@
     const lanUrl = (host.lanUrls && host.lanUrls[0]) || "http://127.0.0.1:8765";
     const quickCode = host.quickCode || "000000";
     const pairUri = host.quickPairUri || `lootstream://pair?url=${encodeURIComponent(lanUrl)}&code=${quickCode}`;
+    const tsEnabledModal = !!host.remoteAccessTailscaleEnabled;
+    const tsIpModal = host.tailscaleIp || "";
+    const tsUrlModal = host.tailscaleUrl || "";
     qrModalBody.innerHTML = `
       <div class="qr-frame">${renderQrSvg(pairUri, 210)}</div>
       <div class="easy-pair-label">6-DIGIT WI-FI QUICK CODE</div>
@@ -3123,11 +3249,22 @@
         <code>${escapeHtml(lanUrl)}</code>
         <button class="btn-ghost btn-pill btn-sm" id="qr-modal-copy-btn">Copy URL</button>
       </div>
+      ${tsEnabledModal ? (tsIpModal ? `
+      <div class="folder-item" style="width:100%;justify-content:space-between">
+        <code style="color:var(--accent-2)">Tailscale: ${escapeHtml(tsUrlModal || tsIpModal)}</code>
+        <button class="btn-ghost btn-pill btn-sm" id="qr-modal-copy-ts-btn">Copy Tailscale</button>
+      </div>` : `
+      <div style="font-size:12px;color:var(--gold);text-align:center">${escapeHtml(host.tailscaleStatus || "Tailscale login required")}</div>
+      `) : ""}
       <div style="display:flex;gap:8px;justify-content:center;width:100%">
         <button class="btn-glass btn-pill btn-sm" id="qr-modal-refresh-btn">Generate New Code</button>
       </div>
     `;
     qrModalBody.querySelector("#qr-modal-copy-btn").addEventListener("click", () => copyText(lanUrl));
+    const tsCopyBtn = qrModalBody.querySelector("#qr-modal-copy-ts-btn");
+    if (tsCopyBtn) {
+      tsCopyBtn.addEventListener("click", () => copyText(tsIpModal));
+    }
     qrModalBody.querySelector("#qr-modal-refresh-btn").addEventListener("click", async () => {
       await refreshQuickCode();
       openQrModal();

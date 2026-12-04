@@ -345,4 +345,53 @@ class ExampleUnitTest {
         )
         assertEquals(1, byActor.size)
     }
+
+    @Test
+    fun tailscaleUrlNormalization_preservesHttpsAndExplicitPorts() {
+        assertEquals("https://my-pc.tailnet.ts.net", LootStreamHostClient.normalizeEndpointUrl("https://my-pc.tailnet.ts.net/"))
+        assertEquals("http://100.64.12.34:8080", LootStreamHostClient.normalizeEndpointUrl("100.64.12.34:8080/"))
+        assertEquals("http://100.64.12.34:8765", LootStreamHostClient.normalizeEndpointUrl("100.64.12.34"))
+        assertEquals("http://my-pc.tailnet.ts.net:9090", LootStreamHostClient.normalizeEndpointUrl("http://my-pc.tailnet.ts.net:9090"))
+    }
+
+    @Test
+    fun parsePairQrPayload_extractsDualLocalAndTailscaleUrls() {
+        val jsonPayload = """
+            {
+              "url": "http://192.168.1.44:8765",
+              "localIp": "192.168.1.44",
+              "tailscaleIp": "100.99.42.10",
+              "remoteIp": "100.99.42.10",
+              "port": 8765,
+              "code": "482910",
+              "name": "Living Room PC"
+            }
+        """.trimIndent()
+        val parsed = LootStreamHostClient.parsePairQrPayload(jsonPayload)!!
+        assertEquals("http://192.168.1.44:8765", parsed.url)
+        assertEquals("http://100.99.42.10:8765", parsed.remoteUrl)
+        assertEquals("482910", parsed.code)
+        assertEquals("Living Room PC", parsed.name)
+
+        val deepLinkPayload = "lootstream://pair?url=http%3A%2F%2F192.168.1.44%3A8765&tailscaleIp=100.88.1.5&port=8765&code=123456"
+        val parsedLink = LootStreamHostClient.parsePairQrPayload(deepLinkPayload)!!
+        assertEquals("http://192.168.1.44:8765", parsedLink.url)
+        assertEquals("http://100.88.1.5:8765", parsedLink.remoteUrl)
+        assertEquals("123456", parsedLink.code)
+    }
+
+    @Test
+    fun appPreferences_storesLocalRemoteAndToken() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = AppPreferences(context)
+        prefs.localHostUrl = "http://192.168.1.50:8765"
+        prefs.remoteTailscaleUrl = "http://100.70.20.30:8765"
+        prefs.pairingToken = "tok_tailscale_xyz"
+        prefs.isTailscaleRemoteEnabled = true
+
+        assertEquals("http://192.168.1.50:8765", prefs.localHostUrl)
+        assertEquals("http://100.70.20.30:8765", prefs.remoteTailscaleUrl)
+        assertEquals("tok_tailscale_xyz", prefs.pairingToken)
+        assertTrue(prefs.isTailscaleRemoteEnabled)
+    }
 }

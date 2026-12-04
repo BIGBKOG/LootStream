@@ -66,7 +66,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.remote.LootStreamHostClient
 import com.example.i18n.LocalAppStrings
+import com.example.preferences.AppPreferences
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGreen
 import com.google.zxing.BarcodeFormat
@@ -214,6 +216,18 @@ fun QrScannerDialog(
                                                     imgAnalysis.setAnalyzer(analysisExecutor) { image ->
                                                         decodeQrFromImageProxy(image, reader, hints)?.let { decoded ->
                                                             if (handledOnce.compareAndSet(false, true)) {
+                                                                LootStreamHostClient.parsePairQrPayload(decoded)?.let { parsed ->
+                                                                    val prefs = AppPreferences(context.applicationContext)
+                                                                    if (parsed.url.isNotBlank() && !LootStreamHostClient.isTailscaleAddress(parsed.url)) {
+                                                                        prefs.localHostUrl = parsed.url
+                                                                    } else if (parsed.url.isNotBlank() && prefs.localHostUrl.isBlank()) {
+                                                                        prefs.localHostUrl = parsed.url
+                                                                    }
+                                                                    if (parsed.remoteUrl.isNotBlank()) {
+                                                                        prefs.remoteTailscaleUrl = parsed.remoteUrl
+                                                                        prefs.isTailscaleRemoteEnabled = true
+                                                                    }
+                                                                }
                                                                 previewView.post {
                                                                     onQrScanned(decoded)
                                                                 }

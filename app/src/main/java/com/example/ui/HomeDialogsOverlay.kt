@@ -85,23 +85,29 @@ internal fun HomeDialogsOverlay(
     if (showHostDialog) {
         val discoveredHosts by viewModel.discoveredHosts.collectAsState()
         val isDiscoveringHosts by viewModel.isDiscoveringHosts.collectAsState()
+        val tailscaleRemoteEnabled by viewModel.isTailscaleRemoteEnabled.collectAsState()
+        val savedRemoteTailscaleUrl by viewModel.remoteTailscaleUrl.collectAsState()
         HostServerDialog(
             servers = servers,
             serverOnlineStatus = serverOnlineStatus,
             discoveredHosts = discoveredHosts,
             isDiscoveringHosts = isDiscoveringHosts,
             isSyncing = isSyncing,
+            initialTailscaleEnabled = tailscaleRemoteEnabled,
+            initialRemoteUrl = savedRemoteTailscaleUrl,
+            onTailscaleToggleChanged = { viewModel.setTailscaleRemoteEnabled(it) },
+            onRemoteUrlChanged = { viewModel.setRemoteTailscaleUrl(it) },
             onDismiss = { viewModel.setShowHostDialog(false) },
             onDiscoverHosts = { viewModel.discoverWifiHosts() },
             onProbeServersStatus = { viewModel.probeServersStatus() },
-            onConnectQuickCode = { code, preferredUrl, onDone ->
-                viewModel.connectWithSixDigitCode(code, preferredUrl, onDone)
+            onConnectQuickCode = { code, preferredUrl, remoteUrl, onDone ->
+                viewModel.connectWithSixDigitCode(code, preferredUrl, remoteUrl, onDone)
             },
             onConnectQrPayload = { rawQr, onDone ->
                 viewModel.connectFromQrPayload(rawQr, onDone)
             },
-            onConnect = { url, pin, onDone ->
-                viewModel.connectHostServer(url, pin, onDone)
+            onConnect = { url, remoteUrl, pin, onDone ->
+                viewModel.connectHostServer(url, pin, remoteUrl, onDone)
             },
             onSyncServer = { viewModel.syncServer(it) },
             onRemoveServer = { viewModel.removeServer(it) }

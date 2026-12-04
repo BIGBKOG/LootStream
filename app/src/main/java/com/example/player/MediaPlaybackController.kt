@@ -10,9 +10,15 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.data.model.MediaItem
 import com.example.data.model.PlayerResizeMode
+import com.example.data.remote.ApiClient
 import com.example.data.repository.MediaRepository
 import com.example.preferences.AppPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +71,40 @@ class MediaPlaybackController(
     )
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
+    private val httpDataSourceFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
+        .setUserAgent("LootStream-Android/1.0")
+        .setConnectTimeoutMs(12_000)
+        .setReadTimeoutMs(30_000)
+        .setAllowCrossProtocolRedirects(true)
+
+    private val resolvingDataSourceFactory = ResolvingDataSource.Factory(
+        DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory),
+        object : ResolvingDataSource.Resolver {
+            override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                val uriString = dataSpec.uri.toString()
+                if (!uriString.startsWith("http://", ignoreCase = true) &&
+                    !uriString.startsWith("https://", ignoreCase = true)
+                ) {
+                    return dataSpec
+                }
+                val resolvedUrl = ApiClient.resolveActiveUrl(context.applicationContext, uriString)
+                val token = ApiClient.getTokenForUrl(context.applicationContext, resolvedUrl)
+                    ?: ApiClient.getTokenForUrl(context.applicationContext, uriString)
+                    ?: preferences.pairingToken.takeIf { it.isNotBlank() && resolvedUrl.contains("/api/") }
+                val mergedHeaders = HashMap(dataSpec.httpRequestHeaders)
+                if (!token.isNullOrBlank() && !mergedHeaders.containsKey("Authorization") && resolvedUrl.contains("/api/")) {
+                    mergedHeaders["Authorization"] = "Bearer $token"
+                }
+                return dataSpec.buildUpon()
+                    .setUri(Uri.parse(resolvedUrl))
+                    .setHttpRequestHeaders(mergedHeaders)
+                    .build()
+            }
+        }
+    )
+
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)

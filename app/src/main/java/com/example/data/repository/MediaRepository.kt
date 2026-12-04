@@ -20,6 +20,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
 import com.example.preferences.AppPreferences
+import com.example.data.remote.ApiClient
 import com.example.data.remote.DownloadCompletionEvent
 import com.example.data.remote.DownloadTaskProgress
 import com.example.data.remote.HostOfflineException
@@ -188,47 +189,93 @@ class MediaRepository(private val context: Context) {
     suspend fun connectHostServer(
         rawUrl: String,
         pin: String,
-        quickCode: String = ""
+        quickCode: String = "",
+        remoteUrl: String = ""
     ): Result<HostServerConfig> = withContext(Dispatchers.IO) {
         runCatching {
-            val normalizedUrl = LootStreamHostClient.normalizeServerUrl(rawUrl)
+            val localCandidate = rawUrl.trim()
+                .takeIf { it.isNotEmpty() && !it.endsWith(".") }
+                ?.let { LootStreamHostClient.normalizeEndpointUrl(it) }
+                .orEmpty()
+            val remoteCandidate = remoteUrl.trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { LootStreamHostClient.normalizeEndpointUrl(it) }
+                .orEmpty()
+            val primaryUrl = localCandidate.ifBlank { remoteCandidate }
+            require(primaryUrl.isNotEmpty()) { "Host address cannot be empty" }
+            val fallbackUrl = if (localCandidate.isNotBlank() && remoteCandidate != primaryUrl) {
+                remoteCandidate
+            } else {
+                ""
+            }
             val pairResult = LootStreamHostClient.pairWithHost(
                 context = context,
-                rawUrl = normalizedUrl,
+                rawUrl = primaryUrl,
                 pin = pin,
-                quickCode = quickCode
+                quickCode = quickCode,
+                remoteFallbackUrl = fallbackUrl
             ).getOrThrow()
 
-            savePairedHostAndSync(normalizedUrl, pairResult)
+            val effectiveLocal = localCandidate
+                .ifBlank { pairResult.localUrl }
+                .ifBlank { primaryUrl }
+            val effectiveRemote = remoteCandidate
+                .ifBlank { pairResult.remoteUrl }
+            savePairedHostAndSync(effectiveLocal, effectiveRemote, pairResult)
         }
     }
 
     suspend fun connectHostWithQuickCode(
         quickCode: String,
         knownHosts: List<com.example.data.remote.DiscoveredHost>,
-        preferredUrl: String? = null
+        preferredUrl: String? = null,
+        remoteUrl: String? = null
     ): Result<HostServerConfig> = withContext(Dispatchers.IO) {
         runCatching {
+            val normalizedRemoteInput = remoteUrl?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { LootStreamHostClient.normalizeEndpointUrl(it) }
+                .orEmpty()
             val (resolvedUrl, pairResult) = LootStreamHostClient.pairWithAnyDiscoveredHost(
                 context = context,
                 quickCode = quickCode,
                 knownHosts = knownHosts,
-                preferredUrl = preferredUrl
+                preferredUrl = preferredUrl,
+                remoteUrl = normalizedRemoteInput.ifBlank { null }
             ).getOrThrow()
 
-            savePairedHostAndSync(resolvedUrl, pairResult)
+            val effectiveLocal = pairResult.localUrl.ifBlank { resolvedUrl }
+            val effectiveRemote = normalizedRemoteInput.ifBlank { pairResult.remoteUrl }
+            savePairedHostAndSync(effectiveLocal, effectiveRemote, pairResult)
         }
     }
 
     private suspend fun savePairedHostAndSync(
         normalizedUrl: String,
+        remoteUrl: String,
         pairResult: com.example.data.remote.HostPairResult
     ): HostServerConfig {
+        val cleanLocal = normalizedUrl.trim()
+        val cleanRemote = remoteUrl.trim()
+        if (cleanLocal.isNotBlank() && !LootStreamHostClient.isTailscaleAddress(cleanLocal)) {
+            preferences.localHostUrl = cleanLocal
+        } else if (cleanLocal.isNotBlank() && preferences.localHostUrl.isBlank()) {
+            preferences.localHostUrl = cleanLocal
+        }
+        if (cleanRemote.isNotBlank()) {
+            preferences.remoteTailscaleUrl = cleanRemote
+        }
+        if (pairResult.accessToken.isNotBlank()) {
+            preferences.pairingToken = pairResult.accessToken
+        }
+        ApiClient.registerHostCredentials(cleanLocal, cleanRemote, pairResult.accessToken)
+
         val deviceId = UUID.randomUUID().toString()
         val config = HostServerConfig(
             id = pairResult.serverId,
             name = pairResult.serverName,
-            serverUrl = normalizedUrl,
+            serverUrl = cleanLocal,
+            remoteUrl = cleanRemote,
             hostPlatform = pairResult.hostPlatform,
             accessToken = pairResult.accessToken,
             deviceId = deviceId,
@@ -259,6 +306,7 @@ class MediaRepository(private val context: Context) {
             servers.map { entity ->
                 async(Dispatchers.IO) {
                     val server = entity.toDomain()
+                    ApiClient.registerHostCredentials(server.serverUrl, server.remoteUrl, server.accessToken)
                     val res = LootStreamHostClient.probeServerStatus(context, server)
                     res.onSuccess { payload ->
                         _serverOnlineStatus.update { it + (server.id to true) }
@@ -392,7 +440,7 @@ class MediaRepository(private val context: Context) {
                     (prev.backdropUrl.isBlank() || (prev.posterUrl.isNotBlank() && prev.backdropUrl == prev.posterUrl))
                 val mergedBackdrop = when {
                     hostHasRealEpisodeBackdrop && (hostHasNewerMeta || prevHasStaleEpisodeBackdrop) -> item.backdropUrl
-                    keepPrevEnriched && prev!!.backdropUrl.isNotBlank() && !prevHasStaleEpisodeBackdrop -> prev.backdropUrl
+                    keepPrevEnriched && prev.backdropUrl.isNotBlank() && !prevHasStaleEpisodeBackdrop -> prev.backdropUrl
                     item.backdropUrl.isNotBlank() -> item.backdropUrl
                     prevHasStaleEpisodeBackdrop -> ""
                     else -> prev?.backdropUrl.orEmpty()
@@ -415,10 +463,10 @@ class MediaRepository(private val context: Context) {
                 val localProgressNewer = prev != null && prev.lastPlayedAt > item.lastPlayedAt
                 MediaItemEntity.fromDomain(
                     item.copy(
-                        title = if (keepPrevEnriched && prev!!.title.isNotBlank()) prev.title else item.title,
-                        posterUrl = if (keepPrevEnriched && prev!!.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
+                        title = if (keepPrevEnriched && prev.title.isNotBlank()) prev.title else item.title,
+                        posterUrl = if (keepPrevEnriched && prev.posterUrl.isNotBlank()) prev.posterUrl else item.posterUrl.ifBlank { prev?.posterUrl.orEmpty() },
                         backdropUrl = mergedBackdrop,
-                        overview = if (keepPrevEnriched && prev!!.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
+                        overview = if (keepPrevEnriched && prev.overview.isNotBlank()) prev.overview else item.overview.ifBlank { prev?.overview.orEmpty() },
                         releaseYear = if (hostHasNewerMeta) (item.releaseYear ?: prev?.releaseYear) else (prev?.releaseYear ?: item.releaseYear),
                         communityRating = if (hostHasNewerMeta) (item.communityRating ?: prev?.communityRating) else (prev?.communityRating ?: item.communityRating),
                         genres = if (hostHasNewerMeta) item.genres.ifEmpty { prev?.genres.orEmpty() } else (prev?.genres?.ifEmpty { item.genres } ?: item.genres),
@@ -427,8 +475,8 @@ class MediaRepository(private val context: Context) {
                         imdbId = if (hostHasNewerMeta) item.imdbId.ifBlank { prev?.imdbId.orEmpty() } else (prev?.imdbId?.ifBlank { item.imdbId } ?: item.imdbId),
                         contentRating = mergedContentRating,
                         metadataFetchedAt = if (hostHasNewerMeta) item.metadataFetchedAt else (prev?.metadataFetchedAt ?: item.metadataFetchedAt),
-                        playbackPositionMs = if (localProgressNewer) prev!!.playbackPositionMs else item.playbackPositionMs,
-                        watchStatus = if (localProgressNewer) prev!!.watchStatus else item.watchStatus,
+                        playbackPositionMs = if (localProgressNewer) prev.playbackPositionMs else item.playbackPositionMs,
+                        watchStatus = if (localProgressNewer) prev.watchStatus else item.watchStatus,
                         playCount = maxOf(item.playCount, prev?.playCount ?: 0),
                         lastPlayedAt = maxOf(item.lastPlayedAt, prev?.lastPlayedAt ?: 0L),
                         isWatchlist = preservedWatchlist,
@@ -489,8 +537,8 @@ class MediaRepository(private val context: Context) {
             }
         }
         when {
-            offlineError != null -> Result.failure(offlineError!!)
-            otherError != null && totalSynced == 0 -> Result.failure(otherError!!)
+            offlineError != null -> Result.failure(offlineError)
+            otherError != null && totalSynced == 0 -> Result.failure(otherError)
             else -> Result.success(totalSynced)
         }
     }

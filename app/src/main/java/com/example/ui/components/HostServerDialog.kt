@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -45,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +79,36 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGreen
 import com.example.ui.theme.NeonPurple
 
+private const val TAILSCALE_PACKAGE_NAME = "com.tailscale.ipn"
+
+private fun isTailscaleInstalled(context: Context): Boolean {
+    return runCatching {
+        context.packageManager.getLaunchIntentForPackage(TAILSCALE_PACKAGE_NAME) != null
+    }.getOrDefault(false)
+}
+
+private fun openTailscaleOrPlayStore(context: Context) {
+    val launchIntent = runCatching {
+        context.packageManager.getLaunchIntentForPackage(TAILSCALE_PACKAGE_NAME)
+    }.getOrNull()
+    if (launchIntent != null) {
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(launchIntent) }
+        return
+    }
+    val marketIntent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("market://details?id=$TAILSCALE_PACKAGE_NAME")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (runCatching { context.startActivity(marketIntent) }.isFailure) {
+        val webIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/apps/details?id=$TAILSCALE_PACKAGE_NAME")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(webIntent) }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HostServerDialog(
@@ -80,19 +117,27 @@ fun HostServerDialog(
     discoveredHosts: List<DiscoveredHost>,
     isDiscoveringHosts: Boolean,
     isSyncing: Boolean,
+    initialTailscaleEnabled: Boolean = false,
+    initialRemoteUrl: String = "",
+    onTailscaleToggleChanged: (Boolean) -> Unit = {},
+    onRemoteUrlChanged: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onDiscoverHosts: () -> Unit,
     onProbeServersStatus: () -> Unit = {},
-    onConnectQuickCode: (code: String, preferredUrl: String?, onDone: (Boolean, String?) -> Unit) -> Unit,
+    onConnectQuickCode: (code: String, preferredUrl: String?, remoteUrl: String?, onDone: (Boolean, String?) -> Unit) -> Unit,
     onConnectQrPayload: (rawQr: String, onDone: (Boolean, String?) -> Unit) -> Unit,
-    onConnect: (url: String, pin: String, onDone: (Boolean, String?) -> Unit) -> Unit,
+    onConnect: (url: String, remoteUrl: String, pin: String, onDone: (Boolean, String?) -> Unit) -> Unit,
     onSyncServer: (String) -> Unit,
     onRemoveServer: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
+    val context = LocalContext.current
     var quickCodeInput by remember { mutableStateOf("") }
     var selectedDiscoveredUrl by remember { mutableStateOf<String?>(null) }
     var urlInput by remember { mutableStateOf("http://192.168.1.") }
+    var remoteUrlInput by remember(initialRemoteUrl) { mutableStateOf(initialRemoteUrl) }
+    var tailscaleEnabled by remember(initialTailscaleEnabled) { mutableStateOf(initialTailscaleEnabled) }
+    val tailscaleAppInstalled = remember(context) { isTailscaleInstalled(context) }
     var pinInput by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
     var showManualForm by remember { mutableStateOf(false) }
@@ -119,7 +164,7 @@ fun HostServerDialog(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
             modifier = Modifier
                 .fillMaxWidth(0.93f)
-                .heightIn(max = 720.dp)
+                .heightIn(max = 760.dp)
                 .testTag("host_server_dialog")
         ) {
             Column(
@@ -153,7 +198,7 @@ fun HostServerDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Wi-Fi QR Code, 6-Digit Easy Login & LAN Sync",
+                            text = "Wi-Fi QR Code, 6-Digit Easy Login & Tailscale Remote",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -314,6 +359,22 @@ fun HostServerDialog(
                                 .testTag("quick_code_input")
                         )
 
+                        OutlinedTextField(
+                            value = remoteUrlInput,
+                            onValueChange = {
+                                remoteUrlInput = it
+                                onRemoteUrlChanged(it)
+                                localError = null
+                            },
+                            label = { Text(s.hostRemoteIpLabel) },
+                            placeholder = { Text(s.hostRemoteIpHint) },
+                            leadingIcon = { Icon(Icons.Default.Cloud, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("host_remote_url_input")
+                        )
+
                         Button(
                             onClick = {
                                 val cleaned = quickCodeInput.filter { it.isDigit() }
@@ -321,7 +382,11 @@ fun HostServerDialog(
                                     localError = s.hostQuickCodeHint
                                     return@Button
                                 }
-                                onConnectQuickCode(cleaned, selectedDiscoveredUrl) { ok, err ->
+                                onConnectQuickCode(
+                                    cleaned,
+                                    selectedDiscoveredUrl,
+                                    remoteUrlInput.trim().ifBlank { null }
+                                ) { ok, err ->
                                     if (ok) {
                                         localError = null
                                         quickCodeInput = ""
@@ -347,6 +412,86 @@ fun HostServerDialog(
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
                             Text(s.hostQuickCodeBtn, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // 1b. Remote Access (Tailscale) Switch & App Launcher
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (tailscaleEnabled) NeonGreen.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cloud,
+                                contentDescription = null,
+                                tint = if (tailscaleEnabled) NeonGreen else NeonCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.hostRemoteAccessTitle,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = s.hostRemoteAccessSubtitle,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = tailscaleEnabled,
+                                onCheckedChange = { enabled ->
+                                    tailscaleEnabled = enabled
+                                    onTailscaleToggleChanged(enabled)
+                                    if (enabled) {
+                                        openTailscaleOrPlayStore(context)
+                                    }
+                                },
+                                modifier = Modifier.testTag("tailscale_remote_switch")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (!tailscaleEnabled) {
+                                    tailscaleEnabled = true
+                                    onTailscaleToggleChanged(true)
+                                }
+                                openTailscaleOrPlayStore(context)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("tailscale_launch_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (tailscaleAppInstalled) s.hostTailscaleOpenBtn else s.hostTailscaleInstallBtn,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -435,12 +580,21 @@ fun HostServerDialog(
 
                         OutlinedButton(
                             onClick = {
-                                val trimmed = urlInput.trim()
-                                if (trimmed.isBlank() || trimmed.endsWith(".")) {
+                                val trimmedLocal = urlInput.trim().let {
+                                    if (it == "http://192.168.1.") "" else it
+                                }
+                                val trimmedRemote = remoteUrlInput.trim()
+                                val validLocal = trimmedLocal.isNotBlank() && !trimmedLocal.endsWith(".")
+                                val validRemote = trimmedRemote.isNotBlank() && !trimmedRemote.endsWith(".")
+                                if (!validLocal && !validRemote) {
                                     localError = s.hostUrlHint
                                     return@OutlinedButton
                                 }
-                                onConnect(trimmed, pinInput.trim()) { ok, err ->
+                                onConnect(
+                                    if (validLocal) trimmedLocal else "",
+                                    if (validRemote) trimmedRemote else "",
+                                    pinInput.trim()
+                                ) { ok, err ->
                                     if (ok) {
                                         localError = null
                                         pinInput = ""
@@ -556,6 +710,15 @@ fun HostServerDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (srv.remoteUrl.isNotBlank() && srv.remoteUrl != srv.serverUrl) {
+                                            Text(
+                                                text = "Tailscale • ${srv.remoteUrl}",
+                                                fontSize = 11.sp,
+                                                color = NeonCyan,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = { onSyncServer(srv.id) },
