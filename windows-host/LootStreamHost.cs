@@ -13635,7 +13635,7 @@ namespace LootStreamHost
                 lblStatus.Text = "Inspecting embedded tracks & running speech recognition...";
                 lblStatus.ForeColor = _cyan;
                 btnAutoGen.Enabled = false;
-                Thread t = new Thread(delegate()
+                Thread t = new Thread((ThreadStart)delegate
                 {
                     Dictionary<string, object> res = GenerateItemSubtitles(item.Id);
                     BeginInvoke((MethodInvoker)delegate
@@ -13667,7 +13667,7 @@ namespace LootStreamHost
             btnImport.Location = new Point(172, 520);
             btnImport.Click += delegate
             {
-                using (OpenFileDialog ofd = new OpenFileDialog())
+                using (System.Windows.Forms.OpenFileDialog ofd = new System.Windows.Forms.OpenFileDialog())
                 {
                     ofd.Filter = "Subtitle Files (*.srt;*.vtt;*.ass;*.txt)|*.srt;*.vtt;*.ass;*.txt|All Files (*.*)|*.*";
                     if (ofd.ShowDialog(dlg) == DialogResult.OK)
