@@ -21,8 +21,8 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace LootStreamHost
 {
@@ -211,7 +211,7 @@ namespace LootStreamHost
 
     public static class SelfInstaller
     {
-        public const string AppVersion = "1.4.0";
+        public const string AppVersion = "1.5.0";
         public const string AppDisplayName = "LootStream Host";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LootStreamHost";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

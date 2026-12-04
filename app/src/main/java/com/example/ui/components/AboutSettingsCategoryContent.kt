@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InstallMobile
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -194,7 +196,8 @@ fun AboutSettingsCategoryContent(viewModel: LootStreamViewModel) {
             ) {
                 AboutPillBadge(text = "Media3 ExoPlayer", accentColor = NeonGreen)
                 AboutPillBadge(text = "LootStream PC Host", accentColor = MaterialTheme.colorScheme.primary)
-                AboutPillBadge(text = "Zero Ads / Private", accentColor = NeonCyan)
+                AboutPillBadge(text = "Tailscale Remote", accentColor = NeonCyan)
+                AboutPillBadge(text = "Zero Ads / Private", accentColor = NeonGreen)
             }
         }
     }
@@ -628,6 +631,40 @@ fun AboutSettingsCategoryContent(viewModel: LootStreamViewModel) {
     )
 
     TechCreditsGroupCard(entries = techStack, cardTestTag = "about_tech_stack_card")
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    SectionHeader(
+        title = when (lang) {
+            AppLanguage.SPANISH -> "AGRADECIMIENTOS ESPECIALES"
+            AppLanguage.FRENCH -> "REMERCIEMENTS SPÉCIAUX"
+            AppLanguage.ENGLISH -> "SPECIAL THANKS"
+        },
+        icon = Icons.Default.Favorite
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    val specialThanks = listOf(
+        TechCreditEntry(
+            title = "Tailscale",
+            role = when (lang) {
+                AppLanguage.SPANISH -> "Gracias a Tailscale por el Acceso Remoto Privado"
+                AppLanguage.FRENCH -> "Merci à Tailscale pour l'Accès Distant Privé"
+                AppLanguage.ENGLISH -> "Thanks to Tailscale for Effortless Remote Access"
+            },
+            description = when (lang) {
+                AppLanguage.SPANISH -> "Un agradecimiento especial a Tailscale por hacer posible la transmisión remota cifrada de extremo a extremo desde tu PC sin abrir puertos ni configuraciones complejas."
+                AppLanguage.FRENCH -> "Un grand merci à Tailscale de rendre le streaming distant chiffré de bout en bout depuis votre PC simple, privé et sans redirection de ports."
+                AppLanguage.ENGLISH -> "Special thanks to Tailscale for powering zero-config, end-to-end encrypted WireGuard mesh networking so your personal library stays reachable anywhere without port forwarding."
+            },
+            icon = Icons.Default.VpnLock,
+            badge = "THANK YOU",
+            testTag = "credit_thanks_tailscale"
+        )
+    )
+
+    TechCreditsGroupCard(entries = specialThanks, cardTestTag = "about_special_thanks_card")
 }
 
 @Composable

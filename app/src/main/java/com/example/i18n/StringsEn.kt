@@ -200,7 +200,7 @@ val StringsEn = AppStrings(
     settingsClearLocalMedia = "Clear Local & Stream Entries",
     settingsResyncServers = "Force Re-Sync All PC Hosts",
     aboutSubtitle = "Personal PC Host & Local Media Player",
-    aboutFooterCredit = "Powered by Jetpack Media3, Room, Coil & LootStream Host",
+    aboutFooterCredit = "Powered by Jetpack Media3, Room, Coil, Tailscale & LootStream Host",
     confirmAction = "Confirm",
     cancelAction = "Cancel",
 

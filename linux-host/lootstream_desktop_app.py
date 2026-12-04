@@ -2521,7 +2521,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         upd_cfg.pack(fill=tk.X)
         tk.Label(
             upd_cfg,
-            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '1.4.0')} ({upd_info.get('installKind', 'run')})",
+            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '1.5.0')} ({upd_info.get('installKind', 'run')})",
             bg=SURFACE,
             fg=GREEN if not upd_info.get("updateAvailable") else GOLD,
             font=("Sans", 10, "bold"),

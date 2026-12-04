@@ -7,7 +7,7 @@ TMP_PKG="$(mktemp -d)"
 trap 'rm -rf "$TMP_PKG"' EXIT
 
 PKG_NAME="lootstream-host"
-PKG_VERSION="1.4.0"
+PKG_VERSION="1.5.0"
 
 chmod 0755 "$TMP_PKG"
 mkdir -p \

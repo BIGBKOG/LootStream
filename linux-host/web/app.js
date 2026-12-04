@@ -782,7 +782,7 @@
         btnUpdatesTop.textContent = "Update Ready";
       } else {
         btnUpdatesTop.classList.remove("has-update");
-        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "1.4.0"}`;
+        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "1.5.0"}`;
       }
     }
     if (!updateBanner) return;
@@ -1904,7 +1904,7 @@
         <h2 class="section-title">Desktop App &amp; Host Settings</h2>
         <div class="version-pill-row">
           <span class="version-pill ${host.httpsActive ? "ready" : ""}">${host.httpsActive ? "HTTPS TLS Active" : "HTTP Active"}</span>
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.4.0")}</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.5.0")}</span>
         </div>
       </div>
     `;
@@ -2183,7 +2183,7 @@
       <div class="section-header" style="margin-bottom:0">
         <h3>App Version &amp; GitHub Auto-Updater</h3>
         <div class="version-pill-row">
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.4.0")} (${escapeHtml(upd.installKind || "run")})</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.5.0")} (${escapeHtml(upd.installKind || "run")})</span>
           ${upd.updateAvailable ? `<span class="version-pill ready">Update Ready</span>` : ""}
         </div>
       </div>

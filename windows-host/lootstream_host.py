@@ -451,7 +451,7 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                     {
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
-                        "version": "1.4.0",
+                        "version": "1.5.0",
                         "hostPlatform": sys.platform,
                         "requiresPin": bool(self.store.pin),
                         "itemCount": len(self.store.catalog),
@@ -566,7 +566,7 @@ class LootStreamRequestHandler(http.server.BaseHTTPRequestHandler):
                         "token": token,
                         "serverId": self.store.server_id,
                         "serverName": self.store.server_name,
-                        "version": "1.4.0",
+                        "version": "1.5.0",
                         "hostPlatform": sys.platform,
                     },
                 )
