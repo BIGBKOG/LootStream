@@ -23,14 +23,14 @@ jobs:
   build-signed-apk:
     name: Build & Sign Release APK
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -59,8 +59,13 @@ jobs:
           fi
 
           mkdir -p "$SDK_ROOT/licenses"
-          printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' > "$SDK_ROOT/licenses/android-sdk-license"
-          printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n504667f4c0de7af1a06de9f4b1727b84351f2910\n' > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          touch "$SDK_ROOT/licenses/android-sdk-license" "$SDK_ROOT/licenses/android-sdk-preview-license"
+          for hash in 24333f8a63b6825ea9c5514f83c2829b004d1fee 8933bad161af4178b1185d1a37fbf41ea5269c55 d56f5187479451eabf01fb78af6dfcb131a6481e; do
+            grep -qxF "$hash" "$SDK_ROOT/licenses/android-sdk-license" || printf '\n%s\n' "$hash" >> "$SDK_ROOT/licenses/android-sdk-license"
+          done
+          for hash in 84831b9409646a918e30573bab4c9c91346d8abd 504667f4c0de7af1a06de9f4b1727b84351f2910; do
+            grep -qxF "$hash" "$SDK_ROOT/licenses/android-sdk-preview-license" || printf '\n%s\n' "$hash" >> "$SDK_ROOT/licenses/android-sdk-preview-license"
+          done
 
           SDKMANAGER=""
           for sm in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager "$SDK_ROOT/tools/bin/sdkmanager"; do
@@ -83,11 +88,13 @@ jobs:
             if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
               MISSING_PKGS+=("platforms;android-36")
             fi
-            if [ ! -d "$SDK_ROOT/build-tools" ] || [ -z "$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
+            if ! find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d -name '36.*' 2>/dev/null | grep -q .; then
               MISSING_PKGS+=("build-tools;36.0.0")
             fi
             if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${MISSING_PKGS[@]}"
+              set +o pipefail
+              yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${MISSING_PKGS[@]}"
+              set -o pipefail
             fi
           fi
 
@@ -100,7 +107,7 @@ jobs:
           echo "Android SDK ready at: $SDK_ROOT"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Validate Signing Secrets & Prepare Keystores
         env:
@@ -108,34 +115,48 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PUBLISH_TO_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_to_release) }}
         run: |
           set -euo pipefail
 
+          PRESENT_COUNT=0
+          MISSING_VARS=()
           for var_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEY_ALIAS ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD; do
-            if [ -z "${!var_name:-}" ]; then
-              echo "::error::Missing required GitHub secret: $var_name"
-              exit 1
+            if [ -n "${!var_name:-}" ]; then
+              PRESENT_COUNT=$((PRESENT_COUNT + 1))
+            else
+              MISSING_VARS+=("$var_name")
             fi
           done
 
-          ANDROID_KEY_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          ANDROID_KEYSTORE_PASSWORD="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
-          ANDROID_KEY_PASSWORD="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
-          export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
+          if [ "$PRESENT_COUNT" -eq 4 ]; then
+            ANDROID_KEY_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            ANDROID_KEYSTORE_PASSWORD="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+            ANDROID_KEY_PASSWORD="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
+            export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
 
-          KEYSTORE_FILE="$RUNNER_TEMP/release-keystore.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+            KEYSTORE_FILE="$RUNNER_TEMP/release-keystore.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
 
-          if [ ! -s "$KEYSTORE_FILE" ]; then
-            echo "::error::Decoded keystore file is empty. Check ANDROID_KEYSTORE_BASE64."
+            if [ ! -s "$KEYSTORE_FILE" ]; then
+              echo "::error::Decoded keystore file is empty. Check ANDROID_KEYSTORE_BASE64."
+              exit 1
+            fi
+
+            # Fail fast if alias or store password is invalid before compiling Android sources
+            keytool -list \
+              -keystore "$KEYSTORE_FILE" \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
+
+            echo "HAS_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          elif [ "$PRESENT_COUNT" -eq 0 ] && [ "$PUBLISH_TO_RELEASE" != "true" ]; then
+            echo "::warning::Release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD) are not configured. Building a CI verification APK without release signing."
+            echo "HAS_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
+          else
+            echo "::error::Missing required GitHub signing secret(s): ${MISSING_VARS[*]}"
             exit 1
           fi
-
-          # Fail fast if alias or store password is invalid before compiling Android sources
-          keytool -list \
-            -keystore "$KEYSTORE_FILE" \
-            -alias "$ANDROID_KEY_ALIAS" \
-            -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
 
           # Create an ephemeral CI debug keystore if ignored by git so Gradle's debugConfig fallback resolves cleanly
           if [ ! -f debug.keystore ]; then
@@ -189,32 +210,39 @@ jobs:
           mkdir -p dist
           STRIPPED_APK="$RUNNER_TEMP/app-release-unsigned.apk"
           ALIGNED_APK="$RUNNER_TEMP/app-release-aligned.apk"
-          SIGNED_APK="dist/LootStream-Android-v${VERSION_NAME}.apk"
 
           cp "$RAW_APK" "$STRIPPED_APK"
           zip -d "$STRIPPED_APK" 'META-INF/*.SF' 'META-INF/*.DSA' 'META-INF/*.RSA' 'META-INF/*.EC' >/dev/null 2>&1 || true
 
           "$ZIPALIGN" -f -p 4 "$STRIPPED_APK" "$ALIGNED_APK"
 
-          ANDROID_KEY_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          ANDROID_KEYSTORE_PASSWORD="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
-          ANDROID_KEY_PASSWORD="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
-          export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
+          if [ "${HAS_RELEASE_SIGNING:-false}" = "true" ]; then
+            SIGNED_APK="dist/LootStream-Android-v${VERSION_NAME}.apk"
+            ANDROID_KEY_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            ANDROID_KEYSTORE_PASSWORD="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+            ANDROID_KEY_PASSWORD="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
+            export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
 
-          "$APKSIGNER" sign \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --ks "$RUNNER_TEMP/release-keystore.jks" \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD \
-            --out "$SIGNED_APK" \
-            "$ALIGNED_APK"
+            "$APKSIGNER" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks "$RUNNER_TEMP/release-keystore.jks" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$SIGNED_APK" \
+              "$ALIGNED_APK"
 
-          "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
-          ls -lh "$SIGNED_APK"
-          echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
+            "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
+            ls -lh "$SIGNED_APK"
+            echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
+          else
+            CI_APK="dist/LootStream-Android-v${VERSION_NAME}-unsigned.apk"
+            cp "$ALIGNED_APK" "$CI_APK"
+            ls -lh "$CI_APK"
+            echo "SIGNED_APK_PATH=$CI_APK" >> "$GITHUB_ENV"
+          fi
 
       - name: Clean Up Temporary Keystores
         if: always()
@@ -224,15 +252,15 @@ jobs:
             rm -f debug.keystore
           fi
 
-      - name: Upload Signed APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v6
         with:
           name: LootStream-Android-APK
           path: dist/*.apk
           retention-days: 30
 
       - name: Attach Signed APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_to_release)
+        if: env.HAS_RELEASE_SIGNING == 'true' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_to_release))
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -252,5 +280,6 @@ jobs:
             gh release create "$TAG" "$SIGNED_APK_PATH" \
               -R "$REPO" \
               --target "$TARGET_SHA" \
-              --title "LootStream Release ($TAG)"
+              --title "LootStream Release ($TAG)" \
+              || gh release upload "$TAG" "$SIGNED_APK_PATH" --clobber -R "$REPO"
           fi

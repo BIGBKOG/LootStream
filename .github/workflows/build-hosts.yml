@@ -18,7 +18,7 @@ jobs:
     name: Build Windows 1-File Installer (.exe)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Compile LootStreamHost-Setup.exe with Embedded Media Center
         shell: powershell
@@ -104,23 +104,7 @@ jobs:
             $wpfRefs += "/reference:$foundDll"
           }
 
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $cscArgs = @(
-            "/nologo",
-            "/target:winexe",
-            "/optimize+",
-            "/utf8output",
-            "/codepage:65001",
-            "/win32icon:$winIcon",
-            "/lib:$fxDir",
-            "/lib:$wpfDir",
-            "/out:$outExe",
-            "/reference:System.dll",
-            "/reference:System.Core.dll",
-            "/reference:System.Web.Extensions.dll",
-            "/reference:System.Windows.Forms.dll",
-            "/reference:System.Drawing.dll"
-          ) + $wpfRefs + @(
+          $resourceArgs = @(
             "/resource:linux-host\web\index.html,index.html",
             "/resource:linux-host\web\styles.css,styles.css",
             "/resource:linux-host\web\app.js,app.js",
@@ -135,7 +119,27 @@ jobs:
             "/resource:linux-host\web\emulator\cores\reports\snes9x.json,emulator.snes9x.json",
             "/resource:linux-host\web\emulator\cores\fceumm-legacy-wasm.data,emulator.fceumm-legacy-wasm.data",
             "/resource:linux-host\web\emulator\cores\nestopia-legacy-wasm.data,emulator.nestopia-legacy-wasm.data",
-            "/resource:linux-host\web\emulator\cores\snes9x-legacy-wasm.data,emulator.snes9x-legacy-wasm.data",
+            "/resource:linux-host\web\emulator\cores\snes9x-legacy-wasm.data,emulator.snes9x-legacy-wasm.data"
+          )
+
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $cscArgs = @(
+            "/nologo",
+            "/target:winexe",
+            "/optimize+",
+            "/utf8output",
+            "/codepage:65001",
+            "/win32icon:$winIcon",
+            "/lib:$fxDir",
+            "/lib:$wpfDir",
+            "/out:$outExe",
+            "/reference:System.dll",
+            "/reference:System.Core.dll",
+            "/reference:System.Xml.dll",
+            "/reference:System.Web.Extensions.dll",
+            "/reference:System.Windows.Forms.dll",
+            "/reference:System.Drawing.dll"
+          ) + $wpfRefs + $resourceArgs + @(
             "windows-host\LootStreamHost.cs"
           )
 
@@ -148,9 +152,21 @@ jobs:
           }
 
           if ($exitCode -ne 0) {
-            $roslynFallback = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\MSBuild\*\Bin\Roslyn\csc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($roslynFallback -and ($roslynFallback.FullName -ne $csc)) {
-              Write-Warning "Primary csc.exe failed (exit code $exitCode). Retrying with Roslyn: $($roslynFallback.FullName)"
+            $roslynPath = $null
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path $vswhere) {
+              $vsRoot = & $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1
+              if ($vsRoot) {
+                $vsRoslyn = Get-ChildItem -Path (Join-Path $vsRoot "MSBuild") -Filter "csc.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*Roslyn*" } | Select-Object -First 1
+                if ($vsRoslyn) { $roslynPath = $vsRoslyn.FullName }
+              }
+            }
+            if (-not $roslynPath) {
+              $roslynFallback = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\MSBuild\*\Bin\Roslyn\csc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($roslynFallback) { $roslynPath = $roslynFallback.FullName }
+            }
+            if ($roslynPath -and ($roslynPath -ne $csc)) {
+              Write-Warning "Primary csc.exe failed (exit code $exitCode). Retrying with Roslyn: $roslynPath"
               $roslynArgs = @(
                 "/nologo",
                 "/noconfig",
@@ -170,26 +186,11 @@ jobs:
                 "/reference:$fxDir\System.Web.Extensions.dll",
                 "/reference:$fxDir\System.Windows.Forms.dll",
                 "/reference:$fxDir\System.Drawing.dll"
-              ) + $wpfRefs + @(
-                "/resource:linux-host\web\index.html,index.html",
-                "/resource:linux-host\web\styles.css,styles.css",
-                "/resource:linux-host\web\app.js,app.js",
-                "/resource:linux-host\web\d3.v7.min.js,d3.v7.min.js",
-                "/resource:linux-host\web\emulator\emulator.min.js,emulator.min.js",
-                "/resource:linux-host\web\emulator\emulator.min.css,emulator.min.css",
-                "/resource:linux-host\web\emulator\version.json,emulator.version.json",
-                "/resource:linux-host\web\emulator\compression\extract7z.js,emulator.extract7z.js",
-                "/resource:linux-host\web\emulator\compression\extractzip.js,emulator.extractzip.js",
-                "/resource:linux-host\web\emulator\cores\reports\fceumm.json,emulator.fceumm.json",
-                "/resource:linux-host\web\emulator\cores\reports\nestopia.json,emulator.nestopia.json",
-                "/resource:linux-host\web\emulator\cores\reports\snes9x.json,emulator.snes9x.json",
-                "/resource:linux-host\web\emulator\cores\fceumm-legacy-wasm.data,emulator.fceumm-legacy-wasm.data",
-                "/resource:linux-host\web\emulator\cores\nestopia-legacy-wasm.data,emulator.nestopia-legacy-wasm.data",
-                "/resource:linux-host\web\emulator\cores\snes9x-legacy-wasm.data,emulator.snes9x-legacy-wasm.data",
+              ) + $wpfRefs + $resourceArgs + @(
                 "windows-host\LootStreamHost.cs"
               )
               $ErrorActionPreference = 'Continue'
-              $roslynOut = & $roslynFallback.FullName @roslynArgs 2>&1
+              $roslynOut = & $roslynPath @roslynArgs 2>&1
               $exitCode = $LASTEXITCODE
               $ErrorActionPreference = 'Stop'
               if ($roslynOut) {
@@ -215,7 +216,7 @@ jobs:
           Write-Host "Successfully built $outExe ($($item.Length) bytes)"
 
       - name: Upload Windows .exe Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LootStreamHost-Setup-Windows
           path: windows-host/LootStreamHost-Setup.exe
@@ -224,7 +225,7 @@ jobs:
     name: Build Linux 1-File Installer (.run)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Build LootStreamHost-Linux.run & LootStreamHost-Linux.deb
         run: |
@@ -235,7 +236,7 @@ jobs:
           test -f linux-host/LootStreamHost-Linux.deb
 
       - name: Upload Linux Installers (.run & .deb)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LootStreamHost-Linux
           path: |
@@ -249,7 +250,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
 
@@ -265,9 +266,9 @@ jobs:
           WIN_EXE="$(find dist -type f -name 'LootStreamHost-Setup.exe' | head -n 1)"
           LIN_DEB="$(find dist -type f -name 'LootStreamHost-Linux.deb' | head -n 1)"
           LIN_RUN="$(find dist -type f -name 'LootStreamHost-Linux.run' | head -n 1)"
-          test -f "$WIN_EXE"
-          test -f "$LIN_DEB"
-          test -f "$LIN_RUN"
+          test -n "$WIN_EXE" && test -f "$WIN_EXE"
+          test -n "$LIN_DEB" && test -f "$LIN_DEB"
+          test -n "$LIN_RUN" && test -f "$LIN_RUN"
 
           TAG="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
@@ -292,6 +293,9 @@ jobs:
               --target "$TARGET_SHA" \
               --title "$TITLE" \
               --notes "$NOTES" \
-              --latest
+              --latest \
+              || {
+                gh release upload "$TAG" "$WIN_EXE" "$LIN_DEB" "$LIN_RUN" --clobber -R "$REPO"
+                gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest -R "$REPO"
+              }
           fi
-
