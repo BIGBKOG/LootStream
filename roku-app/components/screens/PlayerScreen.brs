@@ -123,15 +123,15 @@ sub StopAndClose(markFinished = false as boolean)
 end sub
 
 sub OnVideoPositionChanged()
-    pos = m.videoPlayer.position
-    if pos <> invalid then m.lastKnownPosSec = Int(pos)
+    curPos = m.videoPlayer.position
+    if curPos <> invalid then m.lastKnownPosSec = Int(curPos)
     dur = m.videoPlayer.duration
     if dur <> invalid and dur > 0 then m.lastKnownDurSec = Int(dur)
 end sub
 
 sub OnAudioPositionChanged()
-    pos = m.audioPlayer.position
-    if pos <> invalid then m.lastKnownPosSec = Int(pos)
+    curPos = m.audioPlayer.position
+    if curPos <> invalid then m.lastKnownPosSec = Int(curPos)
     dur = m.audioPlayer.duration
     if dur <> invalid and dur > 0 then m.lastKnownDurSec = Int(dur)
     UpdateAudioProgressUi(m.lastKnownPosSec, m.lastKnownDurSec)
@@ -226,8 +226,8 @@ sub SyncCurrentProgress(forceFinished as boolean)
     if m.currentItem = invalid then return
     if m.top.hostUrl = "" then return
 
-    posMs = m.lastKnownPosSec * 1000&
-    durMs = m.lastKnownDurSec * 1000&
+    posMs = m.lastKnownPosSec * 1000
+    durMs = m.lastKnownDurSec * 1000
     if durMs <= 0 and m.currentItem.durationMs <> invalid then durMs = m.currentItem.durationMs
 
     status = "IN_PROGRESS"
@@ -241,7 +241,7 @@ sub SyncCurrentProgress(forceFinished as boolean)
 
     deltaSec = m.lastKnownPosSec - m.lastSyncedPosSec
     if deltaSec < 0 or deltaSec > 120 then deltaSec = 0
-    deltaMs = deltaSec * 1000&
+    deltaMs = deltaSec * 1000
     m.lastSyncedPosSec = m.lastKnownPosSec
 
     t = CreateObject("roSGNode", "SyncProgressTask")

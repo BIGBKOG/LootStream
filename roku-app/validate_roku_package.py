@@ -38,20 +38,40 @@ def validate_roku_zip(zip_path: str) -> None:
 
         net_defined_funcs = set(re.findall(r"(?im)^(?:sub|function)\s+([a-zA-Z0-9_]+)\s*\(", net_utils))
 
+        reserved_words = {
+            "and", "box", "createobject", "dim", "each", "else", "elseif", "end",
+            "endfunction", "endif", "endsub", "endwhile", "eval", "exit", "exitwhile",
+            "false", "for", "function", "getglobalaa", "getlastruncompileerror",
+            "getlastrunruntimeerror", "goto", "if", "in", "invalid", "let", "line_num",
+            "m", "next", "not", "objfun", "or", "pos", "print", "rem", "return", "run",
+            "step", "stop", "sub", "tab", "then", "to", "true", "type", "val", "while",
+        }
+        valid_sg_field_types = {
+            "int", "integer", "float", "boolean", "bool", "string", "str", "uri",
+            "color", "time", "node", "assocarray", "array", "rect2d", "vector2d",
+            "font", "intarray", "floatarray", "boolarray", "booleanarray",
+            "stringarray", "strarray", "uriarray", "colorarray", "timearray",
+            "nodearray", "rect2darray", "vector2darray",
+        }
+
         # Check all BrightScript files for fatal syntax/runtime pitfalls
         for entry in sorted(names):
             if not entry.endswith(".brs"):
                 continue
             src = zf.read(entry).decode("utf-8")
             for i, line in enumerate(src.splitlines(), start=1):
-                stripped = line.lstrip()
-                if stripped.startswith("'"):
+                clean = re.sub(r'"[^"]*"', '""', line).split("'")[0]
+                stripped = clean.strip()
+                if not stripped:
                     continue
-                if re.match(r"^m\s*=", stripped, flags=re.IGNORECASE):
-                    raise AssertionError(f"Reserved variable 'm' overwritten at {entry}:{i}: {stripped}")
-                if re.search(r"\.Join\s*\(", line, flags=re.IGNORECASE):
+                m_assign = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=", stripped)
+                if m_assign and m_assign.group(1).lower() in reserved_words:
+                    raise AssertionError(
+                        f"Reserved word '{m_assign.group(1)}' assigned at {entry}:{i}: {stripped}"
+                    )
+                if re.search(r"\.Join\s*\(", clean, flags=re.IGNORECASE):
                     raise AssertionError(f"Unsupported roArray.Join() call at {entry}:{i}; use LsJoin()")
-                if re.search(r"\.Lookup\([^)]+\)\.ToStr\s*\(", line, flags=re.IGNORECASE):
+                if re.search(r"\.Lookup\([^)]+\)\.ToStr\s*\(", clean, flags=re.IGNORECASE):
                     raise AssertionError(f"Unsafe .Lookup(...).ToStr() at {entry}:{i}; use LsAsString()")
 
         comp_funcs = {}
@@ -66,6 +86,12 @@ def validate_roku_zip(zip_path: str) -> None:
             funcs = set()
             iface = root.find("interface")
             if iface is not None:
+                for fld in iface.findall("field"):
+                    ftype = fld.attrib.get("type", "").lower()
+                    if ftype not in valid_sg_field_types:
+                        raise AssertionError(
+                            f"Invalid SceneGraph <field type='{ftype}'> on '{fld.attrib.get('id')}' in {entry}"
+                        )
                 for fn in iface.findall("function"):
                     funcs.add(fn.attrib["name"])
             comp_funcs[comp_name] = funcs

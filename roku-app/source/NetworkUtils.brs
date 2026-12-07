@@ -375,29 +375,29 @@ function LsDetectStreamFormat(streamUrl as string, codecBadge as string, mediaTy
     return "mp4"
 end function
 
-function LsAsString(val as dynamic) as string
-    if val = invalid then return ""
-    t = type(val)
-    if t = "roString" or t = "String" then return val
-    if t = "roInt" or t = "roInteger" or t = "Integer" then return val.ToStr()
-    if t = "roLongInteger" or t = "LongInteger" then return val.ToStr()
-    if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" then return Str(val).Trim()
+function LsAsString(rawVal as dynamic) as string
+    if rawVal = invalid then return ""
+    t = type(rawVal)
+    if t = "roString" or t = "String" then return rawVal
+    if t = "roInt" or t = "roInteger" or t = "Integer" then return rawVal.ToStr()
+    if t = "roLongInteger" or t = "LongInteger" then return rawVal.ToStr()
+    if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" then return Str(rawVal).Trim()
     if t = "roBoolean" or t = "Boolean" then
-        if val then return "true"
+        if rawVal then return "true"
         return "false"
     end if
     return ""
 end function
 
-function LsToInt(val as dynamic, defaultVal = 0 as integer) as integer
-    if val = invalid then return defaultVal
-    t = type(val)
-    if t = "roInt" or t = "roInteger" or t = "Integer" then return val
+function LsToInt(rawVal as dynamic, defaultVal = 0 as integer) as integer
+    if rawVal = invalid then return defaultVal
+    t = type(rawVal)
+    if t = "roInt" or t = "roInteger" or t = "Integer" then return rawVal
     if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" or t = "roLongInteger" or t = "LongInteger" then
-        return Int(val)
+        return Int(rawVal)
     end if
     if t = "roString" or t = "String" then
-        s = val.Trim()
+        s = rawVal.Trim()
         if LsIsDigitsOnly(s) then return s.ToInt()
     end if
     return defaultVal

@@ -88,11 +88,11 @@ sub OnContentSet()
 
     ' Progress bar when partially watched
     dur = 0
-    pos = 0
+    posMs = 0
     if data.durationMs <> invalid then dur = data.durationMs
-    if data.playbackPositionMs <> invalid then pos = data.playbackPositionMs
-    if dur > 0 and pos > 0 and data.watchStatus <> "WATCHED" then
-        ratio = pos / dur
+    if data.playbackPositionMs <> invalid then posMs = data.playbackPositionMs
+    if dur > 0 and posMs > 0 and data.watchStatus <> "WATCHED" then
+        ratio = posMs / dur
         if ratio > 1.0 then ratio = 1.0
         if ratio < 0.04 then ratio = 0.04
         m.progressTrack.visible = true

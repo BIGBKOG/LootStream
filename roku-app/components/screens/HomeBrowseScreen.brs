@@ -109,10 +109,10 @@ sub RebuildRows()
 
     for each it in filtered
         dur = 0
-        pos = 0
+        posMs = 0
         if it.durationMs <> invalid then dur = it.durationMs
-        if it.playbackPositionMs <> invalid then pos = it.playbackPositionMs
-        if (it.watchStatus = "IN_PROGRESS" or (pos > 10000 and it.watchStatus <> "WATCHED")) then
+        if it.playbackPositionMs <> invalid then posMs = it.playbackPositionMs
+        if (it.watchStatus = "IN_PROGRESS" or (posMs > 10000 and it.watchStatus <> "WATCHED")) then
             continueRow.Push(it)
         end if
         if it.isFavorite = true then favRow.Push(it)
