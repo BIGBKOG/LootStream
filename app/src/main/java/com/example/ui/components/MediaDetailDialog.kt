@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import com.example.ui.density.LocalScreenDensityInfo
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,9 +102,7 @@ fun MediaDetailDialog(
     onCancelDownload: (() -> Unit)? = null,
     onRemoveOfflineDownload: (() -> Unit)? = null
 ) {
-    val s = LocalAppStrings.current
-    val language = LocalAppLanguage.current
-    val sourceColor = sourceAccentColor(item.sourceType)
+    val screenDensityInfo = LocalScreenDensityInfo.current
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -109,20 +110,70 @@ fun MediaDetailDialog(
     ) {
         BackHandler { onDismiss() }
 
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
+        MediaDetailInspectorPanel(
+            item = item,
+            isRefreshingMetadata = isRefreshingMetadata,
+            onRefreshMetadata = onRefreshMetadata,
+            onBrowseSeasons = onBrowseSeasons,
+            onDismiss = onDismiss,
+            onPlayClick = onPlayClick,
+            onOpenRetroArch = onOpenRetroArch,
+            onToggleFavorite = onToggleFavorite,
+            onToggleWatchlist = onToggleWatchlist,
+            onUpdateWatchStatus = onUpdateWatchStatus,
+            onDeleteItem = onDeleteItem,
+            onOpenCreateSubtitles = onOpenCreateSubtitles,
+            downloadProgress = downloadProgress,
+            onDownloadOffline = onDownloadOffline,
+            onCancelDownload = onCancelDownload,
+            onRemoveOfflineDownload = onRemoveOfflineDownload,
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = screenDensityInfo.maxDialogWidth)
                 .padding(16.dp)
-                .testTag("media_detail_dialog")
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MediaDetailInspectorPanel(
+    item: MediaItem,
+    isRefreshingMetadata: Boolean = false,
+    onRefreshMetadata: (() -> Unit)? = null,
+    onBrowseSeasons: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onPlayClick: (Boolean) -> Unit,
+    onOpenRetroArch: (() -> Unit)? = null,
+    onToggleFavorite: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    onUpdateWatchStatus: (WatchStatus) -> Unit,
+    onDeleteItem: () -> Unit,
+    onOpenCreateSubtitles: (() -> Unit)? = null,
+    downloadProgress: DownloadTaskProgress? = null,
+    onDownloadOffline: (() -> Unit)? = null,
+    onCancelDownload: (() -> Unit)? = null,
+    onRemoveOfflineDownload: (() -> Unit)? = null,
+    isDockedSidePane: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalAppStrings.current
+    val language = LocalAppLanguage.current
+    val sourceColor = sourceAccentColor(item.sourceType)
+
+    Surface(
+        shape = RoundedCornerShape(if (isDockedSidePane) 20.dp else 24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
+        modifier = modifier
+            .then(if (isDockedSidePane) Modifier.fillMaxHeight() else Modifier)
+            .testTag("media_detail_dialog")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
                 val isEpisode = item.mediaType == MediaType.EPISODE
                 val episodePictureUrl = if (isEpisode) {
                     item.backdropUrl.takeIf { it.isNotBlank() && it != item.posterUrl }.orEmpty()
@@ -849,8 +900,7 @@ fun MediaDetailDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }

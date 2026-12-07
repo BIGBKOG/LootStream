@@ -13,7 +13,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -227,7 +229,12 @@ private fun TopCornerActionItem(
     badgeColor: Color? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val targetContentColor = if (isActive) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val targetContentColor = when {
+        isActive -> activeColor
+        isHovered -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     val pressScale: Float
     val morphedCorner: androidx.compose.ui.unit.Dp
@@ -258,15 +265,20 @@ private fun TopCornerActionItem(
         ).value
     }
 
-    val activeBackground = if (isActive) {
-        Brush.horizontalGradient(
+    val activeBackground = when {
+        isActive -> Brush.horizontalGradient(
             listOf(
                 activeColor.copy(alpha = 0.22f),
                 activeColor.copy(alpha = 0.12f)
             )
         )
-    } else {
-        Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+        isHovered -> Brush.horizontalGradient(
+            listOf(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+            )
+        )
+        else -> Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
     }
 
     Box(
@@ -288,6 +300,8 @@ private fun TopCornerActionItem(
                     )
                 } else Modifier
             )
+            .desktopPointerHand()
+            .hoverable(interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

@@ -54,6 +54,7 @@ internal fun HomeDialogsOverlay(
     mediaTypeFilter: MediaType,
     watchStatusFilter: WatchStatus?,
     sortOption: MediaSortOption,
+    renderMediaDetailModal: Boolean = true,
     onPickGalleryVideos: () -> Unit,
     onImportDocumentFiles: () -> Unit
 ) {
@@ -129,7 +130,8 @@ internal fun HomeDialogsOverlay(
         )
     }
 
-    selectedMediaDetail?.let { item ->
+    if (renderMediaDetailModal) {
+        selectedMediaDetail?.let { item ->
         val enrichingItemId by viewModel.enrichingItemId.collectAsState()
         val activeDownloads by viewModel.activeDownloads.collectAsState()
         MediaDetailDialog(
@@ -159,6 +161,7 @@ internal fun HomeDialogsOverlay(
             onCancelDownload = { viewModel.cancelMediaDownload(item.id) },
             onRemoveOfflineDownload = { viewModel.removeOfflineDownload(item) }
         )
+        }
     }
 
     val subtitleDialogItem by viewModel.subtitleDialogItem.collectAsState()

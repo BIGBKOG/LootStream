@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,8 +63,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -114,8 +125,14 @@ fun LootStreamPlayerOverlay(
     var controlsVisible by remember { mutableStateOf(true) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var pointerActivityTick by remember { mutableStateOf(0L) }
+    val playerFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(controlsVisible, state.isPlaying, isScrubbing) {
+    LaunchedEffect(item.id) {
+        runCatching { playerFocusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(controlsVisible, state.isPlaying, isScrubbing, pointerActivityTick) {
         if (controlsVisible && state.isPlaying && !isScrubbing && item.mediaType != MediaType.AUDIO) {
             delay(3_600L)
             controlsVisible = false
@@ -132,6 +149,67 @@ fun LootStreamPlayerOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(playerFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                controlsVisible = true
+                pointerActivityTick++
+                when (keyEvent.key) {
+                    Key.Spacebar, Key.K -> {
+                        onTogglePlayPause()
+                        true
+                    }
+                    Key.DirectionLeft, Key.J -> {
+                        onSeekBy(-10_000L)
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onSeekBy(10_000L)
+                        true
+                    }
+                    Key.L -> {
+                        onSeekBy(30_000L)
+                        true
+                    }
+                    Key.N -> {
+                        if (state.hasNext) onSkipNext()
+                        true
+                    }
+                    Key.P -> {
+                        if (state.hasPrevious || state.positionMs > 5_000L) onSkipPrevious()
+                        true
+                    }
+                    Key.C -> {
+                        if (item.supportsSubtitles && item.hasSubtitles) onToggleSubtitles()
+                        true
+                    }
+                    Key.S -> {
+                        onCycleSpeed()
+                        true
+                    }
+                    Key.F -> {
+                        if (item.mediaType != MediaType.AUDIO) onCycleResizeMode()
+                        true
+                    }
+                    Key.Escape -> {
+                        onMinimize()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
+                            controlsVisible = true
+                            pointerActivityTick++
+                        }
+                    }
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -589,6 +667,7 @@ fun LootStreamPlayerOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 960.dp)
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 8.dp)
                 ) {

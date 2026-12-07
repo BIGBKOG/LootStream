@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -73,9 +74,11 @@ import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
 import com.example.data.model.formatByteSize
 import com.example.i18n.LocalAppStrings
+import com.example.ui.components.desktopPointerHand
 import com.example.ui.components.mediaTypeIcon
 import com.example.ui.components.rememberOptimizedImageRequest
 import com.example.ui.components.sourceAccentColor
+import com.example.ui.density.LocalScreenDensityInfo
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGreen
 import com.example.ui.theme.NeonPurple
@@ -108,8 +111,10 @@ fun HomeTabContent(
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
+    val screenDensityInfo = LocalScreenDensityInfo.current
     val pullRefreshState = rememberPullToRefreshState()
     val enablePressScale = isAnimationsEnabled && !isLowEndOptimization
+    val isDesktop = screenDensityInfo.isDesktopMode
 
     PullToRefreshBox(
         isRefreshing = isSyncing,
@@ -119,71 +124,118 @@ fun HomeTabContent(
             .fillMaxSize()
             .testTag("home_tab_pull_refresh")
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("home_content_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 140.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            item(key = "home_quick_stats_strip") {
-                HomeQuickStatsStrip(
-                    stats = stats,
-                    onOpenLibrary = onOpenLibrary,
-                    onOpenVault = onOpenVault,
-                    isOfflineModeEnabled = isOfflineModeEnabled,
-                    onToggleOfflineMode = onToggleOfflineMode,
-                    onOpenWatchStats = onOpenWatchStats,
-                    enablePressScale = enablePressScale
-                )
-            }
-
-            if (stats.totalItems == 0) {
-                item(key = "home_empty_theater_card") {
-                    EmptyTheaterOnboardingCard(
-                        onConnectHost = onOpenHostDialog,
-                        onImportLocal = onImportLocalMedia,
-                        onAddStreamUrl = onOpenStreamUrlDialog
-                    )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = screenDensityInfo.maxContentWidth)
+                    .testTag("home_content_list"),
+                contentPadding = PaddingValues(
+                    start = screenDensityInfo.adaptiveHorizontalPadding,
+                    end = screenDensityInfo.adaptiveHorizontalPadding,
+                    top = 12.dp,
+                    bottom = if (isDesktop) 110.dp else 140.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                if (isDesktop) {
+                    item(key = "home_desktop_dashboard_row") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                HomeQuickStatsStrip(
+                                    stats = stats,
+                                    onOpenLibrary = onOpenLibrary,
+                                    onOpenVault = onOpenVault,
+                                    isOfflineModeEnabled = isOfflineModeEnabled,
+                                    onToggleOfflineMode = onToggleOfflineMode,
+                                    onOpenWatchStats = onOpenWatchStats,
+                                    enablePressScale = enablePressScale
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                HomeSourcesOverviewCard(
+                                    servers = servers,
+                                    serverOnlineStatus = serverOnlineStatus,
+                                    stats = stats,
+                                    isSyncing = isSyncing,
+                                    onOpenHostDialog = onOpenHostDialog,
+                                    onImportLocalMedia = onImportLocalMedia,
+                                    onOpenStreamUrlDialog = onOpenStreamUrlDialog,
+                                    onSyncAllServers = onSyncAllServers
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "home_quick_stats_strip") {
+                        HomeQuickStatsStrip(
+                            stats = stats,
+                            onOpenLibrary = onOpenLibrary,
+                            onOpenVault = onOpenVault,
+                            isOfflineModeEnabled = isOfflineModeEnabled,
+                            onToggleOfflineMode = onToggleOfflineMode,
+                            onOpenWatchStats = onOpenWatchStats,
+                            enablePressScale = enablePressScale
+                        )
+                    }
                 }
-            }
 
-            if (continueWatchingItems.isNotEmpty()) {
-                item(key = "home_continue_watching") {
-                    HomeSectionHeader(
-                        title = s.sectionContinueWatching,
-                        badge = "${continueWatchingItems.size}",
-                        onAction = onOpenLibrary,
-                        actionLabel = s.actionSeeAll
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
-                    ) {
-                        items(continueWatchingItems, key = { "cw_${it.id}" }) { item ->
-                            ContinueWatchingCarouselCard(
-                                item = item,
-                                onCardClick = onItemClick,
-                                onPlayClick = { onPlayClick(it, continueWatchingItems) }
-                            )
+                if (stats.totalItems == 0) {
+                    item(key = "home_empty_theater_card") {
+                        EmptyTheaterOnboardingCard(
+                            onConnectHost = onOpenHostDialog,
+                            onImportLocal = onImportLocalMedia,
+                            onAddStreamUrl = onOpenStreamUrlDialog
+                        )
+                    }
+                }
+
+                if (continueWatchingItems.isNotEmpty()) {
+                    item(key = "home_continue_watching") {
+                        HomeSectionHeader(
+                            title = s.sectionContinueWatching,
+                            badge = "${continueWatchingItems.size}",
+                            onAction = onOpenLibrary,
+                            actionLabel = s.actionSeeAll
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp)
+                        ) {
+                            items(continueWatchingItems, key = { "cw_${it.id}" }) { item ->
+                                ContinueWatchingCarouselCard(
+                                    item = item,
+                                    onCardClick = onItemClick,
+                                    onPlayClick = { onPlayClick(it, continueWatchingItems) }
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            item(key = "home_sources_overview") {
-                HomeSourcesOverviewCard(
-                    servers = servers,
-                    serverOnlineStatus = serverOnlineStatus,
-                    stats = stats,
-                    isSyncing = isSyncing,
-                    onOpenHostDialog = onOpenHostDialog,
-                    onImportLocalMedia = onImportLocalMedia,
-                    onOpenStreamUrlDialog = onOpenStreamUrlDialog,
-                    onSyncAllServers = onSyncAllServers
-                )
+                if (!isDesktop) {
+                    item(key = "home_sources_overview") {
+                        HomeSourcesOverviewCard(
+                            servers = servers,
+                            serverOnlineStatus = serverOnlineStatus,
+                            stats = stats,
+                            isSyncing = isSyncing,
+                            onOpenHostDialog = onOpenHostDialog,
+                            onImportLocalMedia = onImportLocalMedia,
+                            onOpenStreamUrlDialog = onOpenStreamUrlDialog,
+                            onSyncAllServers = onSyncAllServers
+                        )
+                    }
+                }
             }
         }
     }
@@ -559,7 +611,8 @@ private fun ContinueWatchingCarouselCard(
     val sourceColor = sourceAccentColor(item.sourceType)
     Card(
         modifier = Modifier
-            .width(236.dp)
+            .width(248.dp)
+            .desktopPointerHand()
             .clickable { onCardClick(item) }
             .testTag("cw_card_${item.id}"),
         shape = RoundedCornerShape(16.dp),

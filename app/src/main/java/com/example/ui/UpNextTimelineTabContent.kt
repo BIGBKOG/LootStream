@@ -12,8 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +52,7 @@ import com.example.preferences.CardDensity
 import com.example.ui.components.CompactMediaCard
 import com.example.ui.components.MinimalMediaCard
 import com.example.ui.components.RichMediaCard
+import com.example.ui.density.LocalScreenDensityInfo
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGreen
 
@@ -76,6 +82,7 @@ fun UpNextTimelineTabContent(
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
+    val screenDensityInfo = LocalScreenDensityInfo.current
     val pullRefreshState = rememberPullToRefreshState()
     val hasAny = continueWatchingItems.isNotEmpty() || queueItems.isNotEmpty() || recentlyWatchedItems.isNotEmpty()
 
@@ -125,100 +132,224 @@ fun UpNextTimelineTabContent(
                     )
                 }
             }
-        } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 140.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize().testTag("up_next_timeline_list")
+        } else if (screenDensityInfo.gridColumns > 1 && cardDensity == CardDensity.RICH_CARDS) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                if (continueWatchingItems.isNotEmpty()) {
-                    item(key = "hdr_continue") {
-                        TimelineSectionHeader(
-                            title = s.upNextContinueSection,
-                            count = continueWatchingItems.size,
-                            icon = Icons.Default.PlayCircle,
-                            accent = NeonCyan
-                        )
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(screenDensityInfo.gridColumns),
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 12.dp,
+                        bottom = if (screenDensityInfo.isDesktopMode) 110.dp else 140.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = screenDensityInfo.maxContentWidth)
+                        .testTag("up_next_timeline_list")
+                ) {
+                    if (continueWatchingItems.isNotEmpty()) {
+                        item(key = "hdr_continue", span = { GridItemSpan(maxLineSpan) }) {
+                            TimelineSectionHeader(
+                                title = s.upNextContinueSection,
+                                count = continueWatchingItems.size,
+                                icon = Icons.Default.PlayCircle,
+                                accent = NeonCyan
+                            )
+                        }
+                        gridItems(continueWatchingItems, key = { "tl_cw_${it.id}" }) { item ->
+                            TimelineMediaCardSlot(
+                                item = item,
+                                cardDensity = cardDensity,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onItemClick = onItemClick,
+                                onPlayClick = { onPlayClick(it, continueWatchingItems) },
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadItem = onDownloadItem,
+                                onCancelDownload = onCancelDownload,
+                                onRemoveDownload = onRemoveDownload
+                            )
+                        }
                     }
-                    items(continueWatchingItems, key = { "tl_cw_${it.id}" }) { item ->
-                        TimelineMediaCardSlot(
-                            item = item,
-                            cardDensity = cardDensity,
-                            showDurationBadge = showDurationBadge,
-                            showResumeBar = showResumeBar,
-                            isAnimationsEnabled = isAnimationsEnabled,
-                            isLowEndOptimization = isLowEndOptimization,
-                            beamAngle = beamAngle,
-                            onItemClick = onItemClick,
-                            onPlayClick = { onPlayClick(it, continueWatchingItems) },
-                            onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist,
-                            downloadProgress = activeDownloads[item.id],
-                            onDownloadItem = onDownloadItem,
-                            onCancelDownload = onCancelDownload,
-                            onRemoveDownload = onRemoveDownload
-                        )
+
+                    if (queueItems.isNotEmpty()) {
+                        item(key = "hdr_queue", span = { GridItemSpan(maxLineSpan) }) {
+                            TimelineSectionHeader(
+                                title = s.upNextQueueSection,
+                                count = queueItems.size,
+                                icon = Icons.Default.PlaylistPlay,
+                                accent = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        gridItems(queueItems, key = { "tl_q_${it.id}" }) { item ->
+                            TimelineMediaCardSlot(
+                                item = item,
+                                cardDensity = cardDensity,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onItemClick = onItemClick,
+                                onPlayClick = { onPlayClick(it, queueItems) },
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadItem = onDownloadItem,
+                                onCancelDownload = onCancelDownload,
+                                onRemoveDownload = onRemoveDownload
+                            )
+                        }
+                    }
+
+                    if (recentlyWatchedItems.isNotEmpty()) {
+                        item(key = "hdr_watched", span = { GridItemSpan(maxLineSpan) }) {
+                            TimelineSectionHeader(
+                                title = s.upNextWatchedSection,
+                                count = recentlyWatchedItems.size,
+                                icon = Icons.Default.CheckCircle,
+                                accent = NeonGreen
+                            )
+                        }
+                        gridItems(recentlyWatchedItems, key = { "tl_w_${it.id}" }) { item ->
+                            TimelineMediaCardSlot(
+                                item = item,
+                                cardDensity = cardDensity,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onItemClick = onItemClick,
+                                onPlayClick = { onPlayClick(it, recentlyWatchedItems) },
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadItem = onDownloadItem,
+                                onCancelDownload = onCancelDownload,
+                                onRemoveDownload = onRemoveDownload
+                            )
+                        }
                     }
                 }
+            }
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 10.dp,
+                        bottom = if (screenDensityInfo.isDesktopMode) 110.dp else 140.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 960.dp)
+                        .testTag("up_next_timeline_list")
+                ) {
+                    if (continueWatchingItems.isNotEmpty()) {
+                        item(key = "hdr_continue") {
+                            TimelineSectionHeader(
+                                title = s.upNextContinueSection,
+                                count = continueWatchingItems.size,
+                                icon = Icons.Default.PlayCircle,
+                                accent = NeonCyan
+                            )
+                        }
+                        items(continueWatchingItems, key = { "tl_cw_${it.id}" }) { item ->
+                            TimelineMediaCardSlot(
+                                item = item,
+                                cardDensity = cardDensity,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onItemClick = onItemClick,
+                                onPlayClick = { onPlayClick(it, continueWatchingItems) },
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadItem = onDownloadItem,
+                                onCancelDownload = onCancelDownload,
+                                onRemoveDownload = onRemoveDownload
+                            )
+                        }
+                    }
 
-                if (queueItems.isNotEmpty()) {
-                    item(key = "hdr_queue") {
-                        TimelineSectionHeader(
-                            title = s.upNextQueueSection,
-                            count = queueItems.size,
-                            icon = Icons.Default.PlaylistPlay,
-                            accent = MaterialTheme.colorScheme.primary
-                        )
+                    if (queueItems.isNotEmpty()) {
+                        item(key = "hdr_queue") {
+                            TimelineSectionHeader(
+                                title = s.upNextQueueSection,
+                                count = queueItems.size,
+                                icon = Icons.Default.PlaylistPlay,
+                                accent = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(queueItems, key = { "tl_q_${it.id}" }) { item ->
+                            TimelineMediaCardSlot(
+                                item = item,
+                                cardDensity = cardDensity,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onItemClick = onItemClick,
+                                onPlayClick = { onPlayClick(it, queueItems) },
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadItem = onDownloadItem,
+                                onCancelDownload = onCancelDownload,
+                                onRemoveDownload = onRemoveDownload
+                            )
+                        }
                     }
-                    items(queueItems, key = { "tl_q_${it.id}" }) { item ->
-                        TimelineMediaCardSlot(
-                            item = item,
-                            cardDensity = cardDensity,
-                            showDurationBadge = showDurationBadge,
-                            showResumeBar = showResumeBar,
-                            isAnimationsEnabled = isAnimationsEnabled,
-                            isLowEndOptimization = isLowEndOptimization,
-                            beamAngle = beamAngle,
-                            onItemClick = onItemClick,
-                            onPlayClick = { onPlayClick(it, queueItems) },
-                            onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist,
-                            downloadProgress = activeDownloads[item.id],
-                            onDownloadItem = onDownloadItem,
-                            onCancelDownload = onCancelDownload,
-                            onRemoveDownload = onRemoveDownload
-                        )
-                    }
-                }
 
-                if (recentlyWatchedItems.isNotEmpty()) {
-                    item(key = "hdr_watched") {
-                        TimelineSectionHeader(
-                            title = s.upNextWatchedSection,
-                            count = recentlyWatchedItems.size,
-                            icon = Icons.Default.CheckCircle,
-                            accent = NeonGreen
-                        )
-                    }
-                    items(recentlyWatchedItems, key = { "tl_w_${it.id}" }) { item ->
-                        TimelineMediaCardSlot(
-                            item = item,
-                            cardDensity = cardDensity,
-                            showDurationBadge = showDurationBadge,
-                            showResumeBar = showResumeBar,
-                            isAnimationsEnabled = isAnimationsEnabled,
-                            isLowEndOptimization = isLowEndOptimization,
-                            beamAngle = beamAngle,
-                            onItemClick = onItemClick,
-                            onPlayClick = { onPlayClick(it, recentlyWatchedItems) },
-                            onToggleFavorite = onToggleFavorite,
-                            onToggleWatchlist = onToggleWatchlist,
-                            downloadProgress = activeDownloads[item.id],
-                            onDownloadItem = onDownloadItem,
-                            onCancelDownload = onCancelDownload,
-                            onRemoveDownload = onRemoveDownload
-                        )
+                    if (recentlyWatchedItems.isNotEmpty()) {
+                        item(key = "hdr_watched") {
+                            TimelineSectionHeader(
+                                title = s.upNextWatchedSection,
+                                count = recentlyWatchedItems.size,
+                                icon = Icons.Default.CheckCircle,
+                                accent = NeonGreen
+                            )
+                        }
+                        items(recentlyWatchedItems, key = { "tl_w_${it.id}" }) { item ->
+                            TimelineMediaCardSlot(
+                                item = item,
+                                cardDensity = cardDensity,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onItemClick = onItemClick,
+                                onPlayClick = { onPlayClick(it, recentlyWatchedItems) },
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadItem = onDownloadItem,
+                                onCancelDownload = onCancelDownload,
+                                onRemoveDownload = onRemoveDownload
+                            )
+                        }
                     }
                 }
             }

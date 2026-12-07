@@ -13,7 +13,11 @@ import com.example.data.remote.LootStreamHostClient
 import com.example.preferences.AppPreferences
 import com.example.ui.MediaFilterEngine
 import com.example.util.MediaBackupManager
+import androidx.compose.ui.unit.dp
+import com.example.ui.density.ScreenCategory
+import com.example.ui.density.computeScreenDensityInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -393,5 +397,72 @@ class ExampleUnitTest {
         assertEquals("http://100.70.20.30:8765", prefs.remoteTailscaleUrl)
         assertEquals("tok_tailscale_xyz", prefs.pairingToken)
         assertTrue(prefs.isTailscaleRemoteEnabled)
+    }
+
+    @Test
+    fun screenDensityInfo_adaptsToDesktopAndWideDesktopWindows() {
+        val phone = computeScreenDensityInfo(
+            densityDpi = 420,
+            densityScale = 2.625f,
+            fontScale = 1.0f,
+            widthPx = 1080,
+            heightPx = 2400,
+            widthDp = 411,
+            heightDp = 914
+        )
+        assertEquals(ScreenCategory.STANDARD, phone.screenCategory)
+        assertFalse(phone.isDesktopMode)
+        assertFalse(phone.isWideDesktopMode)
+        assertEquals(1, phone.gridColumns)
+        assertEquals(600.dp, phone.maxContentWidth)
+        assertEquals(520.dp, phone.maxDialogWidth)
+
+        val foldable = computeScreenDensityInfo(
+            densityDpi = 420,
+            densityScale = 2.625f,
+            fontScale = 1.0f,
+            widthPx = 1837,
+            heightPx = 2200,
+            widthDp = 700,
+            heightDp = 838
+        )
+        assertEquals(ScreenCategory.FOLDABLE, foldable.screenCategory)
+        assertFalse(foldable.isDesktopMode)
+        assertFalse(foldable.isWideDesktopMode)
+        assertEquals(2, foldable.gridColumns)
+        assertEquals(900.dp, foldable.maxContentWidth)
+        assertEquals(580.dp, foldable.maxDialogWidth)
+
+        val desktop = computeScreenDensityInfo(
+            densityDpi = 160,
+            densityScale = 1.0f,
+            fontScale = 1.0f,
+            widthPx = 1024,
+            heightPx = 768,
+            widthDp = 1024,
+            heightDp = 768
+        )
+        assertEquals(ScreenCategory.TABLET, desktop.screenCategory)
+        assertTrue(desktop.isDesktopMode)
+        assertFalse(desktop.isWideDesktopMode)
+        assertEquals(3, desktop.gridColumns)
+        assertEquals(1240.dp, desktop.maxContentWidth)
+        assertEquals(720.dp, desktop.maxDialogWidth)
+
+        val wideDesktop = computeScreenDensityInfo(
+            densityDpi = 160,
+            densityScale = 1.0f,
+            fontScale = 1.0f,
+            widthPx = 1400,
+            heightPx = 900,
+            widthDp = 1400,
+            heightDp = 900
+        )
+        assertEquals(ScreenCategory.TABLET, wideDesktop.screenCategory)
+        assertTrue(wideDesktop.isDesktopMode)
+        assertTrue(wideDesktop.isWideDesktopMode)
+        assertEquals(4, wideDesktop.gridColumns)
+        assertEquals(1440.dp, wideDesktop.maxContentWidth)
+        assertEquals(720.dp, wideDesktop.maxDialogWidth)
     }
 }

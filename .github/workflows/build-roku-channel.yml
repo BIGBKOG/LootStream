@@ -1,0 +1,67 @@
+name: Build Roku Channel ZIP
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-roku-channel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-roku-zip:
+    name: Package & Verify LootStream-Roku.zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Build LootStream-Roku.zip
+        run: |
+          set -euo pipefail
+          chmod +x roku-app/build-roku-zip.sh roku-app/validate_roku_package.py
+          ./roku-app/build-roku-zip.sh roku-app/LootStream-Roku.zip
+          python3 roku-app/validate_roku_package.py roku-app/LootStream-Roku.zip
+          ls -lh roku-app/LootStream-Roku.zip
+
+      - name: Upload Roku Channel ZIP Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: LootStream-Roku-ZIP
+          path: roku-app/LootStream-Roku.zip
+          retention-days: 30
+
+      - name: Attach LootStream-Roku.zip to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ROKU_ZIP="roku-app/LootStream-Roku.zip"
+          test -f "$ROKU_ZIP"
+
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
+            TAG="host-latest"
+          fi
+
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ROKU_ZIP" --clobber -R "$REPO"
+          else
+            gh release create "$TAG" "$ROKU_ZIP" \
+              -R "$REPO" \
+              --target "$TARGET_SHA" \
+              --title "LootStream Host & Roku Releases ($TAG)" \
+              || gh release upload "$TAG" "$ROKU_ZIP" --clobber -R "$REPO"
+          fi

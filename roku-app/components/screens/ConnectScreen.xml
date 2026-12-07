@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ConnectScreen" extends="Group">
+    <interface>
+        <field id="hosts" type="array" onChange="OnHostsChanged" />
+        <field id="isScanning" type="boolean" onChange="OnScanningChanged" />
+        <field id="statusMessage" type="string" onChange="OnStatusChanged" />
+        <field id="statusIsError" type="boolean" value="false" onChange="OnStatusChanged" />
+
+        <!-- Outbound commands observed by MainScene -->
+        <field id="requestScan" type="boolean" alwaysNotify="true" />
+        <field id="requestManualIp" type="boolean" alwaysNotify="true" />
+        <field id="requestQuickCode" type="boolean" alwaysNotify="true" />
+        <field id="selectedHost" type="assocarray" alwaysNotify="true" />
+        <function name="FocusDefault" />
+    </interface>
+
+    <children>
+        <!-- Full Screen Cyber-Dark Backdrop -->
+        <Rectangle width="1920" height="1080" color="0x0C1429FF" />
+
+        <!-- Top Header -->
+        <Poster
+            uri="pkg:/images/logo-badge.png"
+            width="76"
+            height="76"
+            translation="[96, 62]"
+            loadDisplayMode="scaleToFit" />
+
+        <Label
+            text="LOOTSTREAM"
+            translation="[190, 62]"
+            width="500"
+            height="46"
+            font="font:LargeBoldSystemFont"
+            color="0x00E5FFFF" />
+
+        <Label
+            text="Roku Local Media Client  •  Connect to your Windows or Linux PC Host"
+            translation="[190, 108]"
+            width="950"
+            height="34"
+            font="font:SmallSystemFont"
+            color="0x94A3B8FF" />
+
+        <!-- Local Hosting Only Badge -->
+        <Rectangle
+            width="360"
+            height="46"
+            translation="[1464, 72]"
+            color="0x14203CFF" />
+        <Rectangle
+            width="360"
+            height="4"
+            translation="[1464, 114]"
+            color="0x00FF87FF" />
+        <Label
+            text="LOCAL WI-FI / LAN ONLY"
+            width="360"
+            height="42"
+            translation="[1464, 72]"
+            horizAlign="center"
+            vertAlign="center"
+            font="font:SmallestBoldSystemFont"
+            color="0x00FF87FF" />
+
+        <!-- Left Card: Auto-Discovered LAN Hosts -->
+        <Rectangle
+            width="840"
+            height="690"
+            translation="[96, 184]"
+            color="0x14203CFF" />
+        <Rectangle
+            width="840"
+            height="4"
+            translation="[96, 184]"
+            color="0x00E5FFFF" />
+
+        <Label
+            text="Discovered Local Hosts (UDP :8766)"
+            translation="[132, 212]"
+            width="760"
+            height="40"
+            font="font:MediumBoldSystemFont"
+            color="0xF1F5F9FF" />
+
+        <Label
+            id="scanHintLabel"
+            text="Scanning your home Wi-Fi / LAN for LootStream PC hosts..."
+            translation="[132, 256]"
+            width="760"
+            height="34"
+            font="font:SmallSystemFont"
+            color="0x94A3B8FF" />
+
+        <LabelList
+            id="hostList"
+            translation="[132, 310]"
+            itemSize="[768, 86]"
+            itemSpacing="[0, 12]"
+            color="0xF1F5F9FF"
+            focusedColor="0x0C1429FF"
+            numRows="5"
+            vertFocusAnimationStyle="floatingFocus" />
+
+        <Label
+            id="emptyHostsLabel"
+            text="No local hosts found yet. Make sure LootStream Host is running on the same Wi-Fi network, or enter your PC's local IP address on the right."
+            translation="[132, 350]"
+            width="760"
+            height="140"
+            wrap="true"
+            font="font:SmallSystemFont"
+            color="0x94A3B8FF"
+            visible="false" />
+
+        <!-- Right Card: Manual Local Setup & 6-Digit Easy Connect -->
+        <Rectangle
+            width="840"
+            height="690"
+            translation="[984, 184]"
+            color="0x14203CFF" />
+        <Rectangle
+            width="840"
+            height="4"
+            translation="[984, 184]"
+            color="0xB066FFFF" />
+
+        <Label
+            text="Local Connection Options"
+            translation="[1020, 212]"
+            width="760"
+            height="40"
+            font="font:MediumBoldSystemFont"
+            color="0xF1F5F9FF" />
+
+        <Label
+            text="Choose an action below using your Roku remote:"
+            translation="[1020, 256]"
+            width="760"
+            height="34"
+            font="font:SmallSystemFont"
+            color="0x94A3B8FF" />
+
+        <ButtonGroup
+            id="actionButtons"
+            translation="[1020, 316]"
+            minWidth="768"
+            maxWidth="768"
+            buttonHeight="76"
+            textColor="0xF1F5F9FF"
+            focusedTextColor="0x00E5FFFF" />
+
+        <!-- Local Hosting Notice Box -->
+        <Rectangle
+            width="768"
+            height="176"
+            translation="[1020, 660]"
+            color="0x0C1429FF" />
+        <Label
+            text="Local Hosting Policy"
+            translation="[1044, 676]"
+            width="720"
+            height="32"
+            font="font:SmallBoldSystemFont"
+            color="0x00FF87FF" />
+        <Label
+            text="This Roku channel connects strictly to local LAN hosts (192.168.x.x, 10.x.x.x, 172.16-31.x.x, or .local). Remote connections and Tailscale IPs (100.x.y.z / .ts.net) are blocked by design."
+            translation="[1044, 714]"
+            width="720"
+            height="108"
+            wrap="true"
+            font="font:SmallestSystemFont"
+            color="0x94A3B8FF" />
+
+        <!-- Bottom Status Banner -->
+        <Rectangle
+            id="statusBanner"
+            width="1728"
+            height="72"
+            translation="[96, 912]"
+            color="0x14203CFF" />
+        <Label
+            id="statusLabel"
+            text="Ready to scan your local network."
+            translation="[128, 912]"
+            width="1664"
+            height="72"
+            vertAlign="center"
+            font="font:SmallSystemFont"
+            color="0x00E5FFFF" />
+    </children>
+    <script type="text/brightscript" uri="pkg:/components/screens/ConnectScreen.brs" />
+</component>

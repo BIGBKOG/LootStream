@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ProfileTask" extends="Task">
+    <interface>
+        <field id="hostUrl" type="string" value="" />
+        <field id="token" type="string" value="" />
+        <field id="profileId" type="string" value="" />
+        <field id="result" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/tasks/ProfileTask.brs" />
+</component>

@@ -7,18 +7,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -39,16 +46,28 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.remote.GitHubUpdateChecker
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -62,7 +81,9 @@ import com.example.i18n.LocalAppStrings
 import com.example.emulator.GameEmulatorOverlay
 import com.example.player.LootStreamPlayerOverlay
 import com.example.player.MiniPlayerBar
+import com.example.ui.components.DesktopNavigationRail
 import com.example.ui.components.ExpressiveFloatingNavBar
+import com.example.ui.components.MediaDetailInspectorPanel
 import com.example.ui.density.LocalScreenDensityInfo
 import com.example.ui.home.HomeTabContent
 import com.example.ui.theme.ExpressiveMotion
@@ -259,170 +280,314 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         canCollapseProvider = { !isSearchVisible && canCollapseCurrentTab }
     )
 
+    val isDesktopMode = screenDensityInfo.isDesktopMode
+    val useDockedInspector = screenDensityInfo.widthDp >= 1000
+    var isDesktopRailExpanded by rememberSaveable { mutableStateOf(screenDensityInfo.widthDp >= 1100) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val subtitleDialogItem by viewModel.subtitleDialogItem.collectAsState()
+    val showRetroArchDialog by viewModel.showRetroArchDialog.collectAsState()
+    val showWatchStatisticsDialog by viewModel.showWatchStatisticsDialog.collectAsState()
+
+    val isAnyModalOpen = showInitialLanguageDialog ||
+        showOnboardingDialog ||
+        showProfileDialog ||
+        showAddMediaSheet ||
+        showHostDialog ||
+        showStreamUrlDialog ||
+        showFilterSheet ||
+        subtitleDialogItem != null ||
+        showRetroArchDialog ||
+        showWatchStatisticsDialog ||
+        (!useDockedInspector && selectedMediaDetail != null)
+
+    LaunchedEffect(isSearchVisible) {
+        if (isSearchVisible) {
+            delay(60L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
     BackHandler(
         enabled = !playbackState.isPlayerExpanded && activeEmulatorItem == null &&
-            (isSearchVisible || (selectedTab == MainTab.LIBRARY && selectedShowKey != null) || selectedTab != MainTab.HOME)
+            (isSearchVisible ||
+                (useDockedInspector && selectedMediaDetail != null) ||
+                (selectedTab == MainTab.LIBRARY && selectedShowKey != null) ||
+                selectedTab != MainTab.HOME)
     ) {
         when {
             isSearchVisible -> viewModel.setSearchVisible(false)
+            useDockedInspector && selectedMediaDetail != null -> viewModel.dismissMediaDetail()
             selectedTab == MainTab.LIBRARY && selectedShowKey != null -> viewModel.selectShowKey(null)
             selectedTab != MainTab.HOME -> viewModel.selectTab(MainTab.HOME)
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (playbackState.isPlayerExpanded || activeEmulatorItem != null) return@onPreviewKeyEvent false
+
+                val hasCommandModifier = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                if (hasCommandModifier && keyEvent.key == Key.F) {
+                    if (!isAnyModalOpen) {
+                        viewModel.selectTab(MainTab.LIBRARY)
+                        viewModel.setSearchVisible(true)
+                        return@onPreviewKeyEvent true
+                    }
+                }
+
+                when (keyEvent.key) {
+                    Key.Escape -> {
+                        when {
+                            showFilterSheet -> { viewModel.setShowFilterSheet(false); true }
+                            showAddMediaSheet -> { viewModel.setShowAddMediaSheet(false); true }
+                            showStreamUrlDialog -> { viewModel.setShowStreamUrlDialog(false); true }
+                            showHostDialog -> { viewModel.setShowHostDialog(false); true }
+                            showProfileDialog -> { viewModel.setShowProfileDialog(false); true }
+                            selectedMediaDetail != null -> { viewModel.dismissMediaDetail(); true }
+                            isSearchVisible -> { viewModel.setSearchVisible(false); true }
+                            currentTab == MainTab.LIBRARY && selectedShowKey != null -> { viewModel.selectShowKey(null); true }
+                            else -> false
+                        }
+                    }
+                    Key.F5 -> {
+                        viewModel.syncAllServers()
+                        true
+                    }
+                    Key.Slash -> {
+                        if (!isSearchVisible && !isAnyModalOpen) {
+                            viewModel.selectTab(MainTab.LIBRARY)
+                            viewModel.setSearchVisible(true)
+                            true
+                        } else false
+                    }
+                    Key.R -> {
+                        if ((!isSearchVisible || hasCommandModifier) && !isAnyModalOpen) {
+                            viewModel.syncAllServers()
+                            true
+                        } else false
+                    }
+                    Key.Spacebar -> {
+                        if (playbackState.hasActiveMedia && !isSearchVisible && !isAnyModalOpen && currentTab != MainTab.SETTINGS) {
+                            viewModel.playbackController.togglePlayPause()
+                            true
+                        } else false
+                    }
+                    Key.One, Key.Two, Key.Three, Key.Four, Key.Five -> {
+                        if ((!isSearchVisible || hasCommandModifier) && !isAnyModalOpen) {
+                            val tab = when (keyEvent.key) {
+                                Key.One -> MainTab.HOME
+                                Key.Two -> MainTab.LIBRARY
+                                Key.Three -> MainTab.UP_NEXT
+                                Key.Four -> MainTab.COLLECTIONS
+                                Key.Five -> MainTab.SETTINGS
+                                else -> currentTab
+                            }
+                            viewModel.selectTab(tab)
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+    ) {
         LootStreamAuroraBackground(modifier = Modifier.fillMaxSize())
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
             bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
+                if (isDesktopMode) {
+                    if (playbackState.hasActiveMedia && !playbackState.isPlayerExpanded) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MiniPlayerBar(
+                                state = playbackState,
+                                onExpand = { viewModel.playbackController.expandPlayer() },
+                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                onSkipNext = { viewModel.playbackController.skipNext() },
+                                onClose = { viewModel.playbackController.stopAndClose() },
+                                modifier = Modifier.widthIn(max = 680.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
+                                    )
                                 )
                             )
-                        )
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AnimatedVisibility(
-                        visible = playbackState.hasActiveMedia && !playbackState.isPlayerExpanded,
-                        enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
-                        exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        MiniPlayerBar(
-                            state = playbackState,
-                            onExpand = { viewModel.playbackController.expandPlayer() },
-                            onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-                            onSkipNext = { viewModel.playbackController.skipNext() },
-                            onClose = { viewModel.playbackController.stopAndClose() }
+                        AnimatedVisibility(
+                            visible = playbackState.hasActiveMedia && !playbackState.isPlayerExpanded,
+                            enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
+                            exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
+                        ) {
+                            MiniPlayerBar(
+                                state = playbackState,
+                                onExpand = { viewModel.playbackController.expandPlayer() },
+                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                onSkipNext = { viewModel.playbackController.skipNext() },
+                                onClose = { viewModel.playbackController.stopAndClose() }
+                            )
+                        }
+
+                        ExpressiveFloatingNavBar(
+                            selectedTab = currentTab,
+                            onTabSelected = { viewModel.selectTab(it) },
+                            vaultCount = stats.favoritesCount,
+                            upNextCount = stats.continueWatchingCount,
+                            isLowEndOptimization = isLowEndOptimization
                         )
                     }
-
-                    ExpressiveFloatingNavBar(
-                        selectedTab = currentTab,
-                        onTabSelected = { viewModel.selectTab(it) },
-                        vaultCount = stats.favoritesCount,
-                        upNextCount = stats.continueWatchingCount,
-                        isLowEndOptimization = isLowEndOptimization
-                    )
                 }
             }
         ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding())
-                    .nestedScroll(collapsibleTopBarConnection)
-            ) {
-                HomeTopBarChrome(
-                    currentTab = currentTab,
-                    activeHostProfile = activeHostProfile,
-                    reducedMotion = reducedMotion,
-                    collapsibleHeaderState = collapsibleHeaderState,
-                    isSearchExpanded = isSearchVisible,
-                    searchQuery = searchQuery,
-                    activeFilterCount = activeFilterCount,
-                    connectedServersCount = stats.connectedServersCount,
-                    isSyncing = isSyncing,
-                    isLowEndOptimization = isLowEndOptimization,
-                    statusMessage = statusMessage,
-                    errorMessage = errorMessage,
-                    appUpdateState = appUpdateState,
-                    dismissedUpdateVersion = dismissedUpdateVersion,
-                    onOpenProfile = { viewModel.setShowProfileDialog(true) },
-                    onToggleSearch = {
-                        if (currentTab == MainTab.SETTINGS || currentTab == MainTab.HOME) {
-                            viewModel.selectTab(MainTab.LIBRARY)
-                            viewModel.setSearchVisible(true)
-                        } else {
-                            viewModel.setSearchVisible(!isSearchVisible)
-                        }
-                    },
-                    onFilterClick = {
-                        if (currentTab == MainTab.SETTINGS || currentTab == MainTab.HOME) {
-                            viewModel.selectTab(MainTab.LIBRARY)
-                        }
-                        viewModel.setShowFilterSheet(true)
-                    },
-                    onAddMediaClick = { viewModel.setShowAddMediaSheet(true) },
-                    onDismissStatusBanner = { viewModel.dismissStatusMessage() },
-                    onDismissErrorBanner = { viewModel.dismissErrorMessage() },
-                    onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
-                    onInstallReadyApk = { viewModel.launchPendingApkInstall() },
-                    onOpenUnknownSourcesSettings = {
-                        runCatching {
-                            context.startActivity(GitHubUpdateChecker.createUnknownSourcesSettingsIntent(context))
-                        }
-                    },
-                    onOpenUpdateRelease = { release ->
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl)))
-                        }
-                    },
-                    onDismissUpdateBanner = { tag -> viewModel.dismissAvailableUpdate(tag) },
-                    isOfflineModeEnabled = isOfflineModeEnabled,
-                    downloadedCount = stats.downloadedCount,
-                    onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) }
-                )
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (isDesktopMode) {
+                    DesktopNavigationRail(
+                        selectedTab = currentTab,
+                        isExpanded = isDesktopRailExpanded,
+                        onToggleExpanded = { isDesktopRailExpanded = !isDesktopRailExpanded },
+                        onTabSelected = { viewModel.selectTab(it) },
+                        activeHostProfile = activeHostProfile,
+                        connectedServersCount = stats.connectedServersCount,
+                        isSyncing = isSyncing,
+                        vaultCount = stats.favoritesCount,
+                        upNextCount = stats.continueWatchingCount,
+                        onOpenProfile = { viewModel.setShowProfileDialog(true) },
+                        onOpenHosts = { viewModel.setShowHostDialog(true) },
+                        onSyncAll = { viewModel.syncAllServers() }
+                    )
+                }
 
-                AnimatedVisibility(
-                    visible = isSearchVisible && currentTab != MainTab.SETTINGS,
-                    enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
-                    exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(top = innerPadding.calculateTopPadding())
+                        .nestedScroll(collapsibleTopBarConnection)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    HomeTopBarChrome(
+                        currentTab = currentTab,
+                        activeHostProfile = activeHostProfile,
+                        reducedMotion = reducedMotion,
+                        collapsibleHeaderState = collapsibleHeaderState,
+                        isSearchExpanded = isSearchVisible,
+                        searchQuery = searchQuery,
+                        activeFilterCount = activeFilterCount,
+                        connectedServersCount = stats.connectedServersCount,
+                        isSyncing = isSyncing,
+                        isLowEndOptimization = isLowEndOptimization,
+                        statusMessage = statusMessage,
+                        errorMessage = errorMessage,
+                        appUpdateState = appUpdateState,
+                        dismissedUpdateVersion = dismissedUpdateVersion,
+                        onOpenProfile = { viewModel.setShowProfileDialog(true) },
+                        onToggleSearch = {
+                            if (currentTab == MainTab.SETTINGS || currentTab == MainTab.HOME) {
+                                viewModel.selectTab(MainTab.LIBRARY)
+                                viewModel.setSearchVisible(true)
+                            } else {
+                                viewModel.setSearchVisible(!isSearchVisible)
+                            }
+                        },
+                        onFilterClick = {
+                            if (currentTab == MainTab.SETTINGS || currentTab == MainTab.HOME) {
+                                viewModel.selectTab(MainTab.LIBRARY)
+                            }
+                            viewModel.setShowFilterSheet(true)
+                        },
+                        onAddMediaClick = { viewModel.setShowAddMediaSheet(true) },
+                        onDismissStatusBanner = { viewModel.dismissStatusMessage() },
+                        onDismissErrorBanner = { viewModel.dismissErrorMessage() },
+                        onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
+                        onInstallReadyApk = { viewModel.launchPendingApkInstall() },
+                        onOpenUnknownSourcesSettings = {
+                            runCatching {
+                                context.startActivity(GitHubUpdateChecker.createUnknownSourcesSettingsIntent(context))
+                            }
+                        },
+                        onOpenUpdateRelease = { release ->
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl)))
+                            }
+                        },
+                        onDismissUpdateBanner = { tag -> viewModel.dismissAvailableUpdate(tag) },
+                        isOfflineModeEnabled = isOfflineModeEnabled,
+                        downloadedCount = stats.downloadedCount,
+                        onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) }
+                    )
+
+                    AnimatedVisibility(
+                        visible = isSearchVisible && currentTab != MainTab.SETTINGS,
+                        enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
+                        exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
                     ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { viewModel.updateSearchQuery(it) },
-                            placeholder = {
-                                Text(
-                                    s.searchPlaceholder,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            singleLine = true,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("search_text_input"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { viewModel.updateSearchQuery("") },
-                                        modifier = Modifier.testTag("clear_search_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Clear search",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                .padding(horizontal = screenDensityInfo.adaptiveHorizontalPadding, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { viewModel.updateSearchQuery(it) },
+                                placeholder = {
+                                    Text(
+                                        s.searchPlaceholder,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = screenDensityInfo.maxContentWidth)
+                                    .focusRequester(searchFocusRequester)
+                                    .testTag("search_text_input"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { viewModel.updateSearchQuery("") },
+                                            modifier = Modifier.testTag("clear_search_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Clear search",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
-                }
 
                 HorizontalPager(
                     state = pagerState,
@@ -588,6 +753,55 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                         }
                     }
                 }
+                }
+
+                AnimatedVisibility(
+                    visible = useDockedInspector && selectedMediaDetail != null && currentTab != MainTab.SETTINGS,
+                    enter = fadeIn() + expandHorizontally(),
+                    exit = fadeOut() + shrinkHorizontally()
+                ) {
+                    val inspected = selectedMediaDetail
+                    if (inspected != null) {
+                        val enrichingItemId by viewModel.enrichingItemId.collectAsState()
+                        Box(
+                            modifier = Modifier
+                                .width(396.dp)
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                                .padding(top = 10.dp, end = 16.dp, bottom = 18.dp)
+                        ) {
+                            MediaDetailInspectorPanel(
+                                item = inspected,
+                                isRefreshingMetadata = enrichingItemId == inspected.id,
+                                onRefreshMetadata = { viewModel.refreshItemMetadata(inspected) },
+                                onBrowseSeasons = {
+                                    viewModel.dismissMediaDetail()
+                                    viewModel.openShowSeasons(inspected)
+                                },
+                                onDismiss = { viewModel.dismissMediaDetail() },
+                                onPlayClick = { fromBeginning ->
+                                    viewModel.dismissMediaDetail()
+                                    viewModel.playMedia(item = inspected, startFromBeginning = fromBeginning)
+                                },
+                                onOpenRetroArch = {
+                                    viewModel.dismissMediaDetail()
+                                    viewModel.openRetroArchCoreLoader(inspected)
+                                },
+                                onToggleFavorite = { viewModel.toggleFavorite(inspected) },
+                                onToggleWatchlist = { viewModel.toggleWatchlist(inspected) },
+                                onUpdateWatchStatus = { status -> viewModel.updateWatchStatus(inspected, status) },
+                                onDeleteItem = { viewModel.deleteMediaItem(inspected) },
+                                onOpenCreateSubtitles = { viewModel.openCreateSubtitles(inspected) },
+                                downloadProgress = activeDownloads[inspected.id],
+                                onDownloadOffline = { viewModel.downloadMediaItem(inspected) },
+                                onCancelDownload = { viewModel.cancelMediaDownload(inspected.id) },
+                                onRemoveOfflineDownload = { viewModel.removeOfflineDownload(inspected) },
+                                isDockedSidePane = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -614,6 +828,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
             mediaTypeFilter = mediaTypeFilter,
             watchStatusFilter = watchStatusFilter,
             sortOption = sortOption,
+            renderMediaDetailModal = !(useDockedInspector && currentTab != MainTab.SETTINGS),
             onPickGalleryVideos = launchGalleryPicker,
             onImportDocumentFiles = launchDocumentPicker
         )

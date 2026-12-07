@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+    <interface>
+        <field id="launchArgs" type="assocarray" />
+    </interface>
+
+    <children>
+        <ConnectScreen
+            id="connectScreen"
+            visible="false" />
+
+        <HomeBrowseScreen
+            id="homeScreen"
+            visible="false" />
+
+        <MediaDetailOverlay
+            id="detailOverlay"
+            visible="false" />
+
+        <PlayerScreen
+            id="playerScreen"
+            visible="false" />
+    </children>
+
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+</component>

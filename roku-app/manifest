@@ -1,0 +1,19 @@
+title=LootStream
+subtitle=Local LAN Media Center
+major_version=1
+minor_version=5
+build_version=0
+
+ui_resolutions=fhd
+supports_input_launch=1
+
+mm_icon_focus_hd=pkg:/images/channel-poster_hd.png
+mm_icon_focus_sd=pkg:/images/channel-poster_sd.png
+mm_icon_side_hd=pkg:/images/channel-side_hd.png
+mm_icon_side_sd=pkg:/images/channel-side_sd.png
+
+splash_screen_fhd=pkg:/images/splash-screen_fhd.png
+splash_screen_hd=pkg:/images/splash-screen_hd.png
+splash_screen_sd=pkg:/images/splash-screen_sd.png
+splash_color=#0C1429
+splash_min_time=1200

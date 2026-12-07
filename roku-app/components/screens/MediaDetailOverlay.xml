@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MediaDetailOverlay" extends="Group">
+    <interface>
+        <field id="item" type="assocarray" alwaysNotify="true" onChange="OnItemChanged" />
+
+        <!-- Outbound events -->
+        <field id="requestPlay" type="assocarray" alwaysNotify="true" />
+        <field id="requestToggleFavorite" type="assocarray" alwaysNotify="true" />
+        <field id="requestToggleWatched" type="assocarray" alwaysNotify="true" />
+        <field id="requestClose" type="boolean" alwaysNotify="true" />
+        <function name="FocusButtons" />
+    </interface>
+
+    <children>
+        <!-- Dimmed Fullscreen Scrim -->
+        <Rectangle width="1920" height="1080" color="0x050914E6" />
+
+        <!-- Backdrop -->
+        <Poster
+            id="detailBackdrop"
+            width="1680"
+            height="860"
+            translation="[120, 110]"
+            loadDisplayMode="scaleToZoom"
+            opacity="0.18" />
+
+        <!-- Modal Surface Card -->
+        <Rectangle
+            width="1680"
+            height="860"
+            translation="[120, 110]"
+            color="0x14203CEE" />
+        <Rectangle
+            width="1680"
+            height="4"
+            translation="[120, 110]"
+            color="0x00E5FFFF" />
+
+        <!-- Left Poster -->
+        <Poster
+            id="detailPoster"
+            width="420"
+            height="630"
+            translation="[176, 176]"
+            loadDisplayMode="scaleToZoom"
+            failedBitmapUri="pkg:/images/poster-placeholder.png" />
+
+        <!-- Status Badge under Poster -->
+        <Label
+            id="detailBadges"
+            translation="[176, 824]"
+            width="420"
+            height="64"
+            wrap="true"
+            font="font:SmallBoldSystemFont"
+            color="0x00FF87FF" />
+
+        <!-- Right Metadata Column -->
+        <Label
+            id="detailTitle"
+            translation="[648, 176]"
+            width="1080"
+            height="84"
+            maxLines="2"
+            wrap="true"
+            font="font:LargeBoldSystemFont"
+            color="0xF1F5F9FF" />
+
+        <Label
+            id="detailMeta"
+            translation="[648, 266]"
+            width="1080"
+            height="36"
+            font="font:SmallBoldSystemFont"
+            color="0x00E5FFFF" />
+
+        <Label
+            id="detailGenres"
+            translation="[648, 310]"
+            width="1080"
+            height="34"
+            font="font:SmallSystemFont"
+            color="0xB066FFFF" />
+
+        <Label
+            id="detailOverview"
+            translation="[648, 360]"
+            width="1080"
+            height="176"
+            maxLines="5"
+            wrap="true"
+            font="font:SmallSystemFont"
+            color="0xE2E8F0FF" />
+
+        <Label
+            id="detailCredits"
+            translation="[648, 546]"
+            width="1080"
+            height="68"
+            maxLines="2"
+            wrap="true"
+            font="font:SmallestSystemFont"
+            color="0x94A3B8FF" />
+
+        <!-- Action Buttons -->
+        <ButtonGroup
+            id="detailButtons"
+            translation="[648, 634]"
+            minWidth="520"
+            maxWidth="520"
+            buttonHeight="58"
+            textColor="0xF1F5F9FF"
+            focusedTextColor="0x00E5FFFF" />
+    </children>
+
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/screens/MediaDetailOverlay.brs" />
+</component>

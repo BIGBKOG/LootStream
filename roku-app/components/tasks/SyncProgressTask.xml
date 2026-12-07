@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="SyncProgressTask" extends="Task">
+    <interface>
+        <field id="hostUrl" type="string" value="" />
+        <field id="token" type="string" value="" />
+        <field id="itemId" type="string" value="" />
+        <field id="action" type="string" value="progress" />
+        <field id="positionMs" type="longinteger" value="0" />
+        <field id="durationMs" type="longinteger" value="0" />
+        <field id="watchStatus" type="string" value="" />
+        <field id="watchedDeltaMs" type="longinteger" value="0" />
+        <field id="isFavorite" type="boolean" value="false" />
+        <field id="profileId" type="string" value="" />
+        <field id="profileName" type="string" value="" />
+        <field id="title" type="string" value="" />
+        <field id="mediaType" type="string" value="" />
+        <field id="result" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/tasks/SyncProgressTask.brs" />
+</component>

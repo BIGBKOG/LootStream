@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PairHostTask" extends="Task">
+    <interface>
+        <field id="hostUrl" type="string" value="" />
+        <field id="quickCode" type="string" value="" />
+        <field id="pin" type="string" value="" />
+        <field id="probeOnly" type="boolean" value="false" />
+        <field id="result" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/tasks/PairHostTask.brs" />
+</component>

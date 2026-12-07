@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MediaRowItem" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="OnContentSet" />
+        <field id="focusPercent" type="float" onChange="OnFocusChanged" />
+        <field id="rowFocusPercent" type="float" onChange="OnFocusChanged" />
+    </interface>
+    <children>
+        <!-- Outer Neon Focus Glow Frame -->
+        <Rectangle
+            id="focusFrame"
+            width="268"
+            height="398"
+            translation="[-4, -4]"
+            color="0x00E5FFFF"
+            opacity="0.0" />
+
+        <!-- Card Base -->
+        <Rectangle
+            id="cardBg"
+            width="260"
+            height="390"
+            color="0x14203CFF" />
+
+        <!-- Poster Artwork -->
+        <Poster
+            id="poster"
+            width="252"
+            height="310"
+            translation="[4, 4]"
+            loadDisplayMode="scaleToZoom"
+            failedBitmapUri="pkg:/images/poster-placeholder.png" />
+
+        <!-- Top-Left Badge (Codec or SxxExx) -->
+        <Rectangle
+            id="topLeftBg"
+            width="92"
+            height="28"
+            translation="[10, 10]"
+            color="0x0C1429DD"
+            visible="false" />
+        <Label
+            id="topLeftLabel"
+            width="86"
+            height="28"
+            translation="[13, 10]"
+            horizAlign="center"
+            vertAlign="center"
+            font="font:SmallestBoldSystemFont"
+            color="0x00E5FFFF"
+            visible="false" />
+
+        <!-- Top-Right Badge (Watched / Favorite) -->
+        <Rectangle
+            id="topRightBg"
+            width="36"
+            height="28"
+            translation="[214, 10]"
+            color="0x0C1429DD"
+            visible="false" />
+        <Label
+            id="topRightLabel"
+            width="36"
+            height="28"
+            translation="[214, 10]"
+            horizAlign="center"
+            vertAlign="center"
+            font="font:SmallestBoldSystemFont"
+            color="0x00FF87FF"
+            visible="false" />
+
+        <!-- Resume Progress Track & Fill -->
+        <Rectangle
+            id="progressTrack"
+            width="252"
+            height="5"
+            translation="[4, 309]"
+            color="0x2D4473FF"
+            visible="false" />
+        <Rectangle
+            id="progressFill"
+            width="0"
+            height="5"
+            translation="[4, 309]"
+            color="0x00E5FFFF"
+            visible="false" />
+
+        <!-- Title & Metadata Footer -->
+        <Label
+            id="titleLabel"
+            width="242"
+            height="36"
+            translation="[10, 320]"
+            maxLines="2"
+            wrap="true"
+            font="font:SmallestBoldSystemFont"
+            color="0xF1F5F9FF" />
+
+        <Label
+            id="metaLabel"
+            width="242"
+            height="24"
+            translation="[10, 360]"
+            font="font:SmallestSystemFont"
+            color="0x94A3B8FF" />
+    </children>
+    <script type="text/brightscript" uri="pkg:/components/ui/MediaRowItem.brs" />
+</component>

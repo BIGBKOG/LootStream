@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,6 +48,7 @@ import com.example.preferences.CardDensity
 import com.example.ui.components.CompactMediaCard
 import com.example.ui.components.MinimalMediaCard
 import com.example.ui.components.RichMediaCard
+import com.example.ui.components.desktopPointerHand
 import com.example.ui.density.ScreenDensityInfo
 import com.example.ui.theme.NeonGreen
 
@@ -78,113 +80,101 @@ fun CollectionsTabContent(
 ) {
     val s = LocalAppStrings.current
     val language = LocalAppLanguage.current
+    val bottomPadding = if (screenDensityInfo.isDesktopMode) 110.dp else 140.dp
 
-    Column(modifier = modifier.fillMaxSize()) {
-        VaultSummaryBanner(
-            stats = stats,
-            isAnimationsEnabled = isAnimationsEnabled && !isLowEndOptimization,
-            onOpenWatchStats = onOpenWatchStats
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = screenDensityInfo.maxContentWidth)
         ) {
-            items(CollectionsFilter.entries, key = { it.name }) { filter ->
-                val selected = collectionsFilter == filter
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectFilter(filter) },
-                    label = {
-                        Text(
-                            text = filter.localizedLabel(language),
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NeonGreen.copy(alpha = 0.18f),
-                        selectedLabelColor = NeonGreen
-                    ),
-                    modifier = Modifier.testTag("vault_filter_${filter.name.lowercase()}")
-                )
-            }
-        }
+            VaultSummaryBanner(
+                stats = stats,
+                isAnimationsEnabled = isAnimationsEnabled && !isLowEndOptimization,
+                onOpenWatchStats = onOpenWatchStats
+            )
 
-        if (items.isEmpty()) {
-            val bob = rememberEmptyBob(enabled = isAnimationsEnabled && !isLowEndOptimization)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 28.dp)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = screenDensityInfo.adaptiveHorizontalPadding, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer { translationY = bob }
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(NeonGreen.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Bookmarks, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(32.dp))
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = s.vaultEmptyTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = s.vaultEmptySubtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else if (screenDensityInfo.gridColumns > 1 && cardDensity == CardDensity.RICH_CARDS) {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Fixed(screenDensityInfo.gridColumns),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize().testTag("vault_media_grid")
-            ) {
-                items(items, key = { it.id }) { item ->
-                    RichMediaCard(
-                        item = item,
-                        showDurationBadge = showDurationBadge,
-                        showResumeBar = showResumeBar,
-                        isAnimationsEnabled = isAnimationsEnabled,
-                        isLowEndOptimization = isLowEndOptimization,
-                        beamAngle = beamAngle,
-                        onCardClick = onItemClick,
-                        onPlayClick = onPlayClick,
-                        onToggleFavorite = onToggleFavorite,
-                        onToggleWatchlist = onToggleWatchlist,
-                        downloadProgress = activeDownloads[item.id],
-                        onDownloadClick = { target ->
-                            if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                items(CollectionsFilter.entries, key = { it.name }) { filter ->
+                    val selected = collectionsFilter == filter
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectFilter(filter) },
+                        label = {
+                            Text(
+                                text = filter.localizedLabel(language),
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
                         },
-                        onCancelDownload = onCancelDownload
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NeonGreen.copy(alpha = 0.18f),
+                            selectedLabelColor = NeonGreen
+                        ),
+                        modifier = Modifier
+                            .desktopPointerHand()
+                            .testTag("vault_filter_${filter.name.lowercase()}")
                     )
                 }
             }
-        } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
-                verticalArrangement = Arrangement.spacedBy(if (cardDensity == CardDensity.MINIMAL_LIST) 8.dp else 14.dp),
-                modifier = Modifier.fillMaxSize().testTag("vault_media_list")
-            ) {
-                items(items, key = { it.id }) { item ->
-                    when (cardDensity) {
-                        CardDensity.RICH_CARDS -> RichMediaCard(
+
+            if (items.isEmpty()) {
+                val bob = rememberEmptyBob(enabled = isAnimationsEnabled && !isLowEndOptimization)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .graphicsLayer { translationY = bob }
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(NeonGreen.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Bookmarks, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = s.vaultEmptyTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = s.vaultEmptySubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else if (screenDensityInfo.gridColumns > 1 && cardDensity == CardDensity.RICH_CARDS) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(screenDensityInfo.gridColumns),
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 8.dp,
+                        bottom = bottomPadding
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize().testTag("vault_media_grid")
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        RichMediaCard(
                             item = item,
                             showDurationBadge = showDurationBadge,
                             showResumeBar = showResumeBar,
@@ -201,25 +191,62 @@ fun CollectionsTabContent(
                             },
                             onCancelDownload = onCancelDownload
                         )
-                        CardDensity.COMPACT_CARDS -> CompactMediaCard(
-                            item = item,
-                            showDurationBadge = showDurationBadge,
-                            showResumeBar = showResumeBar,
-                            onCardClick = onItemClick,
-                            onPlayClick = onPlayClick,
-                            onToggleFavorite = onToggleFavorite,
-                            downloadProgress = activeDownloads[item.id],
-                            onDownloadClick = { target ->
-                                if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
-                            },
-                            onCancelDownload = onCancelDownload
-                        )
-                        CardDensity.MINIMAL_LIST -> MinimalMediaCard(
-                            item = item,
-                            showDurationBadge = showDurationBadge,
-                            onCardClick = onItemClick,
-                            onPlayClick = onPlayClick
-                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 8.dp,
+                        bottom = bottomPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (cardDensity == CardDensity.MINIMAL_LIST) 8.dp else 14.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (screenDensityInfo.isDesktopMode) Modifier.widthIn(max = 960.dp) else Modifier)
+                        .testTag("vault_media_list")
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        when (cardDensity) {
+                            CardDensity.RICH_CARDS -> RichMediaCard(
+                                item = item,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                isAnimationsEnabled = isAnimationsEnabled,
+                                isLowEndOptimization = isLowEndOptimization,
+                                beamAngle = beamAngle,
+                                onCardClick = onItemClick,
+                                onPlayClick = onPlayClick,
+                                onToggleFavorite = onToggleFavorite,
+                                onToggleWatchlist = onToggleWatchlist,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadClick = { target ->
+                                    if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                                },
+                                onCancelDownload = onCancelDownload
+                            )
+                            CardDensity.COMPACT_CARDS -> CompactMediaCard(
+                                item = item,
+                                showDurationBadge = showDurationBadge,
+                                showResumeBar = showResumeBar,
+                                onCardClick = onItemClick,
+                                onPlayClick = onPlayClick,
+                                onToggleFavorite = onToggleFavorite,
+                                downloadProgress = activeDownloads[item.id],
+                                onDownloadClick = { target ->
+                                    if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
+                                },
+                                onCancelDownload = onCancelDownload
+                            )
+                            CardDensity.MINIMAL_LIST -> MinimalMediaCard(
+                                item = item,
+                                showDurationBadge = showDurationBadge,
+                                onCardClick = onItemClick,
+                                onPlayClick = onPlayClick
+                            )
+                        }
                     }
                 }
             }

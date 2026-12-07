@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PlayerScreen" extends="Group">
+    <interface>
+        <field id="hostUrl" type="string" value="" />
+        <field id="token" type="string" value="" />
+        <field id="profileId" type="string" value="" />
+        <field id="profileName" type="string" value="" />
+        <field id="playRequest" type="assocarray" alwaysNotify="true" onChange="OnPlayRequestChanged" />
+
+        <!-- Outbound events -->
+        <field id="progressSaved" type="assocarray" alwaysNotify="true" />
+        <field id="playbackClosed" type="boolean" alwaysNotify="true" />
+    </interface>
+
+    <children>
+        <!-- Fullscreen Video Player -->
+        <Video
+            id="videoPlayer"
+            width="1920"
+            height="1080"
+            notificationInterval="1"
+            visible="false" />
+
+        <!-- Audio Player Node + Visual Now Playing Screen -->
+        <Audio id="audioPlayer" notificationInterval="1" />
+
+        <Group id="audioUiGroup" visible="false">
+            <Rectangle width="1920" height="1080" color="0x0C1429FF" />
+
+            <Poster
+                id="audioCover"
+                width="480"
+                height="480"
+                translation="[240, 260]"
+                loadDisplayMode="scaleToZoom"
+                failedBitmapUri="pkg:/images/audio-placeholder.png" />
+
+            <Label
+                text="NOW PLAYING  •  LOCAL AUDIO STREAM"
+                translation="[780, 270]"
+                width="900"
+                height="34"
+                font="font:SmallBoldSystemFont"
+                color="0x00FF87FF" />
+
+            <Label
+                id="audioTitleLabel"
+                text=""
+                translation="[780, 320]"
+                width="900"
+                height="96"
+                maxLines="2"
+                wrap="true"
+                font="font:LargeBoldSystemFont"
+                color="0xF1F5F9FF" />
+
+            <Label
+                id="audioSubtitleLabel"
+                text=""
+                translation="[780, 428]"
+                width="900"
+                height="40"
+                font="font:SmallSystemFont"
+                color="0x94A3B8FF" />
+
+            <Label
+                id="audioStateLabel"
+                text="Buffering..."
+                translation="[780, 488]"
+                width="900"
+                height="34"
+                font="font:SmallBoldSystemFont"
+                color="0x00E5FFFF" />
+
+            <!-- Progress Track -->
+            <Rectangle
+                width="900"
+                height="10"
+                translation="[780, 560]"
+                color="0x2D4473FF" />
+            <Rectangle
+                id="audioProgressFill"
+                width="0"
+                height="10"
+                translation="[780, 560]"
+                color="0x00E5FFFF" />
+
+            <Label
+                id="audioTimeLabel"
+                text="0:00 / 0:00"
+                translation="[780, 586]"
+                width="900"
+                height="34"
+                font="font:SmallSystemFont"
+                color="0xCBD5E1FF" />
+
+            <ButtonGroup
+                id="audioControls"
+                translation="[780, 646]"
+                minWidth="460"
+                maxWidth="460"
+                buttonHeight="58"
+                textColor="0xF1F5F9FF"
+                focusedTextColor="0x00E5FFFF" />
+        </Group>
+
+        <!-- Background Sync Timer (every 15s) -->
+        <Timer id="syncTimer" duration="15" repeat="true" />
+    </children>
+
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/screens/PlayerScreen.brs" />
+</component>

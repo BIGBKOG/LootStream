@@ -49,6 +49,12 @@ data class ScreenDensityInfo(
     val isUltraCompactHeight: Boolean
         get() = heightDp < 600
 
+    val isDesktopMode: Boolean
+        get() = widthDp >= 840
+
+    val isWideDesktopMode: Boolean
+        get() = widthDp >= 1200
+
     val walkthroughAnimBoxSize: Dp
         get() = when {
             heightDp < 580 -> 72.dp
@@ -122,6 +128,7 @@ fun computeScreenDensityInfo(
     val isHigh = densityDpi >= 400
 
     val columns = when {
+        widthDp >= 1320 -> 4
         widthDp >= 900 -> 3
         widthDp >= 600 -> 2
         else -> 1
@@ -132,6 +139,7 @@ fun computeScreenDensityInfo(
         dpiScaleMode == DpiScaleMode.COMPACT -> 10.dp
         dpiScaleMode == DpiScaleMode.BALANCED -> 14.dp
         dpiScaleMode == DpiScaleMode.SPACIOUS -> 20.dp
+        widthDp >= 1200 -> 28.dp
         isTabletOrFoldable -> 24.dp
         isNarrow -> 12.dp
         else -> 16.dp
@@ -158,13 +166,14 @@ fun computeScreenDensityInfo(
     }
 
     val maxContentWidth = when {
-        widthDp >= 900 -> 1200.dp
+        widthDp >= 1400 -> 1440.dp
+        widthDp >= 900 -> 1240.dp
         widthDp >= 600 -> 900.dp
         else -> 600.dp
     }
 
     val maxDialogWidth = when {
-        widthDp >= 840 -> 680.dp
+        widthDp >= 840 -> 720.dp
         widthDp >= 600 -> 580.dp
         else -> 520.dp
     }

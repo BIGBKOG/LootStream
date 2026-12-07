@@ -4,7 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +49,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -113,6 +117,7 @@ fun RichMediaCard(
     val s = LocalAppStrings.current
     val language = LocalAppLanguage.current
     val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
     val sourceColor = sourceAccentColor(item.sourceType)
     val effectiveAnimations = isAnimationsEnabled && !isLowEndOptimization
     val isHighlighted = item.isResumeAvailable || item.isFavorite
@@ -121,6 +126,14 @@ fun RichMediaCard(
         modifier = modifier
             .fillMaxWidth()
             .expressivePressScale(interactionSource, enabled = effectiveAnimations, pressedScale = 0.975f)
+            .then(
+                if (isHovered && effectiveAnimations) {
+                    Modifier.graphicsLayer {
+                        scaleX = 1.012f
+                        scaleY = 1.012f
+                    }
+                } else Modifier
+            )
             .then(
                 if (effectiveAnimations && isHighlighted) {
                     Modifier.borderBeam(
@@ -132,6 +145,8 @@ fun RichMediaCard(
                     )
                 } else Modifier
             )
+            .desktopPointerHand()
+            .hoverable(interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -139,13 +154,15 @@ fun RichMediaCard(
             )
             .testTag("media_card_${item.id}"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isHovered) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface
+        ),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (item.watchStatus == WatchStatus.WATCHED) {
-                NeonGreen.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+            width = if (isHovered) 1.5.dp else 1.dp,
+            color = when {
+                isHovered -> sourceColor.copy(alpha = 0.85f)
+                item.watchStatus == WatchStatus.WATCHED -> NeonGreen.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
             }
         )
     ) {
@@ -633,15 +650,24 @@ fun CompactMediaCard(
     val s = LocalAppStrings.current
     val language = LocalAppLanguage.current
     val sourceColor = sourceAccentColor(item.sourceType)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onCardClick(item) }
+            .desktopPointerHand()
+            .hoverable(interactionSource = interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null) { onCardClick(item) }
             .testTag("compact_media_card_${item.id}"),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+        colors = CardDefaults.cardColors(
+            containerColor = if (isHovered) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            width = if (isHovered) 1.5.dp else 1.dp,
+            color = if (isHovered) sourceColor.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -798,14 +824,21 @@ fun MinimalMediaCard(
     modifier: Modifier = Modifier
 ) {
     val sourceColor = sourceAccentColor(item.sourceType)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onCardClick(item) }
+            .desktopPointerHand()
+            .hoverable(interactionSource = interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null) { onCardClick(item) }
             .testTag("minimal_media_card_${item.id}"),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+        color = if (isHovered) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (isHovered) 1.5.dp else 1.dp,
+            color = if (isHovered) sourceColor.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        )
     ) {
         Row(
             modifier = Modifier

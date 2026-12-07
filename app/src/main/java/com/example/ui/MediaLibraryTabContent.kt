@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -103,6 +107,7 @@ import com.example.preferences.CardDensity
 import com.example.ui.components.CompactMediaCard
 import com.example.ui.components.MinimalMediaCard
 import com.example.ui.components.RichMediaCard
+import com.example.ui.components.desktopPointerHand
 import com.example.ui.density.ScreenDensityInfo
 import com.example.ui.theme.NeonGold
 import com.example.ui.theme.NeonGreen
@@ -181,41 +186,54 @@ fun MediaLibraryTabContent(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Source Filter Chips + Add button
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+    val bottomPadding = if (screenDensityInfo.isDesktopMode) 110.dp else 140.dp
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = screenDensityInfo.maxContentWidth)
         ) {
-            items(MediaSourceType.entries, key = { it.name }) { src ->
-                val selected = sourceFilter == src
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectSource(src) },
-                    label = {
-                        Text(
-                            text = src.localizedLabel(language),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 12.sp
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.testTag("source_chip_${src.name.lowercase()}")
-                )
-            }
-            item(key = "add_media_chip") {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clickable(onClick = onOpenAddMedia)
-                        .testTag("library_add_media_chip")
-                ) {
+            // Source Filter Chips + Add button
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = screenDensityInfo.adaptiveHorizontalPadding, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(MediaSourceType.entries, key = { it.name }) { src ->
+                    val selected = sourceFilter == src
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectSource(src) },
+                        label = {
+                            Text(
+                                text = src.localizedLabel(language),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 12.sp
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .desktopPointerHand()
+                            .testTag("source_chip_${src.name.lowercase()}")
+                    )
+                }
+                item(key = "add_media_chip") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .desktopPointerHand()
+                            .clickable(onClick = onOpenAddMedia)
+                            .testTag("library_add_media_chip")
+                    ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 12.dp)
@@ -288,6 +306,7 @@ fun MediaLibraryTabContent(
                         if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                     ),
                     modifier = Modifier
+                        .desktopPointerHand()
                         .clickable { onSelectMediaType(type) }
                         .testTag("type_chip_${type.name.lowercase()}")
                 ) {
@@ -487,7 +506,12 @@ fun MediaLibraryTabContent(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(posterColumns),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 8.dp,
+                        bottom = bottomPadding
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
@@ -506,7 +530,12 @@ fun MediaLibraryTabContent(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(screenDensityInfo.gridColumns),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 8.dp,
+                        bottom = bottomPadding
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize().testTag("library_media_grid")
@@ -535,9 +564,17 @@ fun MediaLibraryTabContent(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
+                    contentPadding = PaddingValues(
+                        start = screenDensityInfo.adaptiveHorizontalPadding,
+                        end = screenDensityInfo.adaptiveHorizontalPadding,
+                        top = 8.dp,
+                        bottom = bottomPadding
+                    ),
                     verticalArrangement = Arrangement.spacedBy(if (cardDensity == CardDensity.MINIMAL_LIST) 8.dp else 14.dp),
-                    modifier = Modifier.fillMaxSize().testTag("library_media_list")
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (screenDensityInfo.isDesktopMode) Modifier.widthIn(max = 960.dp) else Modifier)
+                        .testTag("library_media_list")
                 ) {
                     items(items, key = { it.id }) { item ->
                         when (cardDensity) {
@@ -584,6 +621,7 @@ fun MediaLibraryTabContent(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -603,14 +641,24 @@ private fun ShowPosterIconCard(
         AppLanguage.ENGLISH -> "Ep."
     }
 
+    val showInteraction = remember { MutableInteractionSource() }
+    val isHovered by showInteraction.collectIsHoveredAsState()
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .desktopPointerHand()
+            .hoverable(interactionSource = showInteraction)
+            .clickable(interactionSource = showInteraction, indication = null, onClick = onClick)
             .testTag("show_poster_card_${show.key}"),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+        colors = CardDefaults.cardColors(
+            containerColor = if (isHovered) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            width = if (isHovered) 1.5.dp else 1.dp,
+            color = if (isHovered) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+        )
     ) {
         Column {
             Box(
@@ -1008,17 +1056,27 @@ private fun SeasonEpisodeCard(
         "EP"
     }
 
+    val epInteraction = remember { MutableInteractionSource() }
+    val isEpHovered by epInteraction.collectIsHoveredAsState()
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .desktopPointerHand()
+            .hoverable(interactionSource = epInteraction)
+            .clickable(interactionSource = epInteraction, indication = null, onClick = onClick)
             .testTag("season_episode_card_${episode.id}"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isEpHovered) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface
+        ),
         border = BorderStroke(
-            1.dp,
-            if (episode.watchStatus == WatchStatus.WATCHED) NeonGreen.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+            width = if (isEpHovered) 1.5.dp else 1.dp,
+            color = when {
+                isEpHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                episode.watchStatus == WatchStatus.WATCHED -> NeonGreen.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+            }
         )
     ) {
         Row(

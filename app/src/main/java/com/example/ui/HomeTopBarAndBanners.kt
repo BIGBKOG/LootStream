@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
@@ -82,6 +83,8 @@ import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
 import com.example.ui.components.ExpressiveTopActionBar
 import com.example.ui.components.ProfileAvatarCircle
+import com.example.ui.components.desktopPointerHand
+import com.example.ui.density.LocalScreenDensityInfo
 import com.example.ui.theme.CollapsibleHeaderState
 import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.NeonGreen
@@ -121,19 +124,25 @@ internal fun HomeTopBarChrome(
     onToggleOfflineMode: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .collapsibleHeaderLayout(collapsibleHeaderState, applyParallaxFade = !reducedMotion)
+    val screenDensityInfo = LocalScreenDensityInfo.current
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .widthIn(max = screenDensityInfo.maxContentWidth)
+                .collapsibleHeaderLayout(collapsibleHeaderState, applyParallaxFade = !reducedMotion)
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = screenDensityInfo.adaptiveHorizontalPadding, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -525,6 +534,7 @@ internal fun HomeTopBarChrome(
                 }
             }
         }
+        }
     }
 }
 
@@ -553,6 +563,7 @@ fun VaultSummaryBanner(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(20.dp))
+            .desktopPointerHand()
             .clickable(onClick = onOpenWatchStats)
             .background(MaterialTheme.colorScheme.surface)
             .background(
