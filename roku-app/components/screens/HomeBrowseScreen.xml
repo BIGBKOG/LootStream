@@ -29,68 +29,129 @@
         <Poster
             id="heroBackdrop"
             width="1020"
-            height="460"
-            translation="[900, 96]"
+            height="430"
+            translation="[900, 136]"
             loadDisplayMode="scaleToZoom"
             opacity="0.34" />
         <!-- Gradient Scrim over Backdrop -->
         <Rectangle
             width="1920"
-            height="460"
-            translation="[0, 96]"
+            height="430"
+            translation="[0, 136]"
             color="0x0C142988" />
 
-        <!-- Top Navigation & Host Bar -->
-        <Rectangle width="1920" height="96" color="0x090F20EE" />
-        <Rectangle width="1920" height="2" translation="[0, 94]" color="0x2D4473FF" />
+        <!-- Two-Tier Top Header Bar (Brand Row + Full-Width Navigation Pills) -->
+        <Rectangle width="1920" height="136" color="0x090F20F2" />
+        <Rectangle width="1920" height="2" translation="[0, 134]" color="0x2D4473FF" />
 
+        <!-- Row 1: Brand & Connected Local Host -->
         <Poster
             uri="pkg:/images/logo-badge.png"
-            width="52"
-            height="52"
-            translation="[64, 22]"
+            width="42"
+            height="42"
+            translation="[72, 16]"
             loadDisplayMode="scaleToFit" />
 
         <Label
             text="LOOTSTREAM"
-            translation="[128, 20]"
+            translation="[126, 18]"
             width="230"
-            height="32"
+            height="36"
+            vertAlign="center"
             font="font:MediumBoldSystemFont"
             color="0x00E5FFFF" />
 
         <Label
             id="hostInfoLabel"
             text="LOCAL LAN"
-            translation="[128, 52]"
-            width="520"
-            height="28"
-            font="font:SmallestSystemFont"
+            translation="[368, 18]"
+            width="1080"
+            height="36"
+            vertAlign="center"
+            font="font:SmallSystemFont"
             color="0x00FF87FF" />
 
-        <!-- Top Interactive Toolbar (Filter Tabs + Actions) -->
-        <LayoutGroup
-            id="topToolbar"
-            translation="[620, 22]"
-            layoutDirection="horiz"
-            itemSpacings="[12]">
+        <Label
+            text="* Quick Menu"
+            translation="[1520, 18]"
+            width="328"
+            height="36"
+            horizAlign="right"
+            vertAlign="center"
+            font="font:SmallestBoldSystemFont"
+            color="0x94A3B8FF" />
 
-            <Button id="btnTabAll" text="All" minWidth="92" maxWidth="110" height="52" textColor="0x94A3B8FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnTabMovies" text="Movies" minWidth="122" maxWidth="140" height="52" textColor="0x94A3B8FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnTabShows" text="TV Shows" minWidth="140" maxWidth="160" height="52" textColor="0x94A3B8FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnTabMusic" text="Music" minWidth="112" maxWidth="130" height="52" textColor="0x94A3B8FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnTabFavs" text="Favorites" minWidth="136" maxWidth="156" height="52" textColor="0x94A3B8FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnSearch" text="Search" minWidth="124" maxWidth="180" height="52" textColor="0xF1F5F9FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnProfile" text="Profile" minWidth="132" maxWidth="190" height="52" textColor="0xB066FFFF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnRefresh" text="Sync" minWidth="104" maxWidth="120" height="52" textColor="0x00FF87FF" focusedTextColor="0x00E5FFFF" />
-            <Button id="btnSwitchHost" text="Host" minWidth="104" maxWidth="120" height="52" textColor="0x94A3B8FF" focusedTextColor="0xFF6B6BFF" />
-        </LayoutGroup>
+        <!-- Row 2: Full-Width Custom Pill Navigation & Utility Actions (No Cramped Button Padding) -->
+        <!-- Left Group: Library Filter Tabs (x=72..886) -->
+        <Group id="btnTabAll" translation="[72, 70]" focusable="true">
+            <Rectangle id="btnTabAllFocus" width="114" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabAllBg" width="110" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabAllInd" width="110" height="4" translation="[0, 44]" color="0x00FF87FF" visible="true" />
+            <Label id="btnTabAllLbl" text="All" width="110" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0x00FF87FF" />
+        </Group>
+
+        <Group id="btnTabMovies" translation="[198, 70]" focusable="true">
+            <Rectangle id="btnTabMoviesFocus" width="154" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabMoviesBg" width="150" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabMoviesInd" width="150" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabMoviesLbl" text="Movies" width="150" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        </Group>
+
+        <Group id="btnTabShows" translation="[364, 70]" focusable="true">
+            <Rectangle id="btnTabShowsFocus" width="178" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabShowsBg" width="174" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabShowsInd" width="174" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabShowsLbl" text="TV Shows" width="174" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        </Group>
+
+        <Group id="btnTabMusic" translation="[554, 70]" focusable="true">
+            <Rectangle id="btnTabMusicFocus" width="142" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabMusicBg" width="138" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabMusicInd" width="138" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabMusicLbl" text="Music" width="138" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        </Group>
+
+        <Group id="btnTabFavs" translation="[708, 70]" focusable="true">
+            <Rectangle id="btnTabFavsFocus" width="178" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabFavsBg" width="174" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabFavsInd" width="174" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabFavsLbl" text="Favorites" width="174" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        </Group>
+
+        <!-- Right Group: Search, Profile, Sync, Switch Host (x=1048..1848) -->
+        <Group id="btnSearch" translation="[1048, 70]" focusable="true">
+            <Rectangle id="btnSearchFocus" width="254" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnSearchBg" width="250" height="48" color="0x14203CFF" />
+            <Rectangle id="btnSearchInd" width="250" height="4" translation="[0, 44]" color="0x00E5FFFF" visible="false" />
+            <Label id="btnSearchLbl" text="Search" width="234" height="46" translation="[8, 0]" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xF1F5F9FF" />
+        </Group>
+
+        <Group id="btnProfile" translation="[1314, 70]" focusable="true">
+            <Rectangle id="btnProfileFocus" width="234" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnProfileBg" width="230" height="48" color="0x14203CFF" />
+            <Rectangle id="btnProfileInd" width="230" height="4" translation="[0, 44]" color="0xB066FFFF" visible="true" />
+            <Label id="btnProfileLbl" text="Profile" width="214" height="46" translation="[8, 0]" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xB066FFFF" />
+        </Group>
+
+        <Group id="btnRefresh" translation="[1560, 70]" focusable="true">
+            <Rectangle id="btnRefreshFocus" width="140" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnRefreshBg" width="136" height="48" color="0x14203CFF" />
+            <Rectangle id="btnRefreshInd" width="136" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnRefreshLbl" text="Sync" width="136" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0x00FF87FF" />
+        </Group>
+
+        <Group id="btnSwitchHost" translation="[1712, 70]" focusable="true">
+            <Rectangle id="btnSwitchHostFocus" width="140" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnSwitchHostBg" width="136" height="48" color="0x14203CFF" />
+            <Rectangle id="btnSwitchHostInd" width="136" height="4" translation="[0, 44]" color="0xFF6B6BFF" visible="false" />
+            <Label id="btnSwitchHostLbl" text="Host" width="136" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        </Group>
 
         <!-- Hero Focus Details -->
         <Label
             id="heroTitle"
             text="Loading your local library..."
-            translation="[80, 130]"
+            translation="[80, 152]"
             width="1120"
             height="54"
             font="font:LargeBoldSystemFont"
@@ -99,7 +160,7 @@
         <Label
             id="heroMeta"
             text=""
-            translation="[80, 190]"
+            translation="[80, 210]"
             width="1120"
             height="34"
             font="font:SmallBoldSystemFont"
@@ -108,17 +169,17 @@
         <Label
             id="heroOverview"
             text=""
-            translation="[80, 232]"
+            translation="[80, 250]"
             width="1060"
-            height="108"
-            maxLines="3"
+            height="92"
+            maxLines="2"
             wrap="true"
             font="font:SmallSystemFont"
             color="0xCBD5E1FF" />
 
         <Label
             id="heroHint"
-            text="OK: Details   •   PLAY: Instant Play   •   UP: Filter &amp; Search Bar   •   *: Quick Menu"
+            text="OK: Details   •   PLAY: Instant Play   •   UP: Navigation Bar   •   *: Quick Menu"
             translation="[80, 352]"
             width="1120"
             height="30"

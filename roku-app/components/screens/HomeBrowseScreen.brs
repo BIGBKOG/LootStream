@@ -7,25 +7,32 @@ sub Init()
     m.mediaRowList = m.top.findNode("mediaRowList")
     m.emptyStateLabel = m.top.findNode("emptyStateLabel")
 
-    m.toolbarButtons = [
-        m.top.findNode("btnTabAll"),
-        m.top.findNode("btnTabMovies"),
-        m.top.findNode("btnTabShows"),
-        m.top.findNode("btnTabMusic"),
-        m.top.findNode("btnTabFavs"),
-        m.top.findNode("btnSearch"),
-        m.top.findNode("btnProfile"),
-        m.top.findNode("btnRefresh"),
-        m.top.findNode("btnSwitchHost")
+    m.toolbarIds = [
+        "btnTabAll",
+        "btnTabMovies",
+        "btnTabShows",
+        "btnTabMusic",
+        "btnTabFavs",
+        "btnSearch",
+        "btnProfile",
+        "btnRefresh",
+        "btnSwitchHost"
     ]
-    m.toolbarIdx = 0
-
-    for i = 0 to m.toolbarButtons.Count() - 1
-        m.toolbarButtons[i].observeField("buttonSelected", "OnToolbarButtonSelected")
+    m.toolbarItems = []
+    for each bid in m.toolbarIds
+        m.toolbarItems.Push({
+            group: m.top.findNode(bid),
+            focusRing: m.top.findNode(bid + "Focus"),
+            bg: m.top.findNode(bid + "Bg"),
+            ind: m.top.findNode(bid + "Ind"),
+            lbl: m.top.findNode(bid + "Lbl")
+        })
     end for
+    m.toolbarIdx = 0
 
     m.mediaRowList.observeField("rowItemFocused", "OnRowItemFocused")
     m.mediaRowList.observeField("rowItemSelected", "OnRowItemSelected")
+    m.mediaRowList.observeField("focusedChild", "OnFocusUpdated")
 
     m.rowsData = []
     if m.mediaRowList.rowLabelFont <> invalid then m.mediaRowList.rowLabelFont.size = 32
@@ -36,8 +43,13 @@ sub FocusContent()
     if m.rowsData.Count() > 0 then
         m.mediaRowList.setFocus(true)
     else
-        m.toolbarButtons[m.toolbarIdx].setFocus(true)
+        m.toolbarItems[m.toolbarIdx].group.setFocus(true)
     end if
+    UpdateToolbarHighlight()
+end sub
+
+sub OnFocusUpdated()
+    UpdateToolbarHighlight()
 end sub
 
 sub OnHeaderInfoChanged()
@@ -48,9 +60,10 @@ sub OnHeaderInfoChanged()
 
     profName = m.top.activeProfileName
     if profName <> "" then
-        m.toolbarButtons[6].text = profName
+        if Len(profName) > 12 then profName = Left(profName, 11) + "..."
+        m.toolbarItems[6].lbl.text = profName
     else
-        m.toolbarButtons[6].text = "Profile"
+        m.toolbarItems[6].lbl.text = "Profile"
     end if
 end sub
 
@@ -67,22 +80,51 @@ end sub
 sub UpdateToolbarHighlight()
     f = UCase(m.top.activeFilter)
     tabMap = ["ALL", "MOVIES", "SHOWS", "MUSIC", "FAVORITES"]
-    for i = 0 to 4
-        btn = m.toolbarButtons[i]
-        if tabMap[i] = f then
-            btn.textColor = "0x00FF87FF"
+    sq = m.top.searchQuery
+    hasSearch = (sq <> invalid and sq.Trim() <> "")
+    if hasSearch then
+        sqShort = sq.Trim()
+        if Len(sqShort) > 10 then sqShort = Left(sqShort, 9) + "..."
+        m.toolbarItems[5].lbl.text = "Clear: " + sqShort
+    else
+        m.toolbarItems[5].lbl.text = "Search"
+    end if
+
+    for i = 0 to m.toolbarItems.Count() - 1
+        item = m.toolbarItems[i]
+        isFocused = item.group.hasFocus()
+        isActiveTab = (i <= 4 and tabMap[i] = f)
+
+        if i <= 4 then
+            item.ind.visible = isActiveTab
+        else if i = 5 then
+            item.ind.visible = hasSearch
+        end if
+
+        if isFocused then
+            item.focusRing.opacity = 1.0
+            item.bg.color = "0x00E5FFFF"
+            item.lbl.color = "0x0C1429FF"
         else
-            btn.textColor = "0x94A3B8FF"
+            item.focusRing.opacity = 0.0
+            if isActiveTab then
+                item.bg.color = "0x1B2B4EFF"
+                item.lbl.color = "0x00FF87FF"
+            else if i = 5 and hasSearch then
+                item.bg.color = "0x1B2B4EFF"
+                item.lbl.color = "0x00E5FFFF"
+            else if i = 6 then
+                item.bg.color = "0x14203CFF"
+                item.lbl.color = "0xB066FFFF"
+            else if i = 7 then
+                item.bg.color = "0x14203CFF"
+                item.lbl.color = "0x00FF87FF"
+            else
+                item.bg.color = "0x14203CFF"
+                item.lbl.color = "0xCBD5E1FF"
+            end if
         end if
     end for
-    sq = m.top.searchQuery
-    if sq <> invalid and sq.Trim() <> "" then
-        m.toolbarButtons[5].text = "Search: " + sq.Trim()
-        m.toolbarButtons[5].textColor = "0x00E5FFFF"
-    else
-        m.toolbarButtons[5].text = "Search"
-        m.toolbarButtons[5].textColor = "0xF1F5F9FF"
-    end if
 end sub
 
 sub RebuildRows()
@@ -255,8 +297,8 @@ sub UpdateHeroFromItem(it as object)
 end sub
 
 sub OnToolbarButtonSelected()
-    for i = 0 to m.toolbarButtons.Count() - 1
-        if m.toolbarButtons[i].hasFocus() then
+    for i = 0 to m.toolbarItems.Count() - 1
+        if m.toolbarItems[i].group.hasFocus() then
             m.toolbarIdx = i
             exit for
         end if
@@ -288,8 +330,8 @@ sub OnToolbarButtonSelected()
 end sub
 
 function IsToolbarFocused() as boolean
-    for each b in m.toolbarButtons
-        if b.hasFocus() then return true
+    for each item in m.toolbarItems
+        if item.group.hasFocus() then return true
     end for
     return false
 end function
@@ -299,26 +341,33 @@ function onKeyEvent(key as string, press as boolean) as boolean
 
     if IsToolbarFocused() then
         if key = "right" then
-            if m.toolbarIdx < m.toolbarButtons.Count() - 1 then
+            if m.toolbarIdx < m.toolbarItems.Count() - 1 then
                 m.toolbarIdx = m.toolbarIdx + 1
-                m.toolbarButtons[m.toolbarIdx].setFocus(true)
+                m.toolbarItems[m.toolbarIdx].group.setFocus(true)
+                UpdateToolbarHighlight()
             end if
             return true
         else if key = "left" then
             if m.toolbarIdx > 0 then
                 m.toolbarIdx = m.toolbarIdx - 1
-                m.toolbarButtons[m.toolbarIdx].setFocus(true)
+                m.toolbarItems[m.toolbarIdx].group.setFocus(true)
+                UpdateToolbarHighlight()
             end if
+            return true
+        else if key = "OK" then
+            OnToolbarButtonSelected()
             return true
         else if key = "down" and m.rowsData.Count() > 0 then
             m.mediaRowList.setFocus(true)
+            UpdateToolbarHighlight()
             return true
         end if
     else if m.mediaRowList.hasFocus() then
         if key = "up" then
             coord = m.mediaRowList.rowItemFocused
             if coord = invalid or coord[0] <= 0 then
-                m.toolbarButtons[m.toolbarIdx].setFocus(true)
+                m.toolbarItems[m.toolbarIdx].group.setFocus(true)
+                UpdateToolbarHighlight()
                 return true
             end if
         else if key = "play" then
