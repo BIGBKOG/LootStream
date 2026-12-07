@@ -90,6 +90,7 @@ import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.LootStreamAuroraBackground
 import com.example.ui.theme.rememberCollapsibleHeaderNestedScrollConnection
 import com.example.ui.theme.rememberCollapsibleHeaderState
+import com.example.ui.tv.AndroidTvHomeScreen
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -280,8 +281,9 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         canCollapseProvider = { !isSearchVisible && canCollapseCurrentTab }
     )
 
+    val isTelevisionMode = screenDensityInfo.isTelevision
     val isDesktopMode = screenDensityInfo.isDesktopMode
-    val useDockedInspector = screenDensityInfo.widthDp >= 1000
+    val useDockedInspector = screenDensityInfo.widthDp >= 1000 && !isTelevisionMode
     var isDesktopRailExpanded by rememberSaveable { mutableStateOf(screenDensityInfo.widthDp >= 1100) }
     val searchFocusRequester = remember { FocusRequester() }
     val subtitleDialogItem by viewModel.subtitleDialogItem.collectAsState()
@@ -394,6 +396,12 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
             }
     ) {
         LootStreamAuroraBackground(modifier = Modifier.fillMaxSize())
+        if (isTelevisionMode) {
+            AndroidTvHomeScreen(
+                viewModel = viewModel,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
@@ -803,6 +811,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                     }
                 }
             }
+        }
         }
 
         HomeDialogsOverlay(

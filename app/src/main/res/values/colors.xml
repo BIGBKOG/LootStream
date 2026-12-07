@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources />
+<resources>
+    <color name="tv_brand_primary">#38BDF8</color>
+    <color name="tv_banner_bg">#0C1429</color>
+</resources>

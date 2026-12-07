@@ -337,6 +337,12 @@ class MediaPlaybackController(
         }
     }
 
+    fun pauseIfPlaying() {
+        if (player.isPlaying) {
+            player.pause()
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         player.seekTo(clamped)

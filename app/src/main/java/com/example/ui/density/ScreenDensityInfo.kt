@@ -1,6 +1,9 @@
 package com.example.ui.density
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
@@ -17,6 +20,16 @@ enum class ScreenCategory(val label: String, val description: String) {
     STANDARD("Standard Phone", "Standard handheld display (360-599dp)"),
     FOLDABLE("Foldable / Large", "Unfolded foldable display (600-839dp)"),
     TABLET("Tablet / Desktop", "Spacious large tablet display (840dp+)")
+}
+
+fun detectIsTelevisionDevice(context: Context): Boolean {
+    val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    val pm = context.packageManager
+    val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    val isNonTouchscreen = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    return isTvUiMode || (hasLeanback && isNonTouchscreen) ||
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 }
 
 @Immutable
@@ -38,7 +51,8 @@ data class ScreenDensityInfo(
     val maxDialogWidth: Dp,
     val isTabletOrFoldable: Boolean,
     val isNarrowScreen: Boolean,
-    val isHighDensity: Boolean
+    val isHighDensity: Boolean,
+    val isTelevision: Boolean = false
 ) {
     val telemetrySummary: String
         get() = "$densityDpi DPI ($densityBucket) • ${widthDp}×${heightDp} dp • ${"%.1f".format(densityScale)}x"
@@ -50,7 +64,7 @@ data class ScreenDensityInfo(
         get() = heightDp < 600
 
     val isDesktopMode: Boolean
-        get() = widthDp >= 840
+        get() = widthDp >= 840 && !isTelevision
 
     val isWideDesktopMode: Boolean
         get() = widthDp >= 1200
@@ -90,7 +104,8 @@ val LocalScreenDensityInfo = compositionLocalOf {
         maxDialogWidth = 560.dp,
         isTabletOrFoldable = false,
         isNarrowScreen = false,
-        isHighDensity = true
+        isHighDensity = true,
+        isTelevision = false
     )
 }
 
@@ -103,7 +118,8 @@ fun computeScreenDensityInfo(
     widthDp: Int,
     heightDp: Int,
     dpiScaleMode: DpiScaleMode = DpiScaleMode.AUTO_ADAPTIVE,
-    isOptimizationEnabled: Boolean = true
+    isOptimizationEnabled: Boolean = true,
+    isTelevision: Boolean = false
 ): ScreenDensityInfo {
     val bucket = when {
         densityDpi <= 140 -> "LDPI"
@@ -128,6 +144,7 @@ fun computeScreenDensityInfo(
     val isHigh = densityDpi >= 400
 
     val columns = when {
+        isTelevision -> 4
         widthDp >= 1320 -> 4
         widthDp >= 900 -> 3
         widthDp >= 600 -> 2
@@ -196,7 +213,8 @@ fun computeScreenDensityInfo(
         maxDialogWidth = maxDialogWidth,
         isTabletOrFoldable = isTabletOrFoldable,
         isNarrowScreen = isNarrow,
-        isHighDensity = isHigh
+        isHighDensity = isHigh,
+        isTelevision = isTelevision
     )
 }
 
@@ -213,6 +231,7 @@ fun rememberScreenDensityInfo(
         configuration.screenWidthDp,
         configuration.screenHeightDp,
         configuration.densityDpi,
+        configuration.uiMode,
         density.density,
         density.fontScale,
         dpiScaleMode,
@@ -226,6 +245,7 @@ fun rememberScreenDensityInfo(
         val heightDp = configuration.screenHeightDp
         val widthPx = (widthDp * densityScale).toInt()
         val heightPx = (heightDp * densityScale).toInt()
+        val isTelevision = detectIsTelevisionDevice(context)
 
         computeScreenDensityInfo(
             densityDpi = densityDpi,
@@ -236,7 +256,8 @@ fun rememberScreenDensityInfo(
             widthDp = widthDp,
             heightDp = heightDp,
             dpiScaleMode = dpiScaleMode,
-            isOptimizationEnabled = isOptimizationEnabled
+            isOptimizationEnabled = isOptimizationEnabled,
+            isTelevision = isTelevision
         )
     }
 }

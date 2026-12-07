@@ -218,6 +218,7 @@ jobs:
 
           if [ "${HAS_RELEASE_SIGNING:-false}" = "true" ]; then
             SIGNED_APK="dist/LootStream-Android-v${VERSION_NAME}.apk"
+            TV_APK="dist/LootStream-AndroidTV-v${VERSION_NAME}.apk"
             ANDROID_KEY_ALIAS="$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
             ANDROID_KEYSTORE_PASSWORD="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
             ANDROID_KEY_PASSWORD="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
@@ -235,13 +236,18 @@ jobs:
               "$ALIGNED_APK"
 
             "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
-            ls -lh "$SIGNED_APK"
+            cp "$SIGNED_APK" "$TV_APK"
+            ls -lh "$SIGNED_APK" "$TV_APK"
             echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
+            echo "TV_APK_PATH=$TV_APK" >> "$GITHUB_ENV"
           else
             CI_APK="dist/LootStream-Android-v${VERSION_NAME}-unsigned.apk"
+            TV_CI_APK="dist/LootStream-AndroidTV-v${VERSION_NAME}-unsigned.apk"
             cp "$ALIGNED_APK" "$CI_APK"
-            ls -lh "$CI_APK"
+            cp "$ALIGNED_APK" "$TV_CI_APK"
+            ls -lh "$CI_APK" "$TV_CI_APK"
             echo "SIGNED_APK_PATH=$CI_APK" >> "$GITHUB_ENV"
+            echo "TV_APK_PATH=$TV_CI_APK" >> "$GITHUB_ENV"
           fi
 
       - name: Clean Up Temporary Keystores
@@ -255,7 +261,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v6
         with:
-          name: LootStream-Android-APK
+          name: LootStream-Android-And-TV-APK
           path: dist/*.apk
           retention-days: 30
 
@@ -268,6 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f "$SIGNED_APK_PATH"
+          test -f "$TV_APK_PATH"
 
           TAG="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
@@ -275,11 +282,11 @@ jobs:
           fi
 
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$SIGNED_APK_PATH" --clobber -R "$REPO"
+            gh release upload "$TAG" "$SIGNED_APK_PATH" "$TV_APK_PATH" --clobber -R "$REPO"
           else
-            gh release create "$TAG" "$SIGNED_APK_PATH" \
+            gh release create "$TAG" "$SIGNED_APK_PATH" "$TV_APK_PATH" \
               -R "$REPO" \
               --target "$TARGET_SHA" \
               --title "LootStream Release ($TAG)" \
-              || gh release upload "$TAG" "$SIGNED_APK_PATH" --clobber -R "$REPO"
+              || gh release upload "$TAG" "$SIGNED_APK_PATH" "$TV_APK_PATH" --clobber -R "$REPO"
           fi

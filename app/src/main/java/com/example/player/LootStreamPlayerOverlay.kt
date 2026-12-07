@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -93,6 +94,9 @@ import com.example.data.model.formatPlayerTimestamp
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
+import com.example.ui.components.tvFocusRing
+import com.example.ui.density.LocalScreenDensityInfo
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -122,20 +126,32 @@ fun LootStreamPlayerOverlay(
         onMinimize()
     }
 
+    val isTelevision = LocalScreenDensityInfo.current.isTelevision
     var controlsVisible by remember { mutableStateOf(true) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var pointerActivityTick by remember { mutableStateOf(0L) }
+    var isOuterFocused by remember { mutableStateOf(false) }
     val playerFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(item.id) {
-        runCatching { playerFocusRequester.requestFocus() }
+    LaunchedEffect(item.id, isTelevision) {
+        runCatching {
+            if (isTelevision && controlsVisible) {
+                playPauseFocusRequester.requestFocus()
+            } else {
+                playerFocusRequester.requestFocus()
+            }
+        }
     }
 
-    LaunchedEffect(controlsVisible, state.isPlaying, isScrubbing, pointerActivityTick) {
+    LaunchedEffect(controlsVisible, state.isPlaying, isScrubbing, pointerActivityTick, isTelevision) {
         if (controlsVisible && state.isPlaying && !isScrubbing && item.mediaType != MediaType.AUDIO) {
-            delay(3_600L)
+            delay(if (isTelevision) 5_000L else 3_600L)
             controlsVisible = false
+            if (isTelevision) {
+                runCatching { playerFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -150,35 +166,72 @@ fun LootStreamPlayerOverlay(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocusRequester)
+            .onFocusChanged { isOuterFocused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val wasControlsVisible = controlsVisible
                 controlsVisible = true
                 pointerActivityTick++
                 when (keyEvent.key) {
-                    Key.Spacebar, Key.K -> {
+                    Key.Spacebar, Key.K, Key.MediaPlayPause -> {
                         onTogglePlayPause()
                         true
                     }
-                    Key.DirectionLeft, Key.J -> {
+                    Key.MediaPlay -> {
+                        if (!state.isPlaying) onTogglePlayPause()
+                        true
+                    }
+                    Key.MediaPause -> {
+                        if (state.isPlaying) onTogglePlayPause()
+                        true
+                    }
+                    Key.MediaRewind, Key.J -> {
                         onSeekBy(-10_000L)
                         true
                     }
-                    Key.DirectionRight -> {
-                        onSeekBy(10_000L)
-                        true
-                    }
-                    Key.L -> {
+                    Key.MediaFastForward, Key.L -> {
                         onSeekBy(30_000L)
                         true
                     }
-                    Key.N -> {
+                    Key.MediaNext, Key.N -> {
                         if (state.hasNext) onSkipNext()
                         true
                     }
-                    Key.P -> {
+                    Key.MediaPrevious, Key.P -> {
                         if (state.hasPrevious || state.positionMs > 5_000L) onSkipPrevious()
                         true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (!wasControlsVisible || isOuterFocused) {
+                            onTogglePlayPause()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionLeft -> {
+                        if (!isTelevision || !wasControlsVisible || isOuterFocused) {
+                            onSeekBy(-10_000L)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionRight -> {
+                        if (!isTelevision || !wasControlsVisible || isOuterFocused) {
+                            onSeekBy(10_000L)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        if (!wasControlsVisible) {
+                            true
+                        } else {
+                            false
+                        }
                     }
                     Key.C -> {
                         if (item.supportsSubtitles && item.hasSubtitles) onToggleSubtitles()
@@ -374,6 +427,14 @@ fun LootStreamPlayerOverlay(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 // Top Bar
+                val minInteraction = remember { MutableInteractionSource() }
+                val speedInteraction = remember { MutableInteractionSource() }
+                val aspectInteraction = remember { MutableInteractionSource() }
+                val ccToggleInteraction = remember { MutableInteractionSource() }
+                val ccEditInteraction = remember { MutableInteractionSource() }
+                val ccCreateInteraction = remember { MutableInteractionSource() }
+                val closeInteraction = remember { MutableInteractionSource() }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -382,10 +443,12 @@ fun LootStreamPlayerOverlay(
                 ) {
                     IconButton(
                         onClick = onMinimize,
+                        interactionSource = minInteraction,
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
                             .background(Color(0x66000000))
+                            .tvFocusRing(minInteraction, shape = CircleShape, focusedScale = 1.1f)
                             .testTag("player_minimize_button")
                     ) {
                         Icon(
@@ -426,7 +489,12 @@ fun LootStreamPlayerOverlay(
                         color = Color(0x88111827),
                         modifier = Modifier
                             .height(48.dp)
-                            .clickable(onClick = onCycleSpeed)
+                            .tvFocusRing(speedInteraction, shape = RoundedCornerShape(12.dp))
+                            .clickable(
+                                interactionSource = speedInteraction,
+                                indication = null,
+                                onClick = onCycleSpeed
+                            )
                             .testTag("player_speed_button")
                     ) {
                         Row(
@@ -455,7 +523,12 @@ fun LootStreamPlayerOverlay(
                             color = Color(0x88111827),
                             modifier = Modifier
                                 .height(48.dp)
-                                .clickable(onClick = onCycleResizeMode)
+                                .tvFocusRing(aspectInteraction, shape = RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = aspectInteraction,
+                                    indication = null,
+                                    onClick = onCycleResizeMode
+                                )
                                 .testTag("player_aspect_button")
                         ) {
                             Row(
@@ -486,7 +559,12 @@ fun LootStreamPlayerOverlay(
                                 color = if (state.subtitlesEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color(0x88111827),
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .clickable(onClick = onToggleSubtitles)
+                                    .tvFocusRing(ccToggleInteraction, shape = RoundedCornerShape(12.dp))
+                                    .clickable(
+                                        interactionSource = ccToggleInteraction,
+                                        indication = null,
+                                        onClick = onToggleSubtitles
+                                    )
                                     .testTag("player_toggle_subtitles_button")
                             ) {
                                 Row(
@@ -510,10 +588,12 @@ fun LootStreamPlayerOverlay(
                             Spacer(modifier = Modifier.width(4.dp))
                             IconButton(
                                 onClick = onOpenCreateSubtitles,
+                                interactionSource = ccEditInteraction,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(Color(0x66000000))
+                                    .tvFocusRing(ccEditInteraction, shape = CircleShape, focusedScale = 1.1f)
                                     .testTag("player_edit_subtitles_button")
                             ) {
                                 Icon(
@@ -529,7 +609,12 @@ fun LootStreamPlayerOverlay(
                                 color = Color(0x88111827),
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .clickable(onClick = onOpenCreateSubtitles)
+                                    .tvFocusRing(ccCreateInteraction, shape = RoundedCornerShape(12.dp))
+                                    .clickable(
+                                        interactionSource = ccCreateInteraction,
+                                        indication = null,
+                                        onClick = onOpenCreateSubtitles
+                                    )
                                     .testTag("player_create_subtitles_button")
                             ) {
                                 Row(
@@ -556,10 +641,12 @@ fun LootStreamPlayerOverlay(
                     Spacer(modifier = Modifier.width(6.dp))
                     IconButton(
                         onClick = onClose,
+                        interactionSource = closeInteraction,
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
                             .background(Color(0x66000000))
+                            .tvFocusRing(closeInteraction, shape = CircleShape, focusedScale = 1.1f)
                             .testTag("player_close_button")
                     ) {
                         Icon(
@@ -572,6 +659,19 @@ fun LootStreamPlayerOverlay(
 
                 // Center Transport Controls
                 if (state.errorMessage == null) {
+                    val prevInteraction = remember { MutableInteractionSource() }
+                    val rewindInteraction = remember { MutableInteractionSource() }
+                    val playPauseInteraction = remember { MutableInteractionSource() }
+                    val forwardInteraction = remember { MutableInteractionSource() }
+                    val nextInteraction = remember { MutableInteractionSource() }
+
+                    LaunchedEffect(controlsVisible, isTelevision) {
+                        if (controlsVisible && isTelevision) {
+                            delay(60L)
+                            runCatching { playPauseFocusRequester.requestFocus() }
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -580,10 +680,12 @@ fun LootStreamPlayerOverlay(
                         IconButton(
                             onClick = onSkipPrevious,
                             enabled = state.hasPrevious || state.positionMs > 5_000L,
+                            interactionSource = prevInteraction,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusRing(prevInteraction, shape = CircleShape, focusedScale = 1.12f)
                                 .testTag("player_prev_button")
                         ) {
                             Icon(
@@ -596,10 +698,12 @@ fun LootStreamPlayerOverlay(
 
                         IconButton(
                             onClick = { onSeekBy(-10_000L) },
+                            interactionSource = rewindInteraction,
                             modifier = Modifier
                                 .size(52.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusRing(rewindInteraction, shape = CircleShape, focusedScale = 1.12f)
                                 .testTag("player_rewind_button")
                         ) {
                             Icon(
@@ -615,7 +719,19 @@ fun LootStreamPlayerOverlay(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .size(72.dp)
-                                .clickable(onClick = onTogglePlayPause)
+                                .focusRequester(playPauseFocusRequester)
+                                .tvFocusRing(
+                                    interactionSource = playPauseInteraction,
+                                    shape = CircleShape,
+                                    focusColor = Color.White,
+                                    focusedScale = 1.12f,
+                                    borderWidth = 3.dp
+                                )
+                                .clickable(
+                                    interactionSource = playPauseInteraction,
+                                    indication = null,
+                                    onClick = onTogglePlayPause
+                                )
                                 .testTag("player_play_pause_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -630,10 +746,12 @@ fun LootStreamPlayerOverlay(
 
                         IconButton(
                             onClick = { onSeekBy(30_000L) },
+                            interactionSource = forwardInteraction,
                             modifier = Modifier
                                 .size(52.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusRing(forwardInteraction, shape = CircleShape, focusedScale = 1.12f)
                                 .testTag("player_forward_button")
                         ) {
                             Icon(
@@ -647,10 +765,12 @@ fun LootStreamPlayerOverlay(
                         IconButton(
                             onClick = onSkipNext,
                             enabled = state.hasNext,
+                            interactionSource = nextInteraction,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusRing(nextInteraction, shape = CircleShape, focusedScale = 1.12f)
                                 .testTag("player_next_button")
                         ) {
                             Icon(

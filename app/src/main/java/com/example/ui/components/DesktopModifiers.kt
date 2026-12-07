@@ -1,10 +1,13 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.Dp
@@ -32,17 +36,22 @@ fun Modifier.desktopHoverSurface(
     enabled: Boolean = true
 ): Modifier = composed {
     val isHovered by interactionSource.collectIsHoveredAsState()
-    val effectiveHover = enabled && isHovered
-    val resolvedBorder = hoverBorderColor ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-    val resolvedTint = hoverTintColor ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val effectiveHighlight = enabled && (isHovered || isFocused)
+    val resolvedBorder = hoverBorderColor ?: MaterialTheme.colorScheme.primary.copy(
+        alpha = if (isFocused) 0.95f else 0.65f
+    )
+    val resolvedTint = hoverTintColor ?: MaterialTheme.colorScheme.primary.copy(
+        alpha = if (isFocused) 0.16f else 0.08f
+    )
 
     val animatedBorder by animateColorAsState(
-        targetValue = if (effectiveHover) resolvedBorder else Color.Transparent,
+        targetValue = if (effectiveHighlight) resolvedBorder else Color.Transparent,
         animationSpec = ExpressiveMotion.effectsFast(),
         label = "desktop_hover_border"
     )
     val animatedTint by animateColorAsState(
-        targetValue = if (effectiveHover) resolvedTint else Color.Transparent,
+        targetValue = if (effectiveHighlight) resolvedTint else Color.Transparent,
         animationSpec = ExpressiveMotion.effectsFast(),
         label = "desktop_hover_tint"
     )
@@ -51,7 +60,48 @@ fun Modifier.desktopHoverSurface(
         .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
         .hoverable(interactionSource = interactionSource, enabled = enabled)
         .background(color = animatedTint, shape = shape)
-        .border(width = if (effectiveHover) borderWidth else 0.dp, color = animatedBorder, shape = shape)
+        .border(
+            width = if (effectiveHighlight) (if (isFocused) 2.dp else borderWidth) else 0.dp,
+            color = animatedBorder,
+            shape = shape
+        )
+}
+
+fun Modifier.tvFocusRing(
+    interactionSource: MutableInteractionSource,
+    shape: Shape = RoundedCornerShape(14.dp),
+    focusColor: Color? = null,
+    focusedScale: Float = 1.04f,
+    borderWidth: Dp = 2.5.dp,
+    enabled: Boolean = true,
+    addFocusable: Boolean = false
+): Modifier = composed {
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val active = enabled && (isFocused || isHovered)
+    val resolvedColor = focusColor ?: MaterialTheme.colorScheme.primary
+    val animatedBorder by animateColorAsState(
+        targetValue = if (isFocused && enabled) resolvedColor else if (isHovered && enabled) resolvedColor.copy(alpha = 0.6f) else Color.Transparent,
+        animationSpec = ExpressiveMotion.effectsFast(),
+        label = "tv_focus_border"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused && enabled) focusedScale else 1f,
+        animationSpec = ExpressiveMotion.effectsFast(),
+        label = "tv_focus_scale"
+    )
+
+    this
+        .then(if (addFocusable) Modifier.focusable(enabled = enabled, interactionSource = interactionSource) else Modifier)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .border(
+            width = if (active) borderWidth else 0.dp,
+            color = animatedBorder,
+            shape = shape
+        )
 }
 
 @Composable

@@ -152,6 +152,13 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(event)
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (com.example.ui.density.detectIsTelevisionDevice(this)) {
+            viewModel.playbackController.pauseIfPlaying()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
