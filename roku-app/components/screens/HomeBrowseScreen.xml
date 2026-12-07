@@ -136,10 +136,9 @@
             itemSpacing="[0, 24]"
             rowItemSpacing="[[28, 0]]"
             showRowLabel="[true]"
-            rowLabelFont="font:MediumBoldSystemFont"
             rowLabelColor="0xF1F5F9FF"
             rowFocusAnimationStyle="floatingFocus"
-            focusBitmapUri="" />
+            drawFocusFeedback="false" />
 
         <!-- Empty State -->
         <Label

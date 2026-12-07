@@ -75,7 +75,7 @@ sub OnPlayRequestChanged()
         if it.subtitle <> invalid and it.subtitle <> "" then subParts.Push(it.subtitle)
         if it.genresText <> invalid and it.genresText <> "" then subParts.Push(it.genresText)
         if it.codecBadge <> invalid and it.codecBadge <> "" then subParts.Push(it.codecBadge)
-        m.audioSubtitleLabel.text = subParts.Join("  •  ")
+        m.audioSubtitleLabel.text = LsJoin(subParts, "  •  ")
         m.audioStateLabel.text = "Buffering local audio..."
         UpdateAudioProgressUi(startPosSec, durSec)
 

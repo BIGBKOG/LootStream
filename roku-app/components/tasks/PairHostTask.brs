@@ -33,18 +33,12 @@ sub RunPair()
 
     infoData = infoResp.data
     reqPin = (infoData.Lookup("requiresPin") = true)
-    sName = "LootStream PC"
-    if infoData.Lookup("serverName") <> invalid and infoData.Lookup("serverName").ToStr() <> "" then
-        sName = infoData.Lookup("serverName").ToStr()
-    end if
-    sId = ""
-    if infoData.Lookup("serverId") <> invalid then sId = infoData.Lookup("serverId").ToStr()
-    plat = "PC"
-    if infoData.Lookup("hostPlatform") <> invalid and infoData.Lookup("hostPlatform").ToStr() <> "" then
-        plat = infoData.Lookup("hostPlatform").ToStr()
-    end if
-    itemCnt = 0
-    if infoData.Lookup("itemCount") <> invalid then itemCnt = infoData.Lookup("itemCount")
+    sName = LsAsString(infoData.Lookup("serverName"))
+    if sName = "" then sName = "LootStream PC"
+    sId = LsAsString(infoData.Lookup("serverId"))
+    plat = LsAsString(infoData.Lookup("hostPlatform"))
+    if plat = "" then plat = "PC"
+    itemCnt = LsToInt(infoData.Lookup("itemCount"), 0)
 
     if m.top.probeOnly = true then
         m.top.result = {
@@ -89,11 +83,13 @@ sub RunPair()
     end if
 
     pdata = pairResp.data
-    token = ""
-    if pdata.Lookup("token") <> invalid then token = pdata.Lookup("token").ToStr()
-    if pdata.Lookup("serverId") <> invalid and pdata.Lookup("serverId").ToStr() <> "" then sId = pdata.Lookup("serverId").ToStr()
-    if pdata.Lookup("serverName") <> invalid and pdata.Lookup("serverName").ToStr() <> "" then sName = pdata.Lookup("serverName").ToStr()
-    if pdata.Lookup("hostPlatform") <> invalid and pdata.Lookup("hostPlatform").ToStr() <> "" then plat = pdata.Lookup("hostPlatform").ToStr()
+    token = LsAsString(pdata.Lookup("token"))
+    pSid = LsAsString(pdata.Lookup("serverId"))
+    if pSid <> "" then sId = pSid
+    pSname = LsAsString(pdata.Lookup("serverName"))
+    if pSname <> "" then sName = pSname
+    pPlat = LsAsString(pdata.Lookup("hostPlatform"))
+    if pPlat <> "" then plat = pPlat
 
     if token = "" then
         m.top.result = {

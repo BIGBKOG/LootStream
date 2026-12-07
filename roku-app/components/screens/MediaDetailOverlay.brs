@@ -43,7 +43,7 @@ sub OnItemChanged()
     if durStr <> "" then metaParts.Push(durStr)
     if it.codecBadge <> invalid and it.codecBadge <> "" then metaParts.Push(it.codecBadge)
     if it.hasSubtitles = true then metaParts.Push("Subtitles: " + it.subtitleLabel)
-    m.detailMeta.text = metaParts.Join("   •   ")
+    m.detailMeta.text = LsJoin(metaParts, "   •   ")
 
     m.detailGenres.text = it.genresText
 
@@ -54,7 +54,7 @@ sub OnItemChanged()
     credParts = []
     if it.director <> invalid and it.director <> "" then credParts.Push("Director: " + it.director)
     if it.castText <> invalid and it.castText <> "" then credParts.Push("Cast: " + it.castText)
-    m.detailCredits.text = credParts.Join("   |   ")
+    m.detailCredits.text = LsJoin(credParts, "   |   ")
 
     badgeLines = []
     if it.isFavorite = true then badgeLines.Push("★ Favorite")
@@ -63,7 +63,7 @@ sub OnItemChanged()
     else if it.playbackPositionMs <> invalid and it.playbackPositionMs > 10000 then
         badgeLines.Push("▶ Resume at " + LsFormatClockSec(Int(it.playbackPositionMs / 1000)))
     end if
-    m.detailBadges.text = badgeLines.Join("   •   ")
+    m.detailBadges.text = LsJoin(badgeLines, "   •   ")
 
     ' Build action button labels & codes
     btnLabels = []

@@ -39,7 +39,7 @@ sub OnHostsChanged()
         pinTag = "Open / 6-Digit"
         if h.requiresPin = true then pinTag = "PIN / 6-Digit"
         cntStr = ""
-        if h.itemCount <> invalid then cntStr = "  •  " + h.itemCount.ToStr() + " items"
+        if h.itemCount <> invalid then cntStr = "  •  " + LsAsString(h.itemCount) + " items"
         node.title = h.serverName + "  (" + h.hostPlatform + cntStr + ")"
         node.description = h.url + "  •  " + pinTag
         root.appendChild(node)

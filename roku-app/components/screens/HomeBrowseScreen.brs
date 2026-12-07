@@ -28,6 +28,7 @@ sub Init()
     m.mediaRowList.observeField("rowItemSelected", "OnRowItemSelected")
 
     m.rowsData = []
+    if m.mediaRowList.rowLabelFont <> invalid then m.mediaRowList.rowLabelFont.size = 32
     UpdateToolbarHighlight()
 end sub
 
@@ -240,7 +241,7 @@ sub UpdateHeroFromItem(it as object)
     if it.playbackPositionMs <> invalid and it.playbackPositionMs > 10000 and it.watchStatus <> "WATCHED" then
         metaParts.Push("Resume " + LsFormatClockSec(Int(it.playbackPositionMs / 1000)))
     end if
-    m.heroMeta.text = metaParts.Join("   •   ")
+    m.heroMeta.text = LsJoin(metaParts, "   •   ")
 
     ov = it.overview
     if ov = invalid or ov = "" then ov = it.genresText

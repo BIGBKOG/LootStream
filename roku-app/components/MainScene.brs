@@ -159,9 +159,8 @@ sub PromptSixDigitCode(hostUrl as string)
     m.pendingPairHostUrl = hostUrl
     dlg = CreateObject("roSGNode", "PinDialog")
     dlg.title = "6-Digit Easy Connect"
-    dlg.message = ["Enter the 6-digit code shown on your local LootStream Host (" + hostUrl + ")."]
+    dlg.message = "Enter the 6-digit code shown on your local LootStream Host (" + hostUrl + ")."
     dlg.numPinEntryFields = 6
-    dlg.pinLength = 6
     dlg.buttons = ["Connect", "Cancel"]
     dlg.observeField("buttonSelected", "OnDialogButtonSelected")
     m.activeDialogMode = "QUICK_CODE"

@@ -108,7 +108,6 @@
             translation="[648, 634]"
             minWidth="520"
             maxWidth="520"
-            buttonHeight="58"
             textColor="0xF1F5F9FF"
             focusedTextColor="0x00E5FFFF" />
     </children>

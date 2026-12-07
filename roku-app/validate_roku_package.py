@@ -31,6 +31,29 @@ def validate_roku_zip(zip_path: str) -> None:
                 if rel not in names:
                     raise AssertionError(f"Missing manifest asset in ZIP: {rel}")
 
+        net_utils = zf.read("source/NetworkUtils.brs").decode("utf-8")
+        for marker in ("LsIsTailscaleIp", ".ts.net", "LsIsPrivateLanIp", "LsValidateLocalHostUrl", "LsAsString", "LsToInt", "LsJoin"):
+            if marker not in net_utils:
+                raise AssertionError(f"Missing helper or guard '{marker}' in NetworkUtils.brs")
+
+        net_defined_funcs = set(re.findall(r"(?im)^(?:sub|function)\s+([a-zA-Z0-9_]+)\s*\(", net_utils))
+
+        # Check all BrightScript files for fatal syntax/runtime pitfalls
+        for entry in sorted(names):
+            if not entry.endswith(".brs"):
+                continue
+            src = zf.read(entry).decode("utf-8")
+            for i, line in enumerate(src.splitlines(), start=1):
+                stripped = line.lstrip()
+                if stripped.startswith("'"):
+                    continue
+                if re.match(r"^m\s*=", stripped, flags=re.IGNORECASE):
+                    raise AssertionError(f"Reserved variable 'm' overwritten at {entry}:{i}: {stripped}")
+                if re.search(r"\.Join\s*\(", line, flags=re.IGNORECASE):
+                    raise AssertionError(f"Unsupported roArray.Join() call at {entry}:{i}; use LsJoin()")
+                if re.search(r"\.Lookup\([^)]+\)\.ToStr\s*\(", line, flags=re.IGNORECASE):
+                    raise AssertionError(f"Unsafe .Lookup(...).ToStr() at {entry}:{i}; use LsAsString()")
+
         comp_funcs = {}
         for entry in sorted(names):
             if not entry.endswith(".xml"):
@@ -49,6 +72,17 @@ def validate_roku_zip(zip_path: str) -> None:
 
             ids = {el.attrib["id"] for el in root.iter() if "id" in el.attrib}
 
+            # Check known invalid SceneGraph XML attributes
+            for el in root.iter():
+                if el.tag == "ButtonGroup" and "buttonHeight" in el.attrib:
+                    raise AssertionError(f"Invalid ButtonGroup attribute 'buttonHeight' in {entry}")
+                if el.tag == "RowList":
+                    if "rowLabelFont" in el.attrib and el.attrib["rowLabelFont"].startswith("font:"):
+                        raise AssertionError(f"Invalid string RowList.rowLabelFont in {entry}; configure Font node in BrightScript")
+                    if el.attrib.get("focusBitmapUri") == "":
+                        raise AssertionError(f"Empty focusBitmapUri on RowList in {entry}; use drawFocusFeedback='false'")
+
+            script_uris = []
             for sc in root.findall("script"):
                 uri = sc.attrib.get("uri", "")
                 if not uri.startswith("pkg:/"):
@@ -56,12 +90,24 @@ def validate_roku_zip(zip_path: str) -> None:
                 rel = uri[len("pkg:/"):]
                 if rel not in names:
                     raise AssertionError(f"Missing script '{rel}' referenced by {entry}")
+                script_uris.append(rel)
                 if rel.startswith("components/"):
                     src = zf.read(rel).decode("utf-8")
                     for match in re.finditer(r'findNode\("([^"]+)"\)', src):
                         nid = match.group(1)
                         if nid not in ids:
                             raise AssertionError(f"Missing node id='{nid}' in {entry} (used by {rel})")
+
+                    # Ensure any Ls* helpers called in this component script are included via NetworkUtils.brs
+                    local_defs = set(re.findall(r"(?im)^(?:sub|function)\s+([a-zA-Z0-9_]+)\s*\(", src))
+                    has_net_utils = "source/NetworkUtils.brs" in script_uris
+                    for call_match in re.finditer(r"\b(Ls[A-Z][a-zA-Z0-9_]*)\s*\(", src):
+                        fn_name = call_match.group(1)
+                        if fn_name not in local_defs:
+                            if not has_net_utils or fn_name not in net_defined_funcs:
+                                raise AssertionError(
+                                    f"Undefined helper '{fn_name}' called in {rel}; missing NetworkUtils.brs include in {entry}"
+                                )
 
             for el in root.iter():
                 for attr in ("uri", "failedBitmapUri"):
@@ -83,11 +129,6 @@ def validate_roku_zip(zip_path: str) -> None:
             comp = field_to_comp.get(fld)
             if not comp or fn not in comp_funcs.get(comp, set()):
                 raise AssertionError(f"Undeclared callFunc target {comp}.{fn}")
-
-        net_utils = zf.read("source/NetworkUtils.brs").decode("utf-8")
-        for marker in ("LsIsTailscaleIp", ".ts.net", "LsIsPrivateLanIp", "LsValidateLocalHostUrl"):
-            if marker not in net_utils:
-                raise AssertionError(f"Missing local-only validation guard '{marker}' in NetworkUtils.brs")
 
         print(f"Validated {zip_path} ({len(names)} entries) — all checks passed.")
 

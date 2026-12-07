@@ -36,44 +36,38 @@ sub RunFetch()
 
     profiles = data.Lookup("profiles")
     if profiles = invalid or type(profiles) <> "roArray" then profiles = []
-    activeProfileId = ""
-    if data.Lookup("activeProfileId") <> invalid then activeProfileId = data.Lookup("activeProfileId").ToStr()
+    activeProfileId = LsAsString(data.Lookup("activeProfileId"))
 
     activeProfileName = "Default"
     activeMaxRating = "NC-17"
     for each prof in profiles
         if type(prof) = "roAssociativeArray" then
-            pid = ""
-            if prof.Lookup("id") <> invalid then pid = prof.Lookup("id").ToStr()
+            pid = LsAsString(prof.Lookup("id"))
             if pid = activeProfileId or (activeProfileId = "" and prof.Lookup("isDefault") = true) then
-                if prof.Lookup("name") <> invalid then activeProfileName = prof.Lookup("name").ToStr()
-                if prof.Lookup("maxRating") <> invalid then activeMaxRating = prof.Lookup("maxRating").ToStr()
+                pName = LsAsString(prof.Lookup("name"))
+                if pName <> "" then activeProfileName = pName
+                pMax = LsAsString(prof.Lookup("maxRating"))
+                if pMax <> "" then activeMaxRating = pMax
             end if
         end if
     end for
 
-    serverName = "LootStream PC"
-    if data.Lookup("serverName") <> invalid and data.Lookup("serverName").ToStr() <> "" then
-        serverName = data.Lookup("serverName").ToStr()
-    end if
-    serverId = ""
-    if data.Lookup("serverId") <> invalid then serverId = data.Lookup("serverId").ToStr()
+    serverName = LsAsString(data.Lookup("serverName"))
+    if serverName = "" then serverName = "LootStream PC"
+    serverId = LsAsString(data.Lookup("serverId"))
 
     itemsOut = []
     skippedGamesCount = 0
 
     for each raw in rawItems
         if type(raw) = "roAssociativeArray" then
-            mType = "VIDEO"
-            if raw.Lookup("mediaType") <> invalid and raw.Lookup("mediaType").ToStr() <> "" then
-                mType = UCase(raw.Lookup("mediaType").ToStr())
-            end if
+            mType = UCase(LsAsString(raw.Lookup("mediaType")))
+            if mType = "" then mType = "VIDEO"
 
             if mType = "GAME" then
                 skippedGamesCount = skippedGamesCount + 1
             else
-                cRating = ""
-                if raw.Lookup("contentRating") <> invalid then cRating = raw.Lookup("contentRating").ToStr()
+                cRating = LsAsString(raw.Lookup("contentRating"))
                 if IsContentAllowedByRating(cRating, activeMaxRating) then
                     itemObj = NormalizeMediaItem(raw, mType, localUrl, token)
                     itemsOut.Push(itemObj)
@@ -97,29 +91,17 @@ sub RunFetch()
 end sub
 
 function NormalizeMediaItem(raw as object, mType as string, localUrl as string, token as string) as object
-    id = ""
-    if raw.Lookup("id") <> invalid then id = raw.Lookup("id").ToStr()
+    id = LsAsString(raw.Lookup("id"))
 
-    title = "Untitled"
-    if raw.Lookup("title") <> invalid and raw.Lookup("title").ToStr() <> "" then title = raw.Lookup("title").ToStr()
+    title = LsAsString(raw.Lookup("title"))
+    if title = "" then title = "Untitled"
 
-    subtitle = ""
-    if raw.Lookup("subtitle") <> invalid then subtitle = raw.Lookup("subtitle").ToStr()
+    subtitle = LsAsString(raw.Lookup("subtitle"))
+    overview = LsAsString(raw.Lookup("overview"))
+    seriesName = LsAsString(raw.Lookup("seriesName"))
 
-    overview = ""
-    if raw.Lookup("overview") <> invalid then overview = raw.Lookup("overview").ToStr()
-
-    seriesName = ""
-    if raw.Lookup("seriesName") <> invalid then seriesName = raw.Lookup("seriesName").ToStr()
-
-    seasonNum = 0
-    if raw.Lookup("seasonNumber") <> invalid and type(raw.Lookup("seasonNumber")) <> "roInvalid" then
-        seasonNum = Int(raw.Lookup("seasonNumber"))
-    end if
-    epNum = 0
-    if raw.Lookup("episodeNumber") <> invalid and type(raw.Lookup("episodeNumber")) <> "roInvalid" then
-        epNum = Int(raw.Lookup("episodeNumber"))
-    end if
+    seasonNum = LsToInt(raw.Lookup("seasonNumber"), 0)
+    epNum = LsToInt(raw.Lookup("episodeNumber"), 0)
 
     epBadge = ""
     if seasonNum > 0 or epNum > 0 then
@@ -130,19 +112,15 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
         epBadge = "S" + sStr + "E" + eStr
     end if
 
-    codecBadge = ""
-    if raw.Lookup("codecBadge") <> invalid then codecBadge = raw.Lookup("codecBadge").ToStr()
+    codecBadge = LsAsString(raw.Lookup("codecBadge"))
 
-    relStream = "/api/stream/" + LsUrlEncode(id)
-    if raw.Lookup("streamUrl") <> invalid and raw.Lookup("streamUrl").ToStr() <> "" then
-        relStream = raw.Lookup("streamUrl").ToStr()
-    end if
+    relStream = LsAsString(raw.Lookup("streamUrl"))
+    if relStream = "" then relStream = "/api/stream/" + LsUrlEncode(id)
     streamUrl = LsBuildAuthedUrl(localUrl, relStream, token)
     streamFormat = LsDetectStreamFormat(relStream, codecBadge, mType)
 
-    rawPoster = ""
-    if raw.Lookup("posterUrl") <> invalid then rawPoster = raw.Lookup("posterUrl").ToStr()
-    if rawPoster = "" and raw.Lookup("seriesPosterUrl") <> invalid then rawPoster = raw.Lookup("seriesPosterUrl").ToStr()
+    rawPoster = LsAsString(raw.Lookup("posterUrl"))
+    if rawPoster = "" then rawPoster = LsAsString(raw.Lookup("seriesPosterUrl"))
     if rawPoster <> "" then
         posterUrl = LsBuildAuthedUrl(localUrl, rawPoster, token)
     else if mType = "AUDIO" then
@@ -151,9 +129,7 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
         posterUrl = "pkg:/images/poster-placeholder.png"
     end if
 
-    rawBackdrop = ""
-    if raw.Lookup("backdropUrl") <> invalid then rawBackdrop = raw.Lookup("backdropUrl").ToStr()
-    backdropUrl = ""
+    rawBackdrop = LsAsString(raw.Lookup("backdropUrl"))
     if rawBackdrop <> "" then
         backdropUrl = LsBuildAuthedUrl(localUrl, rawBackdrop, token)
     else
@@ -165,7 +141,7 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
     subLabel = ""
     if hasSubs then
         subUrl = LsBuildAuthedUrl(localUrl, "/api/items/" + LsUrlEncode(id) + "/subtitles?format=srt", token)
-        if raw.Lookup("subtitleLabel") <> invalid then subLabel = raw.Lookup("subtitleLabel").ToStr()
+        subLabel = LsAsString(raw.Lookup("subtitleLabel"))
         if subLabel = "" then subLabel = "Subtitles"
     end if
 
@@ -174,27 +150,19 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
     posMs = 0
     if raw.Lookup("playbackPositionMs") <> invalid then posMs = raw.Lookup("playbackPositionMs")
 
-    releaseYear = 0
-    if raw.Lookup("releaseYear") <> invalid and type(raw.Lookup("releaseYear")) <> "roInvalid" then
-        releaseYear = Int(raw.Lookup("releaseYear"))
-    end if
-
-    commRating = ""
-    if raw.Lookup("communityRating") <> invalid and type(raw.Lookup("communityRating")) <> "roInvalid" then
-        commRating = raw.Lookup("communityRating").ToStr()
-    end if
-
-    contentRating = ""
-    if raw.Lookup("contentRating") <> invalid then contentRating = raw.Lookup("contentRating").ToStr()
+    releaseYear = LsToInt(raw.Lookup("releaseYear"), 0)
+    commRating = LsAsString(raw.Lookup("communityRating"))
+    contentRating = LsAsString(raw.Lookup("contentRating"))
 
     genresText = ""
     gList = raw.Lookup("genres")
     if gList <> invalid and type(gList) = "roArray" and gList.Count() > 0 then
         gParts = []
         for each g in gList
-            if g <> invalid and g.ToStr() <> "" then gParts.Push(g.ToStr())
+            gs = LsAsString(g)
+            if gs <> "" then gParts.Push(gs)
         end for
-        genresText = gParts.Join(", ")
+        genresText = LsJoin(gParts, ", ")
     end if
 
     castText = ""
@@ -203,24 +171,21 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
         cParts = []
         maxCast = 5
         for each cName in cList
-            if cName <> invalid and cName.ToStr() <> "" then
-                cParts.Push(cName.ToStr())
+            cs = LsAsString(cName)
+            if cs <> "" then
+                cParts.Push(cs)
                 if cParts.Count() >= maxCast then exit for
             end if
         end for
-        castText = cParts.Join(", ")
+        castText = LsJoin(cParts, ", ")
     end if
 
-    director = ""
-    if raw.Lookup("director") <> invalid then director = raw.Lookup("director").ToStr()
+    director = LsAsString(raw.Lookup("director"))
 
     isFav = (raw.Lookup("isFavorite") = true)
-    watchStatus = "UNWATCHED"
-    if raw.Lookup("watchStatus") <> invalid and raw.Lookup("watchStatus").ToStr() <> "" then
-        watchStatus = UCase(raw.Lookup("watchStatus").ToStr())
-    end if
-    playCount = 0
-    if raw.Lookup("playCount") <> invalid then playCount = Int(raw.Lookup("playCount"))
+    watchStatus = UCase(LsAsString(raw.Lookup("watchStatus")))
+    if watchStatus = "" then watchStatus = "UNWATCHED"
+    playCount = LsToInt(raw.Lookup("playCount"), 0)
     addedAt = 0
     if raw.Lookup("addedAt") <> invalid then addedAt = raw.Lookup("addedAt")
     lastPlayedAt = 0

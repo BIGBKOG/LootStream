@@ -251,7 +251,7 @@ function LsHttpGetJson(url as string, token = "" as string, timeoutMs = 4500 as 
         end if
         errMsg = "HTTP " + code.ToStr()
         if parsed <> invalid and type(parsed) = "roAssociativeArray" and parsed.DoesExist("error") then
-            errMsg = parsed.error.ToStr()
+            errMsg = LsAsString(parsed.error)
         else if msg.GetFailureReason() <> invalid and msg.GetFailureReason() <> "" then
             errMsg = msg.GetFailureReason()
         end if
@@ -289,7 +289,7 @@ function LsHttpPostJson(url as string, payloadObj as object, token = "" as strin
         end if
         errMsg = "HTTP " + code.ToStr()
         if parsed <> invalid and type(parsed) = "roAssociativeArray" and parsed.DoesExist("error") then
-            errMsg = parsed.error.ToStr()
+            errMsg = LsAsString(parsed.error)
         else if msg.GetFailureReason() <> invalid and msg.GetFailureReason() <> "" then
             errMsg = msg.GetFailureReason()
         end if
@@ -326,6 +326,10 @@ end function
 
 function LsFormatDurationMs(ms as dynamic) as string
     if ms = invalid then return ""
+    t = type(ms)
+    if t <> "roInt" and t <> "roInteger" and t <> "Integer" and t <> "roFloat" and t <> "Float" and t <> "Double" and t <> "roDouble" and t <> "LongInteger" and t <> "roLongInteger" then
+        return ""
+    end if
     totalSec = Int(ms / 1000)
     if totalSec <= 0 then return ""
     hours = Int(totalSec / 3600)
@@ -358,7 +362,7 @@ end function
 function LsDetectStreamFormat(streamUrl as string, codecBadge as string, mediaType as string) as string
     u = LCase(streamUrl)
     c = LCase(codecBadge)
-    m = LCase(mediaType)
+    mt = LCase(mediaType)
     if Instr(1, u, ".m3u8") > 0 or c = "hls" then return "hls"
     if Instr(1, u, ".mpd") > 0 or c = "dash" then return "dash"
     if Instr(1, u, ".mkv") > 0 or c = "mkv" then return "mkv"
@@ -367,6 +371,48 @@ function LsDetectStreamFormat(streamUrl as string, codecBadge as string, mediaTy
     if Instr(1, u, ".flac") > 0 or c = "flac" then return "flac"
     if Instr(1, u, ".m4a") > 0 or Instr(1, u, ".aac") > 0 or c = "aac" or c = "m4a" then return "mp4"
     if Instr(1, u, ".ogg") > 0 or Instr(1, u, ".opus") > 0 then return "ogg"
-    if m = "audio" then return "mp3"
+    if mt = "audio" then return "mp3"
     return "mp4"
 end function
+
+function LsAsString(val as dynamic) as string
+    if val = invalid then return ""
+    t = type(val)
+    if t = "roString" or t = "String" then return val
+    if t = "roInt" or t = "roInteger" or t = "Integer" then return val.ToStr()
+    if t = "roLongInteger" or t = "LongInteger" then return val.ToStr()
+    if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" then return Str(val).Trim()
+    if t = "roBoolean" or t = "Boolean" then
+        if val then return "true"
+        return "false"
+    end if
+    return ""
+end function
+
+function LsToInt(val as dynamic, defaultVal = 0 as integer) as integer
+    if val = invalid then return defaultVal
+    t = type(val)
+    if t = "roInt" or t = "roInteger" or t = "Integer" then return val
+    if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" or t = "roLongInteger" or t = "LongInteger" then
+        return Int(val)
+    end if
+    if t = "roString" or t = "String" then
+        s = val.Trim()
+        if LsIsDigitsOnly(s) then return s.ToInt()
+    end if
+    return defaultVal
+end function
+
+function LsJoin(arr as object, sep as string) as string
+    if arr = invalid then return ""
+    out = ""
+    first = true
+    for each item in arr
+        s = LsAsString(item)
+        if not first then out = out + sep
+        out = out + s
+        first = false
+    end for
+    return out
+end function
+

@@ -99,7 +99,6 @@
                 translation="[780, 646]"
                 minWidth="460"
                 maxWidth="460"
-                buttonHeight="58"
                 textColor="0xF1F5F9FF"
                 focusedTextColor="0x00E5FFFF" />
         </Group>

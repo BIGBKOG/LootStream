@@ -52,7 +52,7 @@ sub OnContentSet()
     if data.codecBadge <> invalid and data.codecBadge <> "" then
         metaParts.Push(data.codecBadge)
     end if
-    m.metaLabel.text = metaParts.Join("  •  ")
+    m.metaLabel.text = LsJoin(metaParts, "  •  ")
 
     ' Top-left badge: Episode code or codec
     badgeText = ""

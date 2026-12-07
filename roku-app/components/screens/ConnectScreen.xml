@@ -146,7 +146,6 @@
             translation="[1020, 316]"
             minWidth="768"
             maxWidth="768"
-            buttonHeight="76"
             textColor="0xF1F5F9FF"
             focusedTextColor="0x00E5FFFF" />
 
@@ -189,5 +188,6 @@
             font="font:SmallSystemFont"
             color="0x00E5FFFF" />
     </children>
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
     <script type="text/brightscript" uri="pkg:/components/screens/ConnectScreen.brs" />
 </component>

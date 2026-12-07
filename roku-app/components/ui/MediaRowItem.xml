@@ -104,5 +104,6 @@
             font="font:SmallestSystemFont"
             color="0x94A3B8FF" />
     </children>
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
     <script type="text/brightscript" uri="pkg:/components/ui/MediaRowItem.brs" />
 </component>

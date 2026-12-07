@@ -101,19 +101,14 @@ sub ProcessDiscoveredPayload(payload as object, hostsById as object, orderedHost
     urls = payload.Lookup("urls")
     if urls = invalid or type(urls) <> "roArray" then return
 
-    serverId = ""
-    if payload.Lookup("serverId") <> invalid then serverId = payload.Lookup("serverId").ToStr()
-    serverName = "LootStream PC"
-    if payload.Lookup("serverName") <> invalid and payload.Lookup("serverName").ToStr() <> "" then
-        serverName = payload.Lookup("serverName").ToStr()
-    end if
-    platform = "PC"
-    if payload.Lookup("hostPlatform") <> invalid and payload.Lookup("hostPlatform").ToStr() <> "" then
-        platform = payload.Lookup("hostPlatform").ToStr()
-    end if
+    serverId = LsAsString(payload.Lookup("serverId"))
+    serverName = LsAsString(payload.Lookup("serverName"))
+    if serverName = "" then serverName = "LootStream PC"
+    platform = LsAsString(payload.Lookup("hostPlatform"))
+    if platform = "" then platform = "PC"
 
     for each rawUrl in urls
-        v = LsValidateLocalHostUrl(rawUrl.ToStr(), 8765)
+        v = LsValidateLocalHostUrl(LsAsString(rawUrl), 8765)
         if v.ok then
             probed = ProbeHostInfo(v.url, serverId, serverName, platform)
             if probed <> invalid then
@@ -134,19 +129,16 @@ function ProbeHostInfo(localUrl as string, fallbackId as string, fallbackName as
         return invalid
     end if
     d = resp.data
-    sId = fallbackId
-    if d.Lookup("serverId") <> invalid and d.Lookup("serverId").ToStr() <> "" then sId = d.Lookup("serverId").ToStr()
-    sName = fallbackName
-    if d.Lookup("serverName") <> invalid and d.Lookup("serverName").ToStr() <> "" then sName = d.Lookup("serverName").ToStr()
-    plat = fallbackPlatform
-    if d.Lookup("hostPlatform") <> invalid and d.Lookup("hostPlatform").ToStr() <> "" then plat = d.Lookup("hostPlatform").ToStr()
+    sId = LsAsString(d.Lookup("serverId"))
+    if sId = "" then sId = fallbackId
+    sName = LsAsString(d.Lookup("serverName"))
+    if sName = "" then sName = fallbackName
+    plat = LsAsString(d.Lookup("hostPlatform"))
+    if plat = "" then plat = fallbackPlatform
 
-    reqPin = false
-    if d.Lookup("requiresPin") <> invalid then reqPin = (d.Lookup("requiresPin") = true)
-    itemCount = 0
-    if d.Lookup("itemCount") <> invalid then itemCount = d.Lookup("itemCount")
-    ver = ""
-    if d.Lookup("version") <> invalid then ver = d.Lookup("version").ToStr()
+    reqPin = (d.Lookup("requiresPin") = true)
+    itemCount = LsToInt(d.Lookup("itemCount"), 0)
+    ver = LsAsString(d.Lookup("version"))
 
     return {
         url: localUrl,
