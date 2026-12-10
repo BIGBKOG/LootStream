@@ -35,7 +35,10 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ClosedCaptionOff
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -113,9 +116,13 @@ fun LootStreamPlayerOverlay(
     onSkipPrevious: () -> Unit,
     onCycleSpeed: () -> Unit,
     onCycleResizeMode: () -> Unit,
+    onCycleTranscodePreset: () -> Unit = {},
+    onSwitchToHardwareTranscode: () -> Unit = {},
     onRetry: () -> Unit,
     onToggleSubtitles: () -> Unit = {},
     onOpenCreateSubtitles: () -> Unit = {},
+    onChannelUp: () -> Unit = {},
+    onChannelDown: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val item = state.currentItem ?: return
@@ -244,6 +251,18 @@ fun LootStreamPlayerOverlay(
                     Key.F -> {
                         if (item.mediaType != MediaType.AUDIO) onCycleResizeMode()
                         true
+                    }
+                    Key.ChannelUp, Key.PageUp -> {
+                        if (state.isLiveChannel) {
+                            onChannelUp()
+                            true
+                        } else false
+                    }
+                    Key.ChannelDown, Key.PageDown -> {
+                        if (state.isLiveChannel) {
+                            onChannelDown()
+                            true
+                        } else false
                     }
                     Key.Escape -> {
                         onMinimize()
@@ -399,6 +418,21 @@ fun LootStreamPlayerOverlay(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(strings.playerErrorRetry, fontWeight = FontWeight.Bold)
                     }
+                    if (state.isTranscodeEligible && !state.isTranscoding) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = onSwitchToHardwareTranscode,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF1F2937),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("player_fallback_transcode_button")
+                        ) {
+                            Icon(Icons.Filled.HighQuality, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Try GPU Transcode (720p)", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -428,6 +462,7 @@ fun LootStreamPlayerOverlay(
             ) {
                 // Top Bar
                 val minInteraction = remember { MutableInteractionSource() }
+                val qualityInteraction = remember { MutableInteractionSource() }
                 val speedInteraction = remember { MutableInteractionSource() }
                 val aspectInteraction = remember { MutableInteractionSource() }
                 val ccToggleInteraction = remember { MutableInteractionSource() }
@@ -462,6 +497,33 @@ fun LootStreamPlayerOverlay(
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
+                        val ch = state.activeChannel
+                        if (ch != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFEF4444)
+                                ) {
+                                    Text(
+                                        text = "LIVE • CH ${ch.channelNumber}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = ch.channelName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         Text(
                             text = item.title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -469,9 +531,13 @@ fun LootStreamPlayerOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val transcodeLabel = if (state.isTranscoding) {
+                            "GPU ${state.transcodeMode.shortLabel} ${state.transcodeQuality.shortLabel}"
+                        } else null
                         val metaLine = listOfNotNull(
                             item.subtitle.takeIf { it.isNotBlank() },
-                            item.codecBadge.takeIf { it.isNotBlank() }
+                            item.codecBadge.takeIf { it.isNotBlank() },
+                            transcodeLabel
                         ).joinToString(" • ")
                         if (metaLine.isNotBlank()) {
                             Text(
@@ -482,6 +548,116 @@ fun LootStreamPlayerOverlay(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+
+                    if (state.isLiveChannel) {
+                        val chDownInteraction = remember { MutableInteractionSource() }
+                        val chUpInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0x88111827),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(chDownInteraction, shape = RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = chDownInteraction,
+                                    indication = null,
+                                    onClick = onChannelDown
+                                )
+                                .testTag("player_ch_down_btn")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Previous channel",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "CH-",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0x88111827),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(chUpInteraction, shape = RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = chUpInteraction,
+                                    indication = null,
+                                    onClick = onChannelUp
+                                )
+                                .testTag("player_ch_up_btn")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowUp,
+                                    contentDescription = "Next channel",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "CH+",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+
+                    if (state.isTranscodeEligible) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (state.isTranscoding) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                            } else {
+                                Color(0x88111827)
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .tvFocusRing(qualityInteraction, shape = RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = qualityInteraction,
+                                    indication = null,
+                                    onClick = onCycleTranscodePreset
+                                )
+                                .testTag("player_quality_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HighQuality,
+                                    contentDescription = "Cycle transcode quality",
+                                    tint = if (state.isTranscoding) MaterialTheme.colorScheme.primary else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (state.isTranscoding) {
+                                        "GPU ${state.transcodeQuality.shortLabel}"
+                                    } else {
+                                        "Direct"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
 
                     Surface(

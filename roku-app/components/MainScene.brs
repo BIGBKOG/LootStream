@@ -6,6 +6,7 @@ sub Init()
     m.homeScreen = m.top.findNode("homeScreen")
     m.detailOverlay = m.top.findNode("detailOverlay")
     m.playerScreen = m.top.findNode("playerScreen")
+    m.gameScreen = m.top.findNode("gameScreen")
 
     ' ConnectScreen observers
     m.connectScreen.observeField("requestScan", "OnConnectRequestScan")
@@ -31,6 +32,9 @@ sub Init()
     ' PlayerScreen observers
     m.playerScreen.observeField("progressSaved", "OnPlayerProgressSaved")
     m.playerScreen.observeField("playbackClosed", "OnPlayerClosed")
+
+    ' GameScreen observers
+    m.gameScreen.observeField("gameClosed", "OnGameClosed")
 
     m.activeHostUrl = ""
     m.activeToken = ""
@@ -62,6 +66,7 @@ sub ShowConnectScreen()
     m.homeScreen.visible = false
     m.detailOverlay.visible = false
     m.playerScreen.visible = false
+    m.gameScreen.visible = false
     m.connectScreen.visible = true
     m.connectScreen.callFunc("FocusDefault")
 end sub
@@ -70,6 +75,7 @@ sub ShowHomeScreen()
     m.connectScreen.visible = false
     m.detailOverlay.visible = false
     m.playerScreen.visible = false
+    m.gameScreen.visible = false
     m.homeScreen.visible = true
     m.homeScreen.serverName = m.activeServerName
     m.homeScreen.hostUrl = m.activeHostUrl
@@ -362,12 +368,23 @@ sub OnDetailRequestPlay()
 end sub
 
 sub LaunchPlayer(req as object)
+    if req <> invalid and req.item <> invalid and req.item.mediaType = "GAME" then
+        LaunchGameScreen(req.item)
+        return
+    end if
     m.playerScreen.hostUrl = m.activeHostUrl
     m.playerScreen.token = m.activeToken
     m.playerScreen.profileId = m.activeProfileId
     m.playerScreen.profileName = m.activeProfileName
     m.playerScreen.visible = true
     m.playerScreen.playRequest = req
+end sub
+
+sub LaunchGameScreen(it as object)
+    m.gameScreen.hostUrl = m.activeHostUrl
+    m.gameScreen.token = m.activeToken
+    m.gameScreen.visible = true
+    m.gameScreen.gameItem = it
 end sub
 
 sub OnDetailToggleFavorite()
@@ -437,6 +454,15 @@ end sub
 
 sub OnPlayerClosed()
     m.playerScreen.visible = false
+    if m.detailOverlay.visible then
+        m.detailOverlay.callFunc("FocusButtons")
+    else
+        m.homeScreen.callFunc("FocusContent")
+    end if
+end sub
+
+sub OnGameClosed()
+    m.gameScreen.visible = false
     if m.detailOverlay.visible then
         m.detailOverlay.callFunc("FocusButtons")
     else
@@ -588,7 +614,7 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
-    if m.homeScreen.visible and not m.detailOverlay.visible and not m.playerScreen.visible then
+    if m.homeScreen.visible and not m.detailOverlay.visible and not m.playerScreen.visible and not m.gameScreen.visible then
         if key = "options" then
             OpenQuickMenuDialog()
             return true

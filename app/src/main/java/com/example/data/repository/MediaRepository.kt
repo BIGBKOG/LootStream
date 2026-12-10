@@ -5,18 +5,22 @@ import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.channels.AutoChannelEngine
 import com.example.data.local.AppDatabase
 import com.example.data.local.HostProfileEntity
 import com.example.data.local.MediaItemEntity
 import com.example.data.local.MediaServerEntity
+import com.example.data.local.VirtualChannelEntity
 import com.example.data.local.WatchSessionEntity
 import com.example.data.model.ContentRatingLimit
 import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
+import com.example.data.model.HostTranscodeCapabilities
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
+import com.example.data.model.VirtualChannel
 import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
 import com.example.preferences.AppPreferences
@@ -70,6 +74,7 @@ class MediaRepository(private val context: Context) {
     private val serverDao = database.mediaServerDao()
     private val hostProfileDao = database.hostProfileDao()
     private val watchSessionDao = database.watchSessionDao()
+    private val virtualChannelDao = database.virtualChannelDao()
     private val preferences = AppPreferences(context)
     val metadataEnricher = MediaMetadataEnricher(context)
     val offlineDownloadManager = OfflineDownloadManager(
@@ -81,6 +86,9 @@ class MediaRepository(private val context: Context) {
 
     private val _serverOnlineStatus = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val serverOnlineStatus: StateFlow<Map<String, Boolean>> = _serverOnlineStatus.asStateFlow()
+
+    private val _hostTranscodeCapabilities = MutableStateFlow<Map<String, HostTranscodeCapabilities>>(emptyMap())
+    val hostTranscodeCapabilities: StateFlow<Map<String, HostTranscodeCapabilities>> = _hostTranscodeCapabilities.asStateFlow()
 
     val activeDownloads: StateFlow<Map<String, DownloadTaskProgress>>
         get() = offlineDownloadManager.activeDownloads
@@ -99,6 +107,9 @@ class MediaRepository(private val context: Context) {
 
     fun observeWatchSessions(): Flow<List<WatchSession>> =
         watchSessionDao.observeAll().map { entities -> entities.map { it.toDomain() } }
+
+    fun observeVirtualChannels(): Flow<List<VirtualChannel>> =
+        virtualChannelDao.observeAll().map { entities -> entities.map { it.toDomain() } }
 
     suspend fun getAllMediaOnce(): List<MediaItem> =
         itemDao.getAllOnce().map { it.toDomain() }
@@ -310,6 +321,9 @@ class MediaRepository(private val context: Context) {
                     val res = LootStreamHostClient.probeServerStatus(context, server)
                     res.onSuccess { payload ->
                         _serverOnlineStatus.update { it + (server.id to true) }
+                        payload.transcodeCapabilities?.let { caps ->
+                            _hostTranscodeCapabilities.update { it + (server.id to caps) }
+                        }
                         if (payload.profiles.isNotEmpty()) {
                             persistProfilesPayload(payload)
                         }
@@ -320,6 +334,28 @@ class MediaRepository(private val context: Context) {
                     }
                 }
             }.awaitAll()
+        }
+    }
+
+    suspend fun refreshHostTranscodeCapabilities(
+        serverId: String,
+        refresh: Boolean = true
+    ): Result<HostTranscodeCapabilities> = withContext(Dispatchers.IO) {
+        runCatching {
+            val server = serverDao.getById(serverId)?.toDomain()
+                ?: error("Host server configuration not found")
+            val caps = LootStreamHostClient.fetchTranscodeCapabilities(
+                context = context,
+                server = server,
+                refresh = refresh
+            ).getOrThrow()
+            _serverOnlineStatus.update { it + (server.id to true) }
+            _hostTranscodeCapabilities.update { it + (server.id to caps) }
+            caps
+        }.onFailure { err ->
+            if (err.isOfflineHostError()) {
+                _serverOnlineStatus.update { it + (serverId to false) }
+            }
         }
     }
 
@@ -423,6 +459,12 @@ class MediaRepository(private val context: Context) {
             if (profilesPayload != null) {
                 persistProfilesPayload(profilesPayload)
             }
+            if (_hostTranscodeCapabilities.value[server.id] == null) {
+                LootStreamHostClient.fetchTranscodeCapabilities(context, server, refresh = false)
+                    .onSuccess { caps ->
+                        _hostTranscodeCapabilities.update { it + (server.id to caps) }
+                    }
+            }
 
             // Sync host metadata updates (including desktop Fix Match corrections) while preserving local enrichment if host has none
             val existingById = itemDao.getAllOnce().associateBy { it.id }
@@ -502,6 +544,16 @@ class MediaRepository(private val context: Context) {
             if (hostOnlyWatchEvents.isNotEmpty()) {
                 watchSessionDao.upsertAll(hostOnlyWatchEvents)
             }
+            val hostGames = fetchedItems.filter { it.isEmulatedGame }
+            if (hostGames.isNotEmpty()) {
+                runCatching {
+                    com.example.emulator.GameSaveSyncManager.syncServerGamesAutomatically(
+                        context = context,
+                        server = server,
+                        hostGameItems = hostGames
+                    )
+                }
+            }
             serverDao.upsert(
                 entity.copy(
                     lastSyncedAt = System.currentTimeMillis(),
@@ -555,6 +607,7 @@ class MediaRepository(private val context: Context) {
         watchSessionDao.deleteByServerId(serverId)
         serverDao.deleteById(serverId)
         _serverOnlineStatus.update { it - serverId }
+        _hostTranscodeCapabilities.update { it - serverId }
     }
 
     suspend fun importLocalMedia(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
@@ -678,7 +731,10 @@ class MediaRepository(private val context: Context) {
                     thumbPath = Uri.fromFile(thumbFile).toString()
                 }
 
-                val rawTitle = metaTitle.ifBlank { cleanFileTitle }
+                val preferredMetaTitle = metaTitle.takeIf {
+                    it.isNotBlank() && !MediaTitleParser.isJunkEmbeddedTitle(it)
+                }.orEmpty()
+                val rawTitle = preferredMetaTitle.ifBlank { cleanFileTitle }
                 val stableId = "local_${uri.toString().hashCode().toUInt()}"
                 val baseItem = MediaItem(
                     id = stableId,
@@ -701,6 +757,12 @@ class MediaRepository(private val context: Context) {
                     parsed?.seasonNumber != null && parsed.episodeNumber != null -> MediaType.EPISODE
                     else -> MediaType.VIDEO
                 }
+                val cleanedTitle = when {
+                    isAudio -> rawTitle
+                    mediaType == MediaType.EPISODE && !parsed?.episodeTitleHint.isNullOrBlank() ->
+                        parsed?.episodeTitleHint ?: rawTitle
+                    else -> parsed?.cleanTitle?.ifBlank { rawTitle } ?: rawTitle
+                }
                 val subtitle = when {
                     isAudio -> listOf(artist, album).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Device Audio" }
                     mediaType == MediaType.EPISODE && parsed != null -> {
@@ -716,8 +778,11 @@ class MediaRepository(private val context: Context) {
                 imported.add(
                     MediaItemEntity.fromDomain(
                         baseItem.copy(
+                            title = cleanedTitle,
                             mediaType = mediaType,
                             subtitle = subtitle,
+                            releaseYear = parsed?.year,
+                            imdbId = parsed?.imdbId.orEmpty(),
                             seriesName = if (mediaType == MediaType.EPISODE) parsed?.extractedSeriesName else null,
                             seasonNumber = if (mediaType == MediaType.EPISODE) parsed?.seasonNumber else null,
                             episodeNumber = if (mediaType == MediaType.EPISODE) parsed?.episodeNumber else null
@@ -1019,6 +1084,7 @@ class MediaRepository(private val context: Context) {
                         itemDao.updateEnrichedMetadata(
                             id = enriched.id,
                             title = enriched.title,
+                            mediaType = if (enriched.mediaType != item.mediaType) enriched.mediaType.name else "",
                             posterUrl = enriched.posterUrl,
                             backdropUrl = enriched.backdropUrl,
                             overview = enriched.overview,
@@ -1071,6 +1137,7 @@ class MediaRepository(private val context: Context) {
             itemDao.updateEnrichedMetadata(
                 id = enriched.id,
                 title = enriched.title,
+                mediaType = if (enriched.mediaType != current.mediaType) enriched.mediaType.name else "",
                 posterUrl = enriched.posterUrl,
                 backdropUrl = enriched.backdropUrl,
                 overview = enriched.overview,
@@ -1238,5 +1305,56 @@ class MediaRepository(private val context: Context) {
             itemDao.updateSubtitleUrl(item.id, "")
             item.copy(subtitleUrl = "")
         }
+    }
+
+    suspend fun getVirtualChannelsOnce(): List<VirtualChannel> = withContext(Dispatchers.IO) {
+        virtualChannelDao.getAllOnce().map { it.toDomain() }
+    }
+
+    suspend fun upsertVirtualChannel(channel: VirtualChannel) = withContext(Dispatchers.IO) {
+        virtualChannelDao.upsert(VirtualChannelEntity.fromDomain(channel))
+    }
+
+    suspend fun deleteVirtualChannel(channelId: String) = withContext(Dispatchers.IO) {
+        virtualChannelDao.deleteById(channelId)
+        if (channelId.startsWith("auto_")) {
+            preferences.suppressedAutoChannelIds = preferences.suppressedAutoChannelIds + channelId
+        }
+    }
+
+    suspend fun regenerateAutoChannels(
+        libraryItems: List<MediaItem>,
+        forceRebuildAuto: Boolean = false
+    ): List<VirtualChannel> = withContext(Dispatchers.IO) {
+        if (forceRebuildAuto) {
+            preferences.suppressedAutoChannelIds = emptySet()
+        }
+        val suppressed = if (forceRebuildAuto) emptySet() else preferences.suppressedAutoChannelIds
+        val existing = virtualChannelDao.getAllOnce().map { it.toDomain() }
+        val generated = AutoChannelEngine.generateAutomaticChannels(
+            items = libraryItems,
+            existingChannels = existing,
+            nowMs = System.currentTimeMillis(),
+            forceRebuildAuto = forceRebuildAuto,
+            suppressedAutoIds = suppressed
+        )
+        val generatedIds = generated.map { it.id }.toSet()
+        if (forceRebuildAuto) {
+            virtualChannelDao.deleteAutoGenerated()
+        } else {
+            existing
+                .filter { it.isAutoGenerated && !generatedIds.contains(it.id) }
+                .forEach { virtualChannelDao.deleteById(it.id) }
+        }
+        val existingById = existing.associateBy { it.id }
+        val changedOrNew = generated.filter { ch ->
+            val prev = existingById[ch.id]
+            prev == null || prev.copy(updatedAtMs = 0L) != ch.copy(updatedAtMs = 0L)
+        }
+        if (changedOrNew.isNotEmpty()) {
+            virtualChannelDao.upsertAll(changedOrNew.map { VirtualChannelEntity.fromDomain(it) })
+        }
+        preferences.hasInitializedAutoChannels = true
+        generated
     }
 }

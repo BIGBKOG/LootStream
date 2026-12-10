@@ -81,6 +81,7 @@ import com.example.i18n.LocalAppStrings
 import com.example.emulator.GameEmulatorOverlay
 import com.example.player.LootStreamPlayerOverlay
 import com.example.player.MiniPlayerBar
+import com.example.ui.channels.TvGuideScreen
 import com.example.ui.components.DesktopNavigationRail
 import com.example.ui.components.ExpressiveFloatingNavBar
 import com.example.ui.components.MediaDetailInspectorPanel
@@ -152,6 +153,16 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val dismissedUpdateVersion by viewModel.dismissedUpdateVersion.collectAsState()
     val isOfflineModeEnabled by viewModel.isOfflineModeEnabled.collectAsState()
     val activeDownloads by viewModel.activeDownloads.collectAsState()
+    val channelGuideSnapshots by viewModel.channelGuideSnapshots.collectAsState()
+    val showTvGuideScreen by viewModel.showTvGuideScreen.collectAsState()
+    val allMediaItems by viewModel.allMediaItems.collectAsState()
+    val availableChannelGenres = remember(allMediaItems) {
+        allMediaItems.flatMap { it.genres }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .sorted()
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -348,6 +359,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             showStreamUrlDialog -> { viewModel.setShowStreamUrlDialog(false); true }
                             showHostDialog -> { viewModel.setShowHostDialog(false); true }
                             showProfileDialog -> { viewModel.setShowProfileDialog(false); true }
+                            showTvGuideScreen -> { viewModel.setShowTvGuideScreen(false); true }
                             selectedMediaDetail != null -> { viewModel.dismissMediaDetail(); true }
                             isSearchVisible -> { viewModel.setSearchVisible(false); true }
                             currentTab == MainTab.LIBRARY && selectedShowKey != null -> { viewModel.selectShowKey(null); true }
@@ -474,7 +486,10 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                         selectedTab = currentTab,
                         isExpanded = isDesktopRailExpanded,
                         onToggleExpanded = { isDesktopRailExpanded = !isDesktopRailExpanded },
-                        onTabSelected = { viewModel.selectTab(it) },
+                        onTabSelected = {
+                            viewModel.setShowTvGuideScreen(false)
+                            viewModel.selectTab(it)
+                        },
                         activeHostProfile = activeHostProfile,
                         connectedServersCount = stats.connectedServersCount,
                         isSyncing = isSyncing,
@@ -482,7 +497,10 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                         upNextCount = stats.continueWatchingCount,
                         onOpenProfile = { viewModel.setShowProfileDialog(true) },
                         onOpenHosts = { viewModel.setShowHostDialog(true) },
-                        onSyncAll = { viewModel.syncAllServers() }
+                        onSyncAll = { viewModel.syncAllServers() },
+                        tvChannelCount = channelGuideSnapshots.count { it.nowPlaying != null },
+                        isTvGuideOpen = showTvGuideScreen,
+                        onOpenTvGuide = { viewModel.setShowTvGuideScreen(true) }
                     )
                 }
 
@@ -634,8 +652,6 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 serverOnlineStatus = serverOnlineStatus,
                                 stats = stats,
                                 isSyncing = isSyncing,
-                                isAnimationsEnabled = isAnimationsEnabled,
-                                isLowEndOptimization = isLowEndOptimization,
                                 listState = homeListState,
                                 onRefresh = { viewModel.syncAllServers() },
                                 onItemClick = { viewModel.openMediaDetail(it) },
@@ -643,14 +659,13 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                     viewModel.playMedia(item = item, queue = queue)
                                 },
                                 onOpenLibrary = { viewModel.selectTab(MainTab.LIBRARY) },
-                                onOpenVault = { viewModel.selectTab(MainTab.COLLECTIONS) },
                                 onOpenHostDialog = { viewModel.setShowHostDialog(true) },
                                 onImportLocalMedia = { viewModel.setShowAddMediaSheet(true) },
                                 onOpenStreamUrlDialog = { viewModel.setShowStreamUrlDialog(true) },
                                 onSyncAllServers = { viewModel.syncAllServers() },
-                                isOfflineModeEnabled = isOfflineModeEnabled,
-                                onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) },
-                                onOpenWatchStats = { viewModel.setShowWatchStatisticsDialog(true) }
+                                channelGuideSnapshots = channelGuideSnapshots,
+                                onOpenTvGuide = { viewModel.setShowTvGuideScreen(true) },
+                                onTuneChannel = { viewModel.tuneToChannel(it) }
                             )
 
                             MainTab.LIBRARY -> MediaLibraryTabContent(
@@ -814,6 +829,26 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         }
         }
 
+        AnimatedVisibility(
+            visible = !isTelevisionMode && showTvGuideScreen,
+            enter = fadeIn() + slideInVertically { it / 8 },
+            exit = fadeOut() + slideOutVertically { it / 8 }
+        ) {
+            TvGuideScreen(
+                snapshots = channelGuideSnapshots,
+                activeChannelId = playbackState.activeChannel?.channelId,
+                availableGenres = availableChannelGenres,
+                embeddedInTv = false,
+                onClose = { viewModel.setShowTvGuideScreen(false) },
+                onSaveChannel = { viewModel.saveCustomVirtualChannel(it) },
+                onTogglePin = { viewModel.togglePinVirtualChannel(it) },
+                onDeleteChannel = { viewModel.deleteVirtualChannel(it) },
+                onTuneChannel = { viewModel.tuneToChannel(it) },
+                onBuildM3uExport = { viewModel.buildChannelM3uPlaylist() },
+                onBuildXmltvExport = { viewModel.buildChannelXmltvGuide() }
+            )
+        }
+
         HomeDialogsOverlay(
             viewModel = viewModel,
             appLanguage = appLanguage,
@@ -859,13 +894,17 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                 onSkipPrevious = { viewModel.playbackController.skipPrevious() },
                 onCycleSpeed = { viewModel.playbackController.cyclePlaybackSpeed() },
                 onCycleResizeMode = { viewModel.playbackController.cycleResizeMode() },
+                onCycleTranscodePreset = { viewModel.cyclePlayerTranscodePreset() },
+                onSwitchToHardwareTranscode = { viewModel.fallbackToHardwareTranscode() },
                 onRetry = { viewModel.playbackController.retryCurrent() },
                 onToggleSubtitles = { viewModel.playbackController.toggleSubtitles() },
                 onOpenCreateSubtitles = {
                     playbackState.currentItem?.let { current ->
                         viewModel.openCreateSubtitles(current, playbackState.positionMs)
                     }
-                }
+                },
+                onChannelUp = { viewModel.surfChannel(1) },
+                onChannelDown = { viewModel.surfChannel(-1) }
             )
         }
 

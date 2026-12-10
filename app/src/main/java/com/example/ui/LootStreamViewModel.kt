@@ -6,11 +6,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.LootDropApplication
+import com.example.channels.AutoChannelEngine
 import com.example.data.local.AppDatabase
+import com.example.data.model.ChannelGuideSnapshot
 import com.example.data.model.CollectionsFilter
 import com.example.data.model.ContentRatingLimit
 import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
+import com.example.data.model.HostTranscodeCapabilities
+import com.example.data.model.LiveChannelPlaybackInfo
 import com.example.data.model.MainTab
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
@@ -18,6 +22,10 @@ import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.PlayerResizeMode
+import com.example.data.model.TranscodeCodec
+import com.example.data.model.TranscodeMode
+import com.example.data.model.TranscodeQuality
+import com.example.data.model.VirtualChannel
 import com.example.data.model.WatchSession
 import com.example.data.model.WatchStatus
 import com.example.data.stats.WatchStatisticsAggregator
@@ -53,13 +61,17 @@ import com.example.preferences.ThemeMode
 import com.example.util.CustomFontHelper
 import com.example.util.MediaBackupManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -123,6 +135,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val serverOnlineStatus: StateFlow<Map<String, Boolean>> = repository.serverOnlineStatus
+    val hostTranscodeCapabilities: StateFlow<Map<String, HostTranscodeCapabilities>> = repository.hostTranscodeCapabilities
 
     private val _isTailscaleRemoteEnabled = MutableStateFlow(preferences.isTailscaleRemoteEnabled)
     val isTailscaleRemoteEnabled: StateFlow<Boolean> = _isTailscaleRemoteEnabled.asStateFlow()
@@ -166,6 +179,14 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     val watchSessions: StateFlow<List<WatchSession>> = repository.observeWatchSessions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val virtualChannels: StateFlow<List<VirtualChannel>> = repository.observeVirtualChannels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _epgClockMs = MutableStateFlow(System.currentTimeMillis())
+
+    private val _showTvGuideScreen = MutableStateFlow(false)
+    val showTvGuideScreen: StateFlow<Boolean> = _showTvGuideScreen.asStateFlow()
 
     private val _statsSelectedProfileKey = MutableStateFlow(WatchStatisticsAggregator.ALL_PROFILES_KEY)
     val statsSelectedProfileKey: StateFlow<String> = _statsSelectedProfileKey.asStateFlow()
@@ -218,6 +239,23 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _isOfflineModeEnabled = MutableStateFlow(preferences.isOfflineModeEnabled)
     val isOfflineModeEnabled: StateFlow<Boolean> = _isOfflineModeEnabled.asStateFlow()
+
+    val channelGuideSnapshots: StateFlow<List<ChannelGuideSnapshot>> = combine(
+        virtualChannels,
+        ratingScopedMediaItems,
+        _isOfflineModeEnabled,
+        _epgClockMs
+    ) { channels, items, offlineOnly, nowMs ->
+        val scoped = if (offlineOnly) items.filter { it.isAvailableOffline } else items
+        channels.map { ch ->
+            AutoChannelEngine.computeGuideSnapshot(
+                channel = ch,
+                libraryItems = scoped,
+                nowMs = nowMs,
+                lookaheadCount = 5
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val activeDownloads: StateFlow<Map<String, DownloadTaskProgress>> = repository.activeDownloads
 
@@ -444,6 +482,15 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _playerResizeMode = MutableStateFlow(preferences.playerResizeMode)
     val playerResizeMode: StateFlow<PlayerResizeMode> = _playerResizeMode.asStateFlow()
 
+    private val _transcodeMode = MutableStateFlow(preferences.transcodeMode)
+    val transcodeMode: StateFlow<TranscodeMode> = _transcodeMode.asStateFlow()
+
+    private val _transcodeQuality = MutableStateFlow(preferences.transcodeQuality)
+    val transcodeQuality: StateFlow<TranscodeQuality> = _transcodeQuality.asStateFlow()
+
+    private val _transcodeCodec = MutableStateFlow(preferences.transcodeCodec)
+    val transcodeCodec: StateFlow<TranscodeCodec> = _transcodeCodec.asStateFlow()
+
     private val _isAnimationsEnabled = MutableStateFlow(preferences.isAnimationsEnabled)
     val isAnimationsEnabled: StateFlow<Boolean> = _isAnimationsEnabled.asStateFlow()
 
@@ -567,6 +614,31 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             if (now - preferences.lastUpdateCheckMs >= twelveHoursMs) {
                 checkForAppUpdates(manual = false)
             }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(20_000L)
+                _epgClockMs.value = System.currentTimeMillis()
+            }
+        }
+        viewModelScope.launch {
+            ratingScopedMediaItems
+                .map { items ->
+                    val signature = items.asSequence()
+                        .filter { AutoChannelEngine.isPlayableOnChannel(it) }
+                        .map { "${it.id}:${it.mediaType.name}:${it.isFavorite}:${it.genres.joinToString(",")}" }
+                        .sorted()
+                        .joinToString("|")
+                    signature to items
+                }
+                .distinctUntilChanged { old, new -> old.first == new.first }
+                .collectLatest { (signature, items) ->
+                    if (signature.isNotEmpty()) {
+                        delay(200L)
+                        repository.regenerateAutoChannels(items, forceRebuildAuto = false)
+                        _epgClockMs.value = System.currentTimeMillis()
+                    }
+                }
         }
     }
 
@@ -844,6 +916,94 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             expandPlayer = true
         )
     }
+
+    fun setShowTvGuideScreen(show: Boolean) {
+        _showTvGuideScreen.value = show
+        if (show) {
+            _epgClockMs.value = System.currentTimeMillis()
+        }
+    }
+
+    fun saveCustomVirtualChannel(channel: VirtualChannel) {
+        viewModelScope.launch {
+            val saved = channel.copy(
+                name = channel.name.trim().ifBlank { "Channel ${channel.channelNumber}" },
+                channelNumber = channel.channelNumber.coerceIn(1, 9999),
+                updatedAtMs = System.currentTimeMillis()
+            )
+            repository.upsertVirtualChannel(saved)
+            _epgClockMs.value = System.currentTimeMillis()
+            _statusMessage.value = "Saved Ch ${saved.channelNumber} • ${saved.name}"
+        }
+    }
+
+    fun togglePinVirtualChannel(channel: VirtualChannel) {
+        viewModelScope.launch {
+            repository.upsertVirtualChannel(
+                channel.copy(
+                    isPinned = !channel.isPinned,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun deleteVirtualChannel(channelId: String) {
+        viewModelScope.launch {
+            repository.deleteVirtualChannel(channelId)
+            _statusMessage.value = "Removed TV channel"
+        }
+    }
+
+    fun tuneToChannel(channel: VirtualChannel) {
+        val nowMs = System.currentTimeMillis()
+        _epgClockMs.value = nowMs
+        val scoped = ratingScopedMediaItems.value.let { items ->
+            if (_isOfflineModeEnabled.value) items.filter { it.isAvailableOffline } else items
+        }
+        val (queue, seekOffsetMs) = AutoChannelEngine.buildTuneQueue(
+            channel = channel,
+            libraryItems = scoped,
+            nowMs = nowMs
+        )
+        val firstItem = queue.firstOrNull()
+        if (firstItem == null) {
+            _errorMessage.value = "No matching media currently available for Ch ${channel.channelNumber}"
+            return
+        }
+        playbackController.playMedia(
+            item = firstItem,
+            queue = queue,
+            startFromBeginning = seekOffsetMs <= 0L,
+            expandPlayer = true,
+            overrideStartPositionMs = seekOffsetMs,
+            liveChannel = LiveChannelPlaybackInfo(
+                channelId = channel.id,
+                channelNumber = channel.channelNumber,
+                channelName = channel.name,
+                accentColorHex = channel.accentColorHex
+            )
+        )
+    }
+
+    fun surfChannel(delta: Int) {
+        val snapshots = channelGuideSnapshots.value.filter { it.nowPlaying != null }
+        if (snapshots.isEmpty()) return
+        val activeId = playbackState.value.activeChannel?.channelId
+        val curIdx = snapshots.indexOfFirst { it.channel.id == activeId }
+        val nextIdx = if (curIdx == -1) {
+            0
+        } else {
+            ((curIdx + delta) % snapshots.size + snapshots.size) % snapshots.size
+        }
+        tuneToChannel(snapshots[nextIdx].channel)
+    }
+
+    fun buildChannelM3uPlaylist(): String =
+        AutoChannelEngine.buildM3uPlaylist(channelGuideSnapshots.value)
+
+    fun buildChannelXmltvGuide(): String =
+        AutoChannelEngine.buildXmltvGuide(channelGuideSnapshots.value)
 
     fun discoverWifiHosts() {
         if (_isDiscoveringHosts.value) return
@@ -1470,6 +1630,74 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _playerResizeMode.value = mode
     }
 
+    fun setTranscodeMode(mode: TranscodeMode) {
+        preferences.transcodeMode = mode
+        _transcodeMode.value = mode
+        playbackController.reloadWithTranscodeSettings(
+            mode = mode,
+            quality = _transcodeQuality.value,
+            codec = _transcodeCodec.value
+        )
+    }
+
+    fun setTranscodeQuality(quality: TranscodeQuality) {
+        preferences.transcodeQuality = quality
+        _transcodeQuality.value = quality
+        playbackController.reloadWithTranscodeSettings(
+            mode = _transcodeMode.value,
+            quality = quality,
+            codec = _transcodeCodec.value
+        )
+    }
+
+    fun setTranscodeCodec(codec: TranscodeCodec) {
+        preferences.transcodeCodec = codec
+        _transcodeCodec.value = codec
+        playbackController.reloadWithTranscodeSettings(
+            mode = _transcodeMode.value,
+            quality = _transcodeQuality.value,
+            codec = codec
+        )
+    }
+
+    fun cyclePlayerTranscodePreset() {
+        val (nextMode, nextQuality) = playbackController.cycleTranscodePreset()
+        _transcodeMode.value = nextMode
+        _transcodeQuality.value = nextQuality
+    }
+
+    fun fallbackToHardwareTranscode() {
+        val nextMode = if (_transcodeMode.value == TranscodeMode.DIRECT) TranscodeMode.AUTO_HW else _transcodeMode.value
+        val nextQuality = if (_transcodeQuality.value == TranscodeQuality.ORIGINAL) TranscodeQuality.P720_4M else _transcodeQuality.value
+        preferences.transcodeMode = nextMode
+        preferences.transcodeQuality = nextQuality
+        _transcodeMode.value = nextMode
+        _transcodeQuality.value = nextQuality
+        playbackController.reloadWithTranscodeSettings(
+            mode = nextMode,
+            quality = nextQuality,
+            codec = _transcodeCodec.value
+        )
+    }
+
+    fun refreshHostTranscodeCapabilities(serverId: String? = null) {
+        viewModelScope.launch {
+            val targetIds = if (!serverId.isNullOrBlank()) {
+                listOf(serverId)
+            } else {
+                servers.value.filter { it.isActive }.map { it.id }
+            }
+            var refreshedCount = 0
+            targetIds.forEach { id ->
+                repository.refreshHostTranscodeCapabilities(id, refresh = true)
+                    .onSuccess { refreshedCount++ }
+            }
+            if (refreshedCount > 0) {
+                _statusMessage.value = "Updated Intel & AMD GPU probe for $refreshedCount host${if (refreshedCount == 1) "" else "s"}"
+            }
+        }
+    }
+
     fun setAnimationsEnabled(enabled: Boolean) {
         preferences.isAnimationsEnabled = enabled
         _isAnimationsEnabled.value = enabled
@@ -1659,6 +1887,9 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _showDurationBadge.value = preferences.showDurationBadge
         _showResumeBar.value = preferences.showResumeBar
         _playerResizeMode.value = preferences.playerResizeMode
+        _transcodeMode.value = preferences.transcodeMode
+        _transcodeQuality.value = preferences.transcodeQuality
+        _transcodeCodec.value = preferences.transcodeCodec
         _collectionsFilter.value = preferences.collectionsFilter
         _isAnimationsEnabled.value = preferences.isAnimationsEnabled
         _isLowEndOptimization.value = preferences.isLowEndOptimization

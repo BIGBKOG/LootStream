@@ -274,7 +274,8 @@ class ExampleUnitTest {
                 type: String,
                 dataSaver: Int,
                 season: Int?,
-                episode: Int?
+                episode: Int?,
+                imdbId: String?
             ) = retrofit2.Response.success(
                 com.example.data.remote.HostMetadataLookupResponse(
                     providerConfigured = true,

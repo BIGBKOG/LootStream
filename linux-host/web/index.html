@@ -215,6 +215,17 @@
       <div class="theater-actions">
         <button class="btn-ghost btn-pill btn-sm" id="theater-fav-btn">Favorite</button>
         <button class="btn-ghost btn-pill btn-sm" id="theater-watched-btn">Mark Watched</button>
+        <select id="theater-quality" class="speed-select" title="Hardware Transcode / Stream Quality">
+          <option value="direct" selected>Direct Play</option>
+          <option value="auto:1080:8M">GPU Auto 1080p (8 Mbps)</option>
+          <option value="auto:720:4M">GPU Auto 720p (4 Mbps)</option>
+          <option value="auto:480:1500k">GPU Auto 480p (1.5 Mbps)</option>
+          <option value="intel:1080:8M">Intel QSV/VA-API 1080p</option>
+          <option value="intel:720:4M">Intel QSV/VA-API 720p</option>
+          <option value="amd:1080:8M">AMD AMF/VA-API 1080p</option>
+          <option value="amd:720:4M">AMD AMF/VA-API 720p</option>
+          <option value="software:720:4M">CPU Software 720p</option>
+        </select>
         <select id="theater-speed" class="speed-select" title="Playback Speed">
           <option value="0.75">0.75x</option>
           <option value="1" selected>1.0x</option>

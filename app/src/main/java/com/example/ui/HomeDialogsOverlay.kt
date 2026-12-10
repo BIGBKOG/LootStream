@@ -88,9 +88,11 @@ internal fun HomeDialogsOverlay(
         val isDiscoveringHosts by viewModel.isDiscoveringHosts.collectAsState()
         val tailscaleRemoteEnabled by viewModel.isTailscaleRemoteEnabled.collectAsState()
         val savedRemoteTailscaleUrl by viewModel.remoteTailscaleUrl.collectAsState()
+        val hostTranscodeCaps by viewModel.hostTranscodeCapabilities.collectAsState()
         HostServerDialog(
             servers = servers,
             serverOnlineStatus = serverOnlineStatus,
+            hostTranscodeCapabilities = hostTranscodeCaps,
             discoveredHosts = discoveredHosts,
             isDiscoveringHosts = isDiscoveringHosts,
             isSyncing = isSyncing,

@@ -76,7 +76,9 @@ sub OnItemChanged()
         btnLabels.Push("Play from Beginning")
         m.buttonActions.Push("PLAY_START")
     else
-        if it.mediaType = "AUDIO" then
+        if it.mediaType = "GAME" then
+            btnLabels.Push("Play on TV (Phone QR)")
+        else if it.mediaType = "AUDIO" then
             btnLabels.Push("Play Track")
         else
             btnLabels.Push("Play")

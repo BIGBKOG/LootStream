@@ -149,6 +149,7 @@ def validate_roku_zip(zip_path: str) -> None:
             "homeScreen": "HomeBrowseScreen",
             "detailOverlay": "MediaDetailOverlay",
             "playerScreen": "PlayerScreen",
+            "gameScreen": "GameScreen",
         }
         for match in re.finditer(r'm\.([a-zA-Z0-9_]+)\.callFunc\("([^"]+)"', main_brs):
             fld, fn = match.group(1), match.group(2)

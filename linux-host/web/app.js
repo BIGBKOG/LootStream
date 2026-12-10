@@ -40,6 +40,9 @@
     statsProfileId: "ALL",
     webVideoSessionId: "",
     lastVideoSampleMs: 0,
+    webTranscodePreset: "direct",
+    webTranscodeOffsetSec: 0,
+    webTranscodeAutoRetried: false,
   };
 
   const CONTENT_RATING_OPTIONS = ["G", "PG", "PG-13", "R", "NC-17"];
@@ -99,6 +102,7 @@
   const theaterSubtitle = document.getElementById("theater-subtitle");
   const theaterFavBtn = document.getElementById("theater-fav-btn");
   const theaterWatchedBtn = document.getElementById("theater-watched-btn");
+  const theaterQuality = document.getElementById("theater-quality");
   const theaterSpeed = document.getElementById("theater-speed");
   const theaterCcBtn = document.getElementById("theater-cc-btn");
   const theaterEditSubsBtn = document.getElementById("theater-edit-subs-btn");
@@ -782,7 +786,7 @@
         btnUpdatesTop.textContent = "Update Ready";
       } else {
         btnUpdatesTop.classList.remove("has-update");
-        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "1.5.0"}`;
+        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "2.1.0"}`;
       }
     }
     if (!updateBanner) return;
@@ -1904,7 +1908,7 @@
         <h2 class="section-title">Desktop App &amp; Host Settings</h2>
         <div class="version-pill-row">
           <span class="version-pill ${host.httpsActive ? "ready" : ""}">${host.httpsActive ? "HTTPS TLS Active" : "HTTP Active"}</span>
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.5.0")}</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "2.1.0")}</span>
         </div>
       </div>
     `;
@@ -2126,6 +2130,92 @@
     });
     grid.appendChild(playCard);
 
+    // 3.5 Hardware Transcoding (Intel QSV / VA-API & AMD AMF / VA-API) Card
+    const tc = host.transcode || {};
+    const gpuDevs = Array.isArray(tc.gpuDevices) ? tc.gpuDevices : [];
+    const intelEncs = Array.isArray(tc.intelEncoders) ? tc.intelEncoders : [];
+    const amdEncs = Array.isArray(tc.amdEncoders) ? tc.amdEncoders : [];
+    const tcCard = document.createElement("div");
+    tcCard.className = "panel-card";
+    tcCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>Hardware Transcoding (Intel &amp; AMD)</h3>
+        <span class="version-pill ${(tc.intelAvailable || tc.amdAvailable) ? "ready" : ""}">${escapeHtml(tc.activeBackendLabel || (tc.ffmpegAvailable ? "CPU Only" : "FFmpeg Not Found"))}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-sec);line-height:1.45">
+        Accelerate real-time video transcoding on Intel Quick Sync / VA-API and AMD AMF / Radeon VA-API GPUs when devices cannot direct-play containers like MKV or HEVC.
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        <span class="version-pill ${tc.ffmpegAvailable ? "ready" : ""}">FFmpeg: ${tc.ffmpegAvailable ? "Installed" : "Missing"}</span>
+        <span class="version-pill ${tc.intelAvailable ? "ready" : ""}">Intel GPU: ${tc.intelAvailable ? escapeHtml(intelEncs.join(", ")) : "Unavailable"}</span>
+        <span class="version-pill ${tc.amdAvailable ? "ready" : ""}">AMD GPU: ${tc.amdAvailable ? escapeHtml(amdEncs.join(", ")) : "Unavailable"}</span>
+      </div>
+      ${gpuDevs.length ? `<div style="font-size:12px;color:var(--text-sec)">Detected GPUs: ${gpuDevs.map((g) => `${escapeHtml(g.name || g.vendor)}${g.device ? ` (<code>${escapeHtml(g.device)}</code>)` : ""}`).join(" · ")}</div>` : ""}
+      <div class="meta-search-grid" style="margin-top:4px">
+        <div class="field-group" style="flex:1;min-width:140px">
+          <label>Default Hardware Engine</label>
+          <select id="cfg-tc-vendor">
+            <option value="auto" ${tc.preferredVendor === "auto" ? "selected" : ""}>Auto (Intel / AMD GPU)</option>
+            <option value="intel" ${tc.preferredVendor === "intel" ? "selected" : ""}>Intel (QSV / VA-API)</option>
+            <option value="amd" ${tc.preferredVendor === "amd" ? "selected" : ""}>AMD (AMF / VA-API)</option>
+            <option value="software" ${tc.preferredVendor === "software" ? "selected" : ""}>CPU Software (libx264/x265)</option>
+          </select>
+        </div>
+        <div class="field-group" style="width:130px">
+          <label>Output Codec</label>
+          <select id="cfg-tc-codec">
+            <option value="h264" ${(tc.preferredCodec || "h264") === "h264" ? "selected" : ""}>H.264 (AVC)</option>
+            <option value="hevc" ${tc.preferredCodec === "hevc" ? "selected" : ""}>HEVC (H.265)</option>
+          </select>
+        </div>
+        <div class="field-group" style="width:130px">
+          <label>Default Resolution</label>
+          <select id="cfg-tc-height">
+            <option value="0" ${Number(tc.defaultMaxHeight) === 0 ? "selected" : ""}>Original</option>
+            <option value="1080" ${Number(tc.defaultMaxHeight || 1080) === 1080 ? "selected" : ""}>1080p HD</option>
+            <option value="720" ${Number(tc.defaultMaxHeight) === 720 ? "selected" : ""}>720p</option>
+            <option value="480" ${Number(tc.defaultMaxHeight) === 480 ? "selected" : ""}>480p Saver</option>
+          </select>
+        </div>
+        <div class="field-group" style="width:130px">
+          <label>Target Bitrate</label>
+          <select id="cfg-tc-bitrate">
+            <option value="12M" ${tc.defaultBitrate === "12M" ? "selected" : ""}>12 Mbps</option>
+            <option value="8M" ${(tc.defaultBitrate || "8M") === "8M" ? "selected" : ""}>8 Mbps</option>
+            <option value="4M" ${tc.defaultBitrate === "4M" ? "selected" : ""}>4 Mbps</option>
+            <option value="1500k" ${tc.defaultBitrate === "1500k" ? "selected" : ""}>1.5 Mbps</option>
+          </select>
+        </div>
+      </div>
+      <div class="switch-row">
+        <label for="cfg-tc-hwdec">Use hardware-accelerated decode when available</label>
+        <input type="checkbox" id="cfg-tc-hwdec" ${tc.hwDecode !== false ? "checked" : ""} />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-primary btn-pill btn-sm" id="cfg-save-tc-btn">Save Transcode Defaults</button>
+        <button class="btn-glass btn-pill btn-sm" id="cfg-probe-tc-btn">Re-Probe GPUs</button>
+      </div>
+    `;
+    tcCard.querySelector("#cfg-save-tc-btn").addEventListener("click", async () => {
+      const preferredVendor = tcCard.querySelector("#cfg-tc-vendor").value;
+      const preferredCodec = tcCard.querySelector("#cfg-tc-codec").value;
+      const defaultMaxHeight = Number(tcCard.querySelector("#cfg-tc-height").value);
+      const defaultBitrate = tcCard.querySelector("#cfg-tc-bitrate").value;
+      const hwDecode = !!tcCard.querySelector("#cfg-tc-hwdec").checked;
+      await apiJson("/api/host/transcode/settings", {
+        method: "POST",
+        body: JSON.stringify({ preferredVendor, preferredCodec, defaultMaxHeight, defaultBitrate, hwDecode }),
+      });
+      showToast("Saved hardware transcoding defaults");
+      refreshState();
+    });
+    tcCard.querySelector("#cfg-probe-tc-btn").addEventListener("click", async () => {
+      showToast("Probing Intel & AMD GPU encoders...");
+      await apiJson("/api/transcode/capabilities?refresh=1");
+      refreshState();
+    });
+    grid.appendChild(tcCard);
+
     // 4. Private TMDb / OMDb Metadata Provider Keys Card
     const metaKeyCard = document.createElement("div");
     metaKeyCard.className = "panel-card";
@@ -2183,7 +2273,7 @@
       <div class="section-header" style="margin-bottom:0">
         <h3>App Version &amp; GitHub Auto-Updater</h3>
         <div class="version-pill-row">
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "1.5.0")} (${escapeHtml(upd.installKind || "run")})</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "2.1.0")} (${escapeHtml(upd.installKind || "run")})</span>
           ${upd.updateAvailable ? `<span class="version-pill ready">Update Ready</span>` : ""}
         </div>
       </div>
@@ -2979,6 +3069,56 @@
     renderCurrentView();
   }
 
+  function buildWebVideoStreamUrl(item, preset, startSec) {
+    if (!item || !item.streamUrl) return "";
+    if (!preset || preset === "direct") return item.streamUrl;
+    const parts = String(preset).split(":");
+    const mode = parts[0] || "auto";
+    const maxHeight = parts[1] || "1080";
+    const bitrate = parts[2] || "8M";
+    const codec = (state.host && state.host.transcode && state.host.transcode.preferredCodec) || "h264";
+    const params = new URLSearchParams({
+      transcode: "1",
+      mode,
+      codec,
+      maxHeight,
+      bitrate,
+      fmt: "mp4",
+    });
+    if (startSec && startSec > 0.5) {
+      params.set("start", Number(startSec).toFixed(2));
+    }
+    const sep = item.streamUrl.includes("?") ? "&" : "?";
+    return `${item.streamUrl}${sep}${params.toString()}`;
+  }
+
+  function startTheaterStream(item, preset, resumeSec) {
+    state.webTranscodePreset = preset || "direct";
+    const isTranscoded = state.webTranscodePreset !== "direct";
+    state.webTranscodeOffsetSec = isTranscoded ? Math.max(0, Number(resumeSec) || 0) : 0;
+    if (theaterQuality) theaterQuality.value = state.webTranscodePreset;
+
+    const url = buildWebVideoStreamUrl(item, state.webTranscodePreset, state.webTranscodeOffsetSec);
+    theaterSubtitle.textContent = [
+      item.releaseYear,
+      item.subtitle,
+      isTranscoded ? `HW Transcode (${state.webTranscodePreset.split(":")[0].toUpperCase()} ${state.webTranscodePreset.split(":")[1]}p)` : item.codecBadge,
+      formatSize(item.fileSizeBytes),
+    ].filter(Boolean).join(" • ");
+
+    videoEl.src = url;
+    attachVideoSubtitles(item, state.ccEnabled);
+    videoEl.playbackRate = Number(theaterSpeed.value) || 1;
+    videoEl.onloadedmetadata = () => {
+      if (!isTranscoded && resumeSec > 5 && item.watchStatus !== "WATCHED") {
+        if (!videoEl.duration || resumeSec < videoEl.duration - 5) {
+          videoEl.currentTime = resumeSec;
+        }
+      }
+      videoEl.play().catch(() => {});
+    };
+  }
+
   // Playback: Video vs Music vs NES/SNES Arcade
   function playMedia(item, queueList) {
     if (isAudio(item)) {
@@ -2993,27 +3133,33 @@
     state.activeVideo = item;
     state.webVideoSessionId = `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     state.lastVideoSampleMs = Date.now();
+    state.webTranscodeAutoRetried = false;
     state.videoQueue = (queueList || state.items).filter((i) => !isAudio(i) && !detectRomSystem(i));
     theaterTitle.textContent = item.title;
-    theaterSubtitle.textContent = [item.releaseYear, item.subtitle, item.codecBadge, formatSize(item.fileSizeBytes)].filter(Boolean).join(" • ");
     theaterFavBtn.innerHTML = item.isFavorite ? "&#9829; Favorited" : "&#9734; Favorite";
     theaterSyncStatus.textContent = "Watch progress auto-syncs with host & Android";
     theaterModal.classList.remove("hidden");
 
-    videoEl.src = item.streamUrl;
-    attachVideoSubtitles(item, state.ccEnabled);
-    videoEl.playbackRate = Number(theaterSpeed.value) || 1;
-    videoEl.onloadedmetadata = () => {
-      if (item.playbackPositionMs > 5000 && item.watchStatus !== "WATCHED") {
-        const resumeSec = item.playbackPositionMs / 1000;
-        if (!videoEl.duration || resumeSec < videoEl.duration - 5) {
-          videoEl.currentTime = resumeSec;
+    const initialResume = (item.playbackPositionMs > 5000 && item.watchStatus !== "WATCHED")
+      ? (item.playbackPositionMs / 1000)
+      : 0;
+    const extLower = String(item.codecBadge || "").toLowerCase();
+    const shouldAutoTranscode = (extLower === "mkv" || extLower === "avi" || extLower === "ts")
+      && state.host && state.host.transcode && state.host.transcode.ffmpegAvailable;
+    const initialPreset = shouldAutoTranscode ? "auto:1080:8M" : "direct";
+
+    startTheaterStream(item, initialPreset, initialResume);
+    videoEl.onerror = () => {
+      if (!state.webTranscodeAutoRetried && state.activeVideo && state.activeVideo.id === item.id) {
+        const hasFfmpeg = state.host && state.host.transcode && state.host.transcode.ffmpegAvailable;
+        if (hasFfmpeg && state.webTranscodePreset === "direct") {
+          state.webTranscodeAutoRetried = true;
+          theaterSyncStatus.textContent = "Native browser decode unsupported — switching to Intel/AMD GPU transcode...";
+          startTheaterStream(item, "auto:1080:8M", initialResume);
+          return;
         }
       }
-      videoEl.play().catch(() => {});
-    };
-    videoEl.onerror = () => {
-      theaterSyncStatus.textContent = "Browser cannot natively decode this container/codec — try MP4/H.264 or open directly in VLC.";
+      theaterSyncStatus.textContent = "Browser cannot natively decode this container/codec — try Hardware Transcode 720p or VLC.";
     };
 
     clearInterval(state.progressTimer);
@@ -3113,7 +3259,13 @@
 
   async function saveVideoProgress(isEnded) {
     const item = state.activeVideo;
-    if (!item || !videoEl.duration) return;
+    if (!item) return;
+    const isTranscoded = state.webTranscodePreset && state.webTranscodePreset !== "direct";
+    const totalDurMs = Number(item.durationMs || 0) > 0
+      ? Number(item.durationMs)
+      : (videoEl.duration && isFinite(videoEl.duration) ? Math.round(videoEl.duration * 1000) : 0);
+    if (!isTranscoded && (!videoEl.duration || !isFinite(videoEl.duration))) return;
+    if (isTranscoded && !videoEl.currentTime && !isEnded) return;
     const nowMs = Date.now();
     let watchedDeltaMs = 0;
     if (state.lastVideoSampleMs > 0 && (!videoEl.paused || isEnded)) {
@@ -3122,8 +3274,9 @@
     }
     state.lastVideoSampleMs = (!videoEl.paused && !isEnded) ? nowMs : 0;
 
-    const posMs = isEnded ? Math.round(videoEl.duration * 1000) : Math.round(videoEl.currentTime * 1000);
-    const durMs = Math.round(videoEl.duration * 1000);
+    const absSec = state.webTranscodeOffsetSec + (Number(videoEl.currentTime) || 0);
+    const posMs = isEnded && totalDurMs > 0 ? totalDurMs : Math.round(absSec * 1000);
+    const durMs = totalDurMs > 0 ? totalDurMs : posMs;
     const status = isEnded || (durMs > 0 && posMs / durMs > 0.94) ? "WATCHED" : posMs > 4000 ? "IN_PROGRESS" : "UNWATCHED";
     item.playbackPositionMs = posMs;
     item.durationMs = durMs;
@@ -3663,11 +3816,31 @@
   // Theater controls
   document.getElementById("theater-close-btn").addEventListener("click", closeTheater);
   document.getElementById("theater-rew-btn").addEventListener("click", () => {
-    videoEl.currentTime = Math.max(0, videoEl.currentTime - 10);
+    if (state.webTranscodePreset && state.webTranscodePreset !== "direct" && state.activeVideo) {
+      const nextSec = Math.max(0, state.webTranscodeOffsetSec + videoEl.currentTime - 10);
+      startTheaterStream(state.activeVideo, state.webTranscodePreset, nextSec);
+    } else {
+      videoEl.currentTime = Math.max(0, videoEl.currentTime - 10);
+    }
   });
   document.getElementById("theater-fwd-btn").addEventListener("click", () => {
-    videoEl.currentTime = Math.min(videoEl.duration || videoEl.currentTime + 10, videoEl.currentTime + 10);
+    if (state.webTranscodePreset && state.webTranscodePreset !== "direct" && state.activeVideo) {
+      const nextSec = state.webTranscodeOffsetSec + videoEl.currentTime + 10;
+      startTheaterStream(state.activeVideo, state.webTranscodePreset, nextSec);
+    } else {
+      videoEl.currentTime = Math.min(videoEl.duration || videoEl.currentTime + 10, videoEl.currentTime + 10);
+    }
   });
+  if (theaterQuality) {
+    theaterQuality.addEventListener("change", () => {
+      const item = state.activeVideo;
+      if (!item) return;
+      const curSec = (state.webTranscodeOffsetSec || 0) + (Number(videoEl.currentTime) || 0);
+      state.webTranscodeAutoRetried = true;
+      startTheaterStream(item, theaterQuality.value, curSec);
+      showToast(`Stream switched: ${theaterQuality.options[theaterQuality.selectedIndex].text}`);
+    });
+  }
   theaterSpeed.addEventListener("change", () => {
     videoEl.playbackRate = Number(theaterSpeed.value) || 1;
   });
@@ -4274,18 +4447,42 @@
     }
   }
 
-  async function fetchHostGameAutoSave(itemId) {
+  async function fetchHostGameAutoSave(itemId, syncKey) {
     if (!itemId) return null;
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 1500) : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 1800) : null;
+    const skQ = syncKey ? `?syncKey=${encodeURIComponent(syncKey)}` : "";
     try {
-      const res = await fetch(`/api/games/${encodeURIComponent(itemId)}/autosave`, {
+      let res = await fetch(`/api/games/${encodeURIComponent(itemId)}/saves${skQ}`, {
         cache: "no-store",
         signal: ctrl ? ctrl.signal : undefined,
       });
+      if (res.status === 404) {
+        res = await fetch(`/api/games/${encodeURIComponent(itemId)}/autosave${skQ}`, {
+          cache: "no-store",
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+      }
       if (!res.ok) return null;
       const data = await res.json();
       if (!data || !data.exists) return null;
+      if (data.slots && typeof data.slots === "object") {
+        for (let s = 0; s <= 3; s++) {
+          const slotObj = data.slots[String(s)];
+          if (slotObj && slotObj.stateBase64) {
+            const tsKey = "lootstream_save_" + itemId + "_ts_s" + s;
+            const localTs = Number(localStorage.getItem(tsKey) || "0");
+            const hostTs = Number(slotObj.updatedAt || data.updatedAt || 0);
+            if (hostTs >= localTs || !localStorage.getItem("lootstream_save_" + itemId + "_s" + s)) {
+              try {
+                localStorage.setItem("lootstream_save_" + itemId + "_s" + s, slotObj.stateBase64);
+                localStorage.setItem(tsKey, String(hostTs));
+                if (s === 0) localStorage.setItem("lootstream_save_" + itemId, slotObj.stateBase64);
+              } catch (_) {}
+            }
+          }
+        }
+      }
       return data;
     } catch (_) {
       return null;
@@ -4316,22 +4513,27 @@
       try { localStorage.setItem("lootstream_autosave_" + item.id, snap.stateBase64); } catch (_) {}
     }
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 2500) : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 2800) : null;
+    const nowMs = Date.now();
     try {
-      const res = await fetch(`/api/games/${encodeURIComponent(item.id)}/autosave`, {
+      const res = await fetch(`/api/games/${encodeURIComponent(item.id)}/saves`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: item.title || "",
           system: romSys || "",
+          syncKey: item.syncKey || "",
           coreId: coreId || "",
+          updatedAt: nowMs,
+          stateUpdatedAt: snap.stateBase64 ? nowMs : 0,
+          sramUpdatedAt: snap.sramBase64 ? nowMs : 0,
           stateBase64: snap.stateBase64 || "",
           sramBase64: snap.sramBase64 || "",
         }),
         signal: ctrl ? ctrl.signal : undefined,
       });
       if (res.ok) {
-        if (!silent) showToast("Auto-saved progress to host computer cache");
+        if (!silent) showToast("Synced progress across devices");
         return true;
       }
       return false;
@@ -4421,7 +4623,7 @@
     updateArcadeBindsHint();
     if (arcadeModal) arcadeModal.classList.remove("hidden");
 
-    const hostSave = opts.skipAutoResume ? null : await fetchHostGameAutoSave(item.id);
+    const hostSave = opts.skipAutoResume ? null : await fetchHostGameAutoSave(item.id, item.syncKey || "");
     if (state.activeGame !== item || state.arcadeClosing) return;
 
     const origin = window.location.origin;
@@ -4734,18 +4936,52 @@
       showToast("Resumed auto-save from host cache");
     } else if (msg.type === "lootstream_state_saved" && msg.data && state.activeGame) {
       const slotNum = Number(msg.slot || 0);
+      const nowMs = Date.now();
       const slotKey = "lootstream_save_" + state.activeGame.id + "_s" + slotNum;
       try {
         localStorage.setItem(slotKey, msg.data);
+        localStorage.setItem("lootstream_save_" + state.activeGame.id + "_ts_s" + slotNum, String(nowMs));
         if (slotNum === 0) localStorage.setItem("lootstream_save_" + state.activeGame.id, msg.data);
-        showToast(`Saved state to Slot ${slotNum + 1}!`);
+        showToast(`Saved & Synced Slot ${slotNum + 1}!`);
       } catch (_) {
         showToast("Save state too large for browser storage");
       }
+      const gItem = state.activeGame;
+      const gSys = state.arcadeSys || "nes";
+      const gCore = state.arcadeCoreId || "";
+      const slotsObj = {};
+      slotsObj[String(slotNum)] = { stateBase64: msg.data, updatedAt: nowMs };
+      fetch(`/api/games/${encodeURIComponent(gItem.id)}/saves`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: gItem.title || "",
+          system: gSys,
+          syncKey: gItem.syncKey || "",
+          coreId: gCore,
+          updatedAt: nowMs,
+          slots: slotsObj,
+        }),
+      }).catch(() => {});
     } else if (msg.type === "lootstream_sram_saved" && msg.data && state.activeGame) {
+      const nowMs = Date.now();
       try {
         localStorage.setItem("lootstream_sram_" + state.activeGame.id, msg.data);
       } catch (_) {}
+      const gItem = state.activeGame;
+      fetch(`/api/games/${encodeURIComponent(gItem.id)}/saves`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: gItem.title || "",
+          system: state.arcadeSys || "nes",
+          syncKey: gItem.syncKey || "",
+          coreId: state.arcadeCoreId || "",
+          updatedAt: nowMs,
+          sramUpdatedAt: nowMs,
+          sramBase64: msg.data,
+        }),
+      }).catch(() => {});
     } else if (msg.type === "lootstream_state_loaded") {
       showToast(`Loaded Slot ${Number(msg.slot || 0) + 1}!`);
     } else if (msg.type === "lootstream_emu_error") {

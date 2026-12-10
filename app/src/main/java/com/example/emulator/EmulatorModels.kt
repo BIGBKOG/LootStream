@@ -245,7 +245,39 @@ enum class EmuButton(
     }
 }
 
+data class GameSaveSyncMeta(
+    val itemId: String,
+    val system: RomSystem,
+    val syncKey: String,
+    val remoteItemId: String = "",
+    val serverId: String = "",
+    val title: String = "",
+    val coreId: String = "",
+    val autoStateUpdatedAt: Long = 0L,
+    val sramUpdatedAt: Long = 0L,
+    val slotUpdatedAt: Map<Int, Long> = emptyMap(),
+    val lastSyncedToHostAt: Long = 0L
+) {
+    val maxSaveTimestamp: Long
+        get() = maxOf(
+            autoStateUpdatedAt,
+            sramUpdatedAt,
+            slotUpdatedAt.values.maxOrNull() ?: 0L
+        )
+}
+
 object EmulatorSaveStore {
+    private val PAREN_TAG_REGEX = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+
+    fun computeGameSyncKey(title: String, system: RomSystem): String {
+        val stripped = PAREN_TAG_REGEX.replace(title.lowercase(Locale.US), " ")
+            .replace(NON_ALNUM_REGEX, "_")
+            .trim('_')
+            .take(64)
+        return "${system.id}_${stripped.ifBlank { "game" }}"
+    }
+
     private fun sanitizeId(itemId: String): String {
         return itemId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
     }
@@ -262,10 +294,146 @@ object EmulatorSaveStore {
         return File(dir, "${safeId}_${system.id}.srm")
     }
 
+    private fun autoSaveFile(context: Context, itemId: String, system: RomSystem): File {
+        val dir = File(context.filesDir, "autosaves").apply { mkdirs() }
+        val safeId = sanitizeId(itemId)
+        return File(dir, "${safeId}_${system.id}_autosave.state")
+    }
+
+    private fun syncMetaDir(context: Context): File {
+        return File(context.filesDir, "save_sync_meta").apply { mkdirs() }
+    }
+
+    private fun syncMetaFile(context: Context, itemId: String, system: RomSystem): File {
+        val safeId = sanitizeId(itemId)
+        return File(syncMetaDir(context), "${safeId}_${system.id}.syncmeta.json")
+    }
+
     private fun cheatsFile(context: Context, itemId: String): File {
         val dir = File(context.filesDir, "cheats").apply { mkdirs() }
         val safeId = sanitizeId(itemId)
         return File(dir, "${safeId}.json")
+    }
+
+    fun loadSyncMeta(context: Context, itemId: String, system: RomSystem, defaultTitle: String = ""): GameSaveSyncMeta {
+        val f = syncMetaFile(context, itemId, system)
+        val fallbackKey = computeGameSyncKey(defaultTitle.ifBlank { itemId }, system)
+        val parsed = runCatching {
+            if (!f.exists()) return@runCatching null
+            val obj = JSONObject(f.readText())
+            val slotsObj = obj.optJSONObject("slotUpdatedAt")
+            val slotMap = mutableMapOf<Int, Long>()
+            if (slotsObj != null) {
+                for (slot in 0..3) {
+                    val ts = slotsObj.optLong(slot.toString(), 0L)
+                    if (ts > 0L) slotMap[slot] = ts
+                }
+            }
+            GameSaveSyncMeta(
+                itemId = obj.optString("itemId", itemId).ifBlank { itemId },
+                system = RomSystem.fromString(obj.optString("system", system.id)),
+                syncKey = obj.optString("syncKey", fallbackKey).ifBlank { fallbackKey },
+                remoteItemId = obj.optString("remoteItemId", ""),
+                serverId = obj.optString("serverId", ""),
+                title = obj.optString("title", defaultTitle),
+                coreId = obj.optString("coreId", ""),
+                autoStateUpdatedAt = obj.optLong("autoStateUpdatedAt", 0L),
+                sramUpdatedAt = obj.optLong("sramUpdatedAt", 0L),
+                slotUpdatedAt = slotMap,
+                lastSyncedToHostAt = obj.optLong("lastSyncedToHostAt", 0L)
+            )
+        }.getOrNull()
+
+        val base = parsed ?: GameSaveSyncMeta(
+            itemId = itemId,
+            system = system,
+            syncKey = fallbackKey,
+            title = defaultTitle
+        )
+        val autoFile = autoSaveFile(context, itemId, system)
+        val sram = sramFile(context, itemId, system)
+        val resolvedAutoTs = if (base.autoStateUpdatedAt > 0L) base.autoStateUpdatedAt
+            else if (autoFile.exists() && autoFile.length() > 0L) autoFile.lastModified().coerceAtLeast(1L) else 0L
+        val resolvedSramTs = if (base.sramUpdatedAt > 0L) base.sramUpdatedAt
+            else if (sram.exists() && sram.length() > 0L) sram.lastModified().coerceAtLeast(1L) else 0L
+        val resolvedSlots = base.slotUpdatedAt.toMutableMap()
+        for (slot in 0..3) {
+            if ((resolvedSlots[slot] ?: 0L) <= 0L) {
+                val sf = stateFile(context, itemId, system, slot)
+                if (sf.exists() && sf.length() > 0L) {
+                    resolvedSlots[slot] = sf.lastModified().coerceAtLeast(1L)
+                }
+            }
+        }
+        return base.copy(
+            autoStateUpdatedAt = resolvedAutoTs,
+            sramUpdatedAt = resolvedSramTs,
+            slotUpdatedAt = resolvedSlots
+        )
+    }
+
+    fun writeSyncMeta(context: Context, meta: GameSaveSyncMeta) {
+        runCatching {
+            val slotsObj = JSONObject()
+            meta.slotUpdatedAt.forEach { (slot, ts) ->
+                if (ts > 0L) slotsObj.put(slot.toString(), ts)
+            }
+            val obj = JSONObject().apply {
+                put("itemId", meta.itemId)
+                put("system", meta.system.id)
+                put("syncKey", meta.syncKey)
+                put("remoteItemId", meta.remoteItemId)
+                put("serverId", meta.serverId)
+                put("title", meta.title)
+                put("coreId", meta.coreId)
+                put("autoStateUpdatedAt", meta.autoStateUpdatedAt)
+                put("sramUpdatedAt", meta.sramUpdatedAt)
+                put("slotUpdatedAt", slotsObj)
+                put("lastSyncedToHostAt", meta.lastSyncedToHostAt)
+            }
+            syncMetaFile(context, meta.itemId, meta.system).writeText(obj.toString())
+        }
+    }
+
+    fun listTrackedGames(context: Context): List<GameSaveSyncMeta> {
+        val dir = syncMetaDir(context)
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".syncmeta.json") } ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                val obj = JSONObject(file.readText())
+                val itemId = obj.optString("itemId", "").trim()
+                if (itemId.isBlank()) return@runCatching null
+                val system = RomSystem.fromString(obj.optString("system", "nes"))
+                loadSyncMeta(context, itemId, system, obj.optString("title", ""))
+            }.getOrNull()
+        }
+    }
+
+    fun registerGameContext(
+        context: Context,
+        itemId: String,
+        system: RomSystem,
+        title: String,
+        remoteItemId: String = "",
+        serverId: String = "",
+        coreId: String = ""
+    ): GameSaveSyncMeta {
+        val current = loadSyncMeta(context, itemId, system, title)
+        val computedKey = computeGameSyncKey(title.ifBlank { current.title.ifBlank { itemId } }, system)
+        val updated = current.copy(
+            syncKey = computedKey,
+            remoteItemId = remoteItemId.ifBlank { current.remoteItemId },
+            serverId = serverId.ifBlank { current.serverId },
+            title = title.ifBlank { current.title },
+            coreId = coreId.ifBlank { current.coreId }
+        )
+        writeSyncMeta(context, updated)
+        return updated
+    }
+
+    fun markSyncedToHost(context: Context, itemId: String, system: RomSystem, syncedAt: Long = System.currentTimeMillis()) {
+        val current = loadSyncMeta(context, itemId, system)
+        writeSyncMeta(context, current.copy(lastSyncedToHostAt = syncedAt))
     }
 
     fun hasSavedState(context: Context, itemId: String, system: RomSystem, slot: Int = 0): Boolean {
@@ -277,9 +445,34 @@ object EmulatorSaveStore {
         return (0..3).filter { hasSavedState(context, itemId, system, it) }.toSet()
     }
 
-    fun saveStateBytes(context: Context, itemId: String, system: RomSystem, bytes: ByteArray, slot: Int = 0): Boolean {
+    fun getSlotUpdatedAt(context: Context, itemId: String, system: RomSystem, slot: Int): Long {
+        return loadSyncMeta(context, itemId, system).slotUpdatedAt[slot] ?: 0L
+    }
+
+    fun getAutoSaveUpdatedAt(context: Context, itemId: String, system: RomSystem): Long {
+        return loadSyncMeta(context, itemId, system).autoStateUpdatedAt
+    }
+
+    fun getSramUpdatedAt(context: Context, itemId: String, system: RomSystem): Long {
+        return loadSyncMeta(context, itemId, system).sramUpdatedAt
+    }
+
+    fun saveStateBytes(
+        context: Context,
+        itemId: String,
+        system: RomSystem,
+        bytes: ByteArray,
+        slot: Int = 0,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Boolean {
         return runCatching {
-            stateFile(context, itemId, system, slot).writeBytes(bytes)
+            val f = stateFile(context, itemId, system, slot)
+            f.writeBytes(bytes)
+            f.setLastModified(updatedAt)
+            val meta = loadSyncMeta(context, itemId, system)
+            val slots = meta.slotUpdatedAt.toMutableMap()
+            slots[slot] = updatedAt
+            writeSyncMeta(context, meta.copy(slotUpdatedAt = slots))
             true
         }.getOrDefault(false)
     }
@@ -291,15 +484,19 @@ object EmulatorSaveStore {
         }.getOrNull()
     }
 
-    private fun autoSaveFile(context: Context, itemId: String, system: RomSystem): File {
-        val dir = File(context.filesDir, "autosaves").apply { mkdirs() }
-        val safeId = sanitizeId(itemId)
-        return File(dir, "${safeId}_${system.id}_autosave.state")
-    }
-
-    fun saveAutoSaveStateBytes(context: Context, itemId: String, system: RomSystem, bytes: ByteArray): Boolean {
+    fun saveAutoSaveStateBytes(
+        context: Context,
+        itemId: String,
+        system: RomSystem,
+        bytes: ByteArray,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Boolean {
         return runCatching {
-            autoSaveFile(context, itemId, system).writeBytes(bytes)
+            val f = autoSaveFile(context, itemId, system)
+            f.writeBytes(bytes)
+            f.setLastModified(updatedAt)
+            val meta = loadSyncMeta(context, itemId, system)
+            writeSyncMeta(context, meta.copy(autoStateUpdatedAt = updatedAt))
             true
         }.getOrDefault(false)
     }
@@ -316,9 +513,19 @@ object EmulatorSaveStore {
         return f.exists() && f.length() > 0L
     }
 
-    fun saveSramBytes(context: Context, itemId: String, system: RomSystem, bytes: ByteArray): Boolean {
+    fun saveSramBytes(
+        context: Context,
+        itemId: String,
+        system: RomSystem,
+        bytes: ByteArray,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Boolean {
         return runCatching {
-            sramFile(context, itemId, system).writeBytes(bytes)
+            val f = sramFile(context, itemId, system)
+            f.writeBytes(bytes)
+            f.setLastModified(updatedAt)
+            val meta = loadSyncMeta(context, itemId, system)
+            writeSyncMeta(context, meta.copy(sramUpdatedAt = updatedAt))
             true
         }.getOrDefault(false)
     }

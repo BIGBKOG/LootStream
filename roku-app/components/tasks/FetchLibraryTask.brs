@@ -64,14 +64,10 @@ sub RunFetch()
             mType = UCase(LsAsString(raw.Lookup("mediaType")))
             if mType = "" then mType = "VIDEO"
 
-            if mType = "GAME" then
-                skippedGamesCount = skippedGamesCount + 1
-            else
-                cRating = LsAsString(raw.Lookup("contentRating"))
-                if IsContentAllowedByRating(cRating, activeMaxRating) then
-                    itemObj = NormalizeMediaItem(raw, mType, localUrl, token)
-                    itemsOut.Push(itemObj)
-                end if
+            cRating = LsAsString(raw.Lookup("contentRating"))
+            if mType = "GAME" or IsContentAllowedByRating(cRating, activeMaxRating) then
+                itemObj = NormalizeMediaItem(raw, mType, localUrl, token)
+                itemsOut.Push(itemObj)
             end if
         end if
     end for
@@ -99,6 +95,8 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
     subtitle = LsAsString(raw.Lookup("subtitle"))
     overview = LsAsString(raw.Lookup("overview"))
     seriesName = LsAsString(raw.Lookup("seriesName"))
+    romSystem = LCase(LsAsString(raw.Lookup("romSystem")))
+    syncKey = LsAsString(raw.Lookup("syncKey"))
 
     seasonNum = LsToInt(raw.Lookup("seasonNumber"), 0)
     epNum = LsToInt(raw.Lookup("episodeNumber"), 0)
@@ -113,6 +111,13 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
     end if
 
     codecBadge = LsAsString(raw.Lookup("codecBadge"))
+    if mType = "GAME" and codecBadge = "" then
+        if romSystem = "snes" then
+            codecBadge = "SNES"
+        else
+            codecBadge = "NES"
+        end if
+    end if
 
     relStream = LsAsString(raw.Lookup("streamUrl"))
     if relStream = "" then relStream = "/api/stream/" + LsUrlEncode(id)
@@ -197,6 +202,8 @@ function NormalizeMediaItem(raw as object, mType as string, localUrl as string, 
         subtitle: subtitle,
         overview: overview,
         mediaType: mType,
+        romSystem: romSystem,
+        syncKey: syncKey,
         seriesName: seriesName,
         seasonNumber: seasonNum,
         episodeNumber: epNum,

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
@@ -83,6 +84,9 @@ fun DesktopNavigationRail(
     onOpenProfile: () -> Unit,
     onOpenHosts: () -> Unit,
     onSyncAll: () -> Unit,
+    tvChannelCount: Int = 0,
+    isTvGuideOpen: Boolean = false,
+    onOpenTvGuide: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -255,10 +259,20 @@ fun DesktopNavigationRail(
                     testTag = "nav_tab_vault"
                 )
                 DesktopRailNavItem(
+                    title = "Live TV",
+                    icon = Icons.Default.LiveTv,
+                    shortcutHint = "TV",
+                    badgeCount = tvChannelCount.takeIf { it > 0 },
+                    isSelected = isTvGuideOpen,
+                    isExpanded = isExpanded,
+                    onClick = onOpenTvGuide,
+                    testTag = "nav_tab_live_tv"
+                )
+                DesktopRailNavItem(
                     title = s.tabSettings,
                     icon = Icons.Default.Settings,
                     shortcutHint = "5",
-                    isSelected = selectedTab == MainTab.SETTINGS,
+                    isSelected = selectedTab == MainTab.SETTINGS && !isTvGuideOpen,
                     isExpanded = isExpanded,
                     onClick = { onTabSelected(MainTab.SETTINGS) },
                     testTag = "nav_tab_settings"

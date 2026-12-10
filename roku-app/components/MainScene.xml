@@ -20,6 +20,10 @@
         <PlayerScreen
             id="playerScreen"
             visible="false" />
+
+        <GameScreen
+            id="gameScreen"
+            visible="false" />
     </children>
 
     <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />

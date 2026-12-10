@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import com.example.data.model.ContentRatingLimit
+import com.example.data.model.HostGpuDevice
 import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
+import com.example.data.model.HostTranscodeCapabilities
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
@@ -71,6 +73,22 @@ data class GameAutoSavePayload(
     val updatedAt: Long = 0L
 )
 
+data class GameSaveSlotPayload(
+    val slot: Int,
+    val stateBase64: String,
+    val updatedAt: Long = 0L
+)
+
+data class GameSavesBundlePayload(
+    val stateBase64: String = "",
+    val stateUpdatedAt: Long = 0L,
+    val sramBase64: String = "",
+    val sramUpdatedAt: Long = 0L,
+    val slots: Map<Int, GameSaveSlotPayload> = emptyMap(),
+    val syncKey: String = "",
+    val updatedAt: Long = 0L
+)
+
 data class QuickPairPayload(
     val url: String,
     val code: String,
@@ -90,7 +108,8 @@ data class HostProfilesSyncPayload(
     val serverName: String,
     val profiles: List<HostProfile>,
     val activeProfileId: String,
-    val profileSetupCompleted: Boolean
+    val profileSetupCompleted: Boolean,
+    val transcodeCapabilities: HostTranscodeCapabilities? = null
 )
 
 data class HostLibrarySyncResult(
@@ -969,8 +988,85 @@ object LootStreamHostClient {
             serverName = serverName,
             profiles = parsed,
             activeProfileId = activeId,
-            profileSetupCompleted = setupCompleted
+            profileSetupCompleted = setupCompleted,
+            transcodeCapabilities = parseTranscodeCapabilities(root, server.id)
         )
+    }
+
+    private fun parseStringArray(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i).trim()
+            if (s.isNotEmpty()) list.add(s)
+        }
+        return list
+    }
+
+    fun parseTranscodeCapabilities(root: JSONObject, serverId: String): HostTranscodeCapabilities? {
+        val tc = root.optJSONObject("transcode")
+            ?: if (root.has("ffmpegAvailable") || root.has("intelAvailable") || root.has("amdAvailable")) root else return null
+        val devicesArr = tc.optJSONArray("gpuDevices")
+        val devices = buildList {
+            if (devicesArr != null) {
+                for (i in 0 until devicesArr.length()) {
+                    val d = devicesArr.optJSONObject(i) ?: continue
+                    val name = d.optString("name").trim()
+                    val vendor = d.optString("vendor").trim()
+                    val device = d.optString("device").trim()
+                    if (name.isNotEmpty() || vendor.isNotEmpty()) {
+                        add(
+                            HostGpuDevice(
+                                vendor = vendor.ifBlank { "GPU" },
+                                device = device,
+                                name = name.ifBlank { "$vendor GPU" }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return HostTranscodeCapabilities(
+            serverId = serverId,
+            ffmpegAvailable = tc.optBoolean("ffmpegAvailable", false),
+            intelAvailable = tc.optBoolean("intelAvailable", false),
+            amdAvailable = tc.optBoolean("amdAvailable", false),
+            intelEncoders = parseStringArray(tc.optJSONArray("intelEncoders")),
+            amdEncoders = parseStringArray(tc.optJSONArray("amdEncoders")),
+            softwareEncoders = parseStringArray(tc.optJSONArray("softwareEncoders")),
+            gpuDevices = devices,
+            activeBackendLabel = tc.optString("activeBackendLabel").trim(),
+            preferredVendor = tc.optString("preferredVendor", "auto").trim().ifBlank { "auto" },
+            preferredCodec = tc.optString("preferredCodec", "h264").trim().ifBlank { "h264" },
+            defaultMaxHeight = tc.optInt("defaultMaxHeight", 1080),
+            defaultBitrate = tc.optString("defaultBitrate", "8M").trim().ifBlank { "8M" },
+            hwDecode = tc.optBoolean("hwDecode", true)
+        )
+    }
+
+    suspend fun fetchTranscodeCapabilities(
+        context: Context,
+        server: HostServerConfig,
+        refresh: Boolean = false
+    ): Result<HostTranscodeCapabilities> = withContext(Dispatchers.IO) {
+        runCatching {
+            val suffix = if (refresh) "?refresh=1" else ""
+            executeWithFallback(context, server, customReadTimeoutMs = 15_000L) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/transcode/capabilities$suffix")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        error("Unable to read host GPU capabilities (HTTP ${response.code})")
+                    }
+                    parseTranscodeCapabilities(JSONObject(raw), server.id)
+                        ?: error("Host did not report hardware transcoding metadata")
+                }
+            }
+        }.recoverCatching { throw mapHostError(it) }
     }
 
     suspend fun fetchHostProfiles(
@@ -1319,31 +1415,110 @@ object LootStreamHostClient {
     suspend fun fetchGameAutoSave(
         context: Context,
         server: HostServerConfig,
-        remoteItemId: String
+        remoteItemId: String,
+        syncKey: String = ""
     ): GameAutoSavePayload? = withContext(Dispatchers.IO) {
-        if (remoteItemId.isBlank()) return@withContext null
+        val bundle = fetchGameSavesBundle(context, server, remoteItemId, syncKey) ?: return@withContext null
+        if (bundle.stateBase64.isEmpty() && bundle.sramBase64.isEmpty()) return@withContext null
+        GameAutoSavePayload(
+            stateBase64 = bundle.stateBase64,
+            sramBase64 = bundle.sramBase64,
+            updatedAt = maxOf(bundle.stateUpdatedAt, bundle.sramUpdatedAt, bundle.updatedAt)
+        )
+    }
+
+    suspend fun fetchGameSavesBundle(
+        context: Context,
+        server: HostServerConfig,
+        remoteItemId: String,
+        syncKey: String = ""
+    ): GameSavesBundlePayload? = withContext(Dispatchers.IO) {
+        val lookupId = remoteItemId.ifBlank { syncKey }.trim()
+        if (lookupId.isBlank()) return@withContext null
         runCatching {
-            val encodedId = Uri.encode(remoteItemId)
+            val encodedId = Uri.encode(lookupId)
+            val syncQuery = if (syncKey.isNotBlank()) "?syncKey=${Uri.encode(syncKey)}" else ""
             executeWithFallback(context, server, customReadTimeoutMs = 15_000L) { baseUrl, client ->
-                val req = Request.Builder()
-                    .url("$baseUrl/api/games/$encodedId/autosave")
+                val savesReq = Request.Builder()
+                    .url("$baseUrl/api/games/$encodedId/saves$syncQuery")
                     .withHostAuth(server)
                     .get()
                     .build()
-                client.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@use null
-                    val raw = res.body?.string().orEmpty()
-                    if (raw.isBlank()) return@use null
-                    val json = JSONObject(raw)
-                    if (!json.optBoolean("exists", false)) return@use null
-                    val stateB64 = json.optString("stateBase64", "").trim()
-                    val sramB64 = json.optString("sramBase64", "").trim()
-                    if (stateB64.isEmpty() && sramB64.isEmpty()) return@use null
-                    GameAutoSavePayload(
-                        stateBase64 = stateB64,
-                        sramBase64 = sramB64,
-                        updatedAt = json.optLong("updatedAt", 0L)
-                    )
+                var fallbackToLegacy = false
+                val primaryResult: GameSavesBundlePayload? = client.newCall(savesReq).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val raw = res.body?.string().orEmpty()
+                        if (raw.isNotBlank()) {
+                            val json = JSONObject(raw)
+                            if (json.optBoolean("exists", false)) {
+                                val topUpdatedAt = json.optLong("updatedAt", 0L)
+                                val stateB64 = json.optString("stateBase64", "").trim()
+                                val stateUpdatedAt = json.optLong("stateUpdatedAt", if (stateB64.isNotEmpty()) topUpdatedAt else 0L)
+                                val sramB64 = json.optString("sramBase64", "").trim()
+                                val sramUpdatedAt = json.optLong("sramUpdatedAt", if (sramB64.isNotEmpty()) topUpdatedAt else 0L)
+                                val slotsJson = json.optJSONObject("slots")
+                                val parsedSlots = mutableMapOf<Int, GameSaveSlotPayload>()
+                                if (slotsJson != null) {
+                                    for (slot in 0..3) {
+                                        val slotObj = slotsJson.optJSONObject(slot.toString()) ?: continue
+                                        val sb64 = slotObj.optString("stateBase64", "").trim()
+                                        if (sb64.isNotEmpty()) {
+                                            parsedSlots[slot] = GameSaveSlotPayload(
+                                                slot = slot,
+                                                stateBase64 = sb64,
+                                                updatedAt = slotObj.optLong("updatedAt", topUpdatedAt)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (stateB64.isNotEmpty() || sramB64.isNotEmpty() || parsedSlots.isNotEmpty()) {
+                                    return@use GameSavesBundlePayload(
+                                        stateBase64 = stateB64,
+                                        stateUpdatedAt = stateUpdatedAt,
+                                        sramBase64 = sramB64,
+                                        sramUpdatedAt = sramUpdatedAt,
+                                        slots = parsedSlots,
+                                        syncKey = json.optString("syncKey", syncKey),
+                                        updatedAt = topUpdatedAt
+                                    )
+                                }
+                            }
+                        }
+                        null
+                    } else {
+                        if (res.code == 404) fallbackToLegacy = true
+                        null
+                    }
+                }
+
+                if (!fallbackToLegacy) {
+                    primaryResult
+                } else {
+                    // Fallback for older host builds exposing only /autosave
+                    val req = Request.Builder()
+                        .url("$baseUrl/api/games/$encodedId/autosave$syncQuery")
+                        .withHostAuth(server)
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use null
+                        val raw = res.body?.string().orEmpty()
+                        if (raw.isBlank()) return@use null
+                        val json = JSONObject(raw)
+                        if (!json.optBoolean("exists", false)) return@use null
+                        val stateB64 = json.optString("stateBase64", "").trim()
+                        val sramB64 = json.optString("sramBase64", "").trim()
+                        if (stateB64.isEmpty() && sramB64.isEmpty()) return@use null
+                        val updatedAt = json.optLong("updatedAt", 0L)
+                        GameSavesBundlePayload(
+                            stateBase64 = stateB64,
+                            stateUpdatedAt = if (stateB64.isNotEmpty()) updatedAt else 0L,
+                            sramBase64 = sramB64,
+                            sramUpdatedAt = if (sramB64.isNotEmpty()) updatedAt else 0L,
+                            syncKey = json.optString("syncKey", syncKey),
+                            updatedAt = updatedAt
+                        )
+                    }
                 }
             }
         }.getOrNull()
@@ -1357,28 +1532,78 @@ object LootStreamHostClient {
         system: String,
         coreId: String,
         stateBytes: ByteArray?,
-        sramBytes: ByteArray?
+        sramBytes: ByteArray?,
+        syncKey: String = "",
+        updatedAt: Long = System.currentTimeMillis()
+    ): Boolean = uploadGameSavesBundle(
+        context = context,
+        server = server,
+        remoteItemId = remoteItemId,
+        syncKey = syncKey,
+        title = title,
+        system = system,
+        coreId = coreId,
+        stateBytes = stateBytes,
+        stateUpdatedAt = updatedAt,
+        sramBytes = sramBytes,
+        sramUpdatedAt = updatedAt,
+        slots = emptyMap()
+    )
+
+    suspend fun uploadGameSavesBundle(
+        context: Context,
+        server: HostServerConfig,
+        remoteItemId: String,
+        syncKey: String,
+        title: String,
+        system: String,
+        coreId: String,
+        stateBytes: ByteArray? = null,
+        stateUpdatedAt: Long = System.currentTimeMillis(),
+        sramBytes: ByteArray? = null,
+        sramUpdatedAt: Long = System.currentTimeMillis(),
+        slots: Map<Int, Pair<ByteArray, Long>> = emptyMap()
     ): Boolean = withContext(Dispatchers.IO) {
-        if (remoteItemId.isBlank()) return@withContext false
+        val lookupId = remoteItemId.ifBlank { syncKey }.trim()
+        if (lookupId.isBlank()) return@withContext false
         val stateB64 = if (stateBytes != null && stateBytes.isNotEmpty()) {
             Base64.encodeToString(stateBytes, Base64.NO_WRAP)
-        } else {
-            ""
-        }
+        } else ""
         val sramB64 = if (sramBytes != null && sramBytes.isNotEmpty()) {
             Base64.encodeToString(sramBytes, Base64.NO_WRAP)
-        } else {
-            ""
-        }
-        if (stateB64.isEmpty() && sramB64.isEmpty()) return@withContext false
+        } else ""
+        val validSlots = slots.filterValues { it.first.isNotEmpty() }
+        if (stateB64.isEmpty() && sramB64.isEmpty() && validSlots.isEmpty()) return@withContext false
+
         runCatching {
-            val encodedId = Uri.encode(remoteItemId)
+            val encodedId = Uri.encode(lookupId)
+            val slotsJson = JSONObject()
+            validSlots.forEach { (slot, pair) ->
+                slotsJson.put(
+                    slot.toString(),
+                    JSONObject().apply {
+                        put("stateBase64", Base64.encodeToString(pair.first, Base64.NO_WRAP))
+                        put("updatedAt", pair.second)
+                    }
+                )
+            }
             val payload = JSONObject().apply {
                 put("title", title)
                 put("system", system)
                 put("coreId", coreId)
-                put("stateBase64", stateB64)
-                put("sramBase64", sramB64)
+                put("syncKey", syncKey)
+                put("updatedAt", maxOf(stateUpdatedAt, sramUpdatedAt, validSlots.values.maxOfOrNull { it.second } ?: 0L))
+                if (stateB64.isNotEmpty()) {
+                    put("stateBase64", stateB64)
+                    put("stateUpdatedAt", stateUpdatedAt)
+                }
+                if (sramB64.isNotEmpty()) {
+                    put("sramBase64", sramB64)
+                    put("sramUpdatedAt", sramUpdatedAt)
+                }
+                if (validSlots.isNotEmpty()) {
+                    put("slots", slotsJson)
+                }
             }
             executeWithFallback(
                 context = context,
@@ -1387,12 +1612,38 @@ object LootStreamHostClient {
                 customWriteTimeoutMs = 15_000L
             ) { baseUrl, client ->
                 val req = Request.Builder()
-                    .url("$baseUrl/api/games/$encodedId/autosave")
+                    .url("$baseUrl/api/games/$encodedId/saves")
                     .withHostAuth(server)
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
-                client.newCall(req).execute().use { res ->
-                    res.isSuccessful
+                var fallbackToLegacy = false
+                val primaryOk = client.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        true
+                    } else {
+                        if (res.code == 404) fallbackToLegacy = true
+                        false
+                    }
+                }
+                if (!fallbackToLegacy) {
+                    primaryOk
+                } else if (stateB64.isEmpty() && sramB64.isEmpty()) {
+                    false
+                } else {
+                    val legacyPayload = JSONObject().apply {
+                        put("title", title)
+                        put("system", system)
+                        put("coreId", coreId)
+                        put("syncKey", syncKey)
+                        put("stateBase64", stateB64)
+                        put("sramBase64", sramB64)
+                    }
+                    val legacyReq = Request.Builder()
+                        .url("$baseUrl/api/games/$encodedId/autosave")
+                        .withHostAuth(server)
+                        .post(legacyPayload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                        .build()
+                    client.newCall(legacyReq).execute().use { res -> res.isSuccessful }
                 }
             }
         }.getOrDefault(false)

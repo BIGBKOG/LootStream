@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.HostServerConfig
+import com.example.data.model.HostTranscodeCapabilities
 import com.example.data.remote.DiscoveredHost
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.NeonCyan
@@ -115,6 +116,7 @@ private fun openTailscaleOrPlayStore(context: Context) {
 fun HostServerDialog(
     servers: List<HostServerConfig>,
     serverOnlineStatus: Map<String, Boolean> = emptyMap(),
+    hostTranscodeCapabilities: Map<String, HostTranscodeCapabilities> = emptyMap(),
     discoveredHosts: List<DiscoveredHost>,
     isDiscoveringHosts: Boolean,
     isSyncing: Boolean,
@@ -743,6 +745,17 @@ fun HostServerDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val gpuCaps = hostTranscodeCapabilities[srv.id]
+                                        if (gpuCaps != null) {
+                                            Text(
+                                                text = "Hardware GPU • ${gpuCaps.summaryBadge}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (gpuCaps.hasAnyHardwareGpu) NeonGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         if (srv.remoteUrl.isNotBlank() && srv.remoteUrl != srv.serverUrl) {
                                             Text(
                                                 text = "Tailscale • ${srv.remoteUrl}",

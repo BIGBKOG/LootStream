@@ -4,6 +4,7 @@ import android.util.Base64
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,6 +34,8 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.TouchApp
@@ -56,11 +61,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,9 +77,12 @@ import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.remote.LootStreamHostClient
 import com.example.preferences.AppPreferences
+import com.example.ui.density.detectIsTelevisionDevice
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
@@ -121,10 +133,20 @@ fun GameEmulatorOverlay(
     var isRewindActive by remember(item.id) { mutableStateOf(false) }
     var showRetroArchMenu by remember { mutableStateOf(false) }
 
-    // Controller / Input state
+    // Controller / Input & TV Phone QR Pad state
+    val isTelevisionDevice = remember(context) { detectIsTelevisionDevice(context) }
     var showControlsDialog by remember { mutableStateOf(false) }
     var capturingButton by remember { mutableStateOf<EmuButton?>(null) }
-    var showTouchControls by remember { mutableStateOf(preferences.emulatorShowTouchControls) }
+    var showTouchControls by remember(item.id, isTelevisionDevice) {
+        mutableStateOf(if (isTelevisionDevice) false else preferences.emulatorShowTouchControls)
+    }
+    var showPhoneQrCard by remember(item.id, isTelevisionDevice) {
+        mutableStateOf(isTelevisionDevice)
+    }
+    var qrControllerUrl by remember(item.id) { mutableStateOf("") }
+    var qrImageBitmap by remember(item.id) { mutableStateOf<ImageBitmap?>(null) }
+    var connectedPhoneCount by remember(item.id) { mutableIntStateOf(0) }
+    var saveSyncStatusNote by remember(item.id) { mutableStateOf("") }
     var hapticsEnabled by remember { mutableStateOf(preferences.emulatorHapticsEnabled) }
     var swapNintendoAB by remember { mutableStateOf(preferences.emulatorSwapNintendoAB) }
     var touchOpacity by remember { mutableFloatStateOf(preferences.emulatorTouchOpacity) }
@@ -146,30 +168,40 @@ fun GameEmulatorOverlay(
         loadError = null
         isCoreReady = false
         initialAutoSaveStateBase64 = ""
+        saveSyncStatusNote = ""
         val res = RomStreamLoader.loadRomForPlay(context, item, server)
         res.onSuccess { rom ->
             val remoteId = item.remoteItemId ?: item.id
-            val hostAuto = if (server != null) {
-                withTimeoutOrNull(2200L) {
-                    LootStreamHostClient.fetchGameAutoSave(context, server, remoteId)
-                }
-            } else null
+            val reconciled = withTimeoutOrNull(3200L) {
+                GameSaveSyncManager.reconcileGameSaves(
+                    context = context,
+                    server = server,
+                    localItemId = item.id,
+                    remoteItemId = remoteId,
+                    system = rom.system,
+                    title = item.title,
+                    coreId = resolvedCoreIdHint(rom.system, engineMode, preferences)
+                )
+            } ?: ReconciledGameSaves(
+                autoStateBase64 = EmulatorSaveStore.loadAutoSaveStateBytes(context, item.id, rom.system)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+                    .orEmpty(),
+                sramBase64 = EmulatorSaveStore.loadSramBytes(context, item.id, rom.system)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+                    .orEmpty()
+            )
 
             occupiedSlots = EmulatorSaveStore.getOccupiedSlots(context, item.id, rom.system)
-            val localSram = EmulatorSaveStore.loadSramBytes(context, item.id, rom.system)
-            val sramB64 = when {
-                !hostAuto?.sramBase64.isNullOrBlank() -> hostAuto!!.sramBase64
-                localSram != null && localSram.isNotEmpty() -> Base64.encodeToString(localSram, Base64.NO_WRAP)
-                else -> ""
-            }
-            hasSramFile = sramB64.isNotEmpty()
-            initialSramBase64 = sramB64
-
-            val localAutoState = EmulatorSaveStore.loadAutoSaveStateBytes(context, item.id, rom.system)
-            initialAutoSaveStateBase64 = when {
-                !hostAuto?.stateBase64.isNullOrBlank() -> hostAuto!!.stateBase64
-                localAutoState != null && localAutoState.isNotEmpty() -> Base64.encodeToString(localAutoState, Base64.NO_WRAP)
-                else -> ""
+            hasSramFile = reconciled.sramBase64.isNotEmpty()
+            initialSramBase64 = reconciled.sramBase64
+            initialAutoSaveStateBase64 = reconciled.autoStateBase64
+            saveSyncStatusNote = when {
+                reconciled.downloadedCount > 0 -> "Synced latest save from cloud"
+                reconciled.uploadedCount > 0 -> "Uploaded newer local save"
+                server != null -> "Save sync ready"
+                else -> "Local device saves"
             }
             loadedRom = rom
         }.onFailure { err ->
@@ -242,6 +274,65 @@ fun GameEmulatorOverlay(
     }
 
     val isRetroArch = engineMode == EmulationEngineMode.RETROARCH
+    val gameSyncKey = remember(item.title, effectiveSystem) {
+        EmulatorSaveStore.computeGameSyncKey(item.title, effectiveSystem)
+    }
+
+    // Start LAN Phone QR Controller Bridge whenever playing in TV mode or Phone QR card is open
+    val shouldRunPhoneBridge = activeRom != null && (isTelevisionDevice || showPhoneQrCard)
+    val bridgeServer = remember(item.id, activeRom?.system?.id, shouldRunPhoneBridge) {
+        if (!shouldRunPhoneBridge) null
+        else RemoteGamepadBridgeServer(
+            gameTitle = item.title,
+            system = activeRom!!.system,
+            onButtonState = { retroId, pressed ->
+                val wv = webViewRef ?: return@RemoteGamepadBridgeServer
+                val valInt = if (pressed) 1 else 0
+                wv.post {
+                    wv.evaluateJavascript("window.__lsSim && window.__lsSim($retroId, $valInt);", null)
+                }
+            },
+            onRemoteAction = { action ->
+                if (action == "save") {
+                    webViewRef?.post {
+                        webViewRef?.evaluateJavascript("window.__lsCaptureAutoSave && window.__lsCaptureAutoSave(false);", null)
+                    }
+                    toastBanner = "Phone requested Save Sync..."
+                }
+            }
+        )
+    }
+
+    DisposableEffect(bridgeServer) {
+        if (bridgeServer == null) {
+            qrControllerUrl = ""
+            qrImageBitmap = null
+            connectedPhoneCount = 0
+            onDispose {}
+        } else {
+            val job = coroutineScope.launch {
+                val url = withContext(Dispatchers.IO) {
+                    runCatching { bridgeServer.start() }.getOrDefault("")
+                }
+                qrControllerUrl = url
+                if (url.isNotBlank()) {
+                    qrImageBitmap = withContext(Dispatchers.IO) {
+                        QrCodeGenerator.generateQrImageBitmap(url, 340)
+                    }
+                }
+            }
+            val countJob = coroutineScope.launch {
+                bridgeServer.connectedClientsCount.collect { cnt ->
+                    connectedPhoneCount = cnt
+                }
+            }
+            onDispose {
+                job.cancel()
+                countJob.cancel()
+                bridgeServer.stop()
+            }
+        }
+    }
 
     fun triggerExitWithAutoSave() {
         if (isAutoSavingOnExit) return
@@ -262,24 +353,31 @@ fun GameEmulatorOverlay(
             pendingExitDeferred = null
             if (captured != null) {
                 val (stateBytes, sramBytes) = captured
+                val nowTs = System.currentTimeMillis()
                 if (stateBytes != null && stateBytes.isNotEmpty()) {
-                    EmulatorSaveStore.saveAutoSaveStateBytes(context, item.id, rom.system, stateBytes)
+                    EmulatorSaveStore.saveAutoSaveStateBytes(context, item.id, rom.system, stateBytes, nowTs)
                 }
                 if (sramBytes != null && sramBytes.isNotEmpty()) {
-                    EmulatorSaveStore.saveSramBytes(context, item.id, rom.system, sramBytes)
+                    EmulatorSaveStore.saveSramBytes(context, item.id, rom.system, sramBytes, nowTs)
                 }
                 if (server != null && ((stateBytes != null && stateBytes.isNotEmpty()) || (sramBytes != null && sramBytes.isNotEmpty()))) {
                     withTimeoutOrNull(3000L) {
-                        LootStreamHostClient.uploadGameAutoSave(
+                        val uploaded = LootStreamHostClient.uploadGameSavesBundle(
                             context = context,
                             server = server,
                             remoteItemId = item.remoteItemId ?: item.id,
+                            syncKey = gameSyncKey,
                             title = item.title,
                             system = rom.system.id,
                             coreId = resolvedCore.id,
                             stateBytes = stateBytes,
-                            sramBytes = sramBytes
+                            stateUpdatedAt = nowTs,
+                            sramBytes = sramBytes,
+                            sramUpdatedAt = nowTs
                         )
+                        if (uploaded) {
+                            EmulatorSaveStore.markSyncedToHost(context, item.id, rom.system, nowTs)
+                        }
                     }
                 }
             }
@@ -307,7 +405,10 @@ fun GameEmulatorOverlay(
                 activeCore = resolvedCore,
                 isRetroArch = isRetroArch,
                 connectedControllers = connectedControllers,
+                connectedPhoneCount = connectedPhoneCount,
+                saveSyncStatusNote = saveSyncStatusNote,
                 showTouchControls = showTouchControls,
+                showPhoneQrCard = showPhoneQrCard,
                 isMuted = isMuted,
                 isCoreReady = isCoreReady,
                 hasSaveFile = occupiedSlots.contains(activeSlot),
@@ -317,8 +418,11 @@ fun GameEmulatorOverlay(
                 onToggleTouch = {
                     val next = !showTouchControls
                     showTouchControls = next
-                    preferences.emulatorShowTouchControls = next
+                    if (!isTelevisionDevice) {
+                        preferences.emulatorShowTouchControls = next
+                    }
                 },
+                onTogglePhoneQr = { showPhoneQrCard = !showPhoneQrCard },
                 onOpenControls = { showControlsDialog = true },
                 onOpenRetroArchMenu = { showRetroArchMenu = true },
                 onToggleFastForward = {
@@ -426,18 +530,60 @@ fun GameEmulatorOverlay(
                                     onCoreReady = { resumedAutoSave ->
                                         isCoreReady = true
                                         if (resumedAutoSave) {
-                                            toastBanner = "Resumed auto-save from host cache"
+                                            toastBanner = saveSyncStatusNote.ifBlank { "Resumed synced save" }
                                         }
                                     },
                                     onBootError = { msg -> toastBanner = msg },
                                     onSaveStateReceived = { slot, bytes ->
-                                        val ok = EmulatorSaveStore.saveStateBytes(context, item.id, activeRom.system, bytes, slot)
-                                        if (ok) occupiedSlots = EmulatorSaveStore.getOccupiedSlots(context, item.id, activeRom.system)
-                                        toastBanner = if (ok) "Saved to Slot ${slot + 1}" else "Save failed"
+                                        val nowTs = System.currentTimeMillis()
+                                        val ok = EmulatorSaveStore.saveStateBytes(context, item.id, activeRom.system, bytes, slot, nowTs)
+                                        if (ok) {
+                                            occupiedSlots = EmulatorSaveStore.getOccupiedSlots(context, item.id, activeRom.system)
+                                            if (server != null) {
+                                                coroutineScope.launch {
+                                                    val synced = LootStreamHostClient.uploadGameSavesBundle(
+                                                        context = context,
+                                                        server = server,
+                                                        remoteItemId = item.remoteItemId ?: item.id,
+                                                        syncKey = gameSyncKey,
+                                                        title = item.title,
+                                                        system = activeRom.system.id,
+                                                        coreId = resolvedCore.id,
+                                                        slots = mapOf(slot to (bytes to nowTs))
+                                                    )
+                                                    if (synced) {
+                                                        EmulatorSaveStore.markSyncedToHost(context, item.id, activeRom.system, nowTs)
+                                                        saveSyncStatusNote = "Slot ${slot + 1} synced"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        toastBanner = if (ok) {
+                                            if (server != null) "Saved & synced Slot ${slot + 1}" else "Saved to Slot ${slot + 1}"
+                                        } else "Save failed"
                                     },
                                     onSramReceived = { bytes ->
-                                        if (EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, bytes)) {
+                                        val nowTs = System.currentTimeMillis()
+                                        if (EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, bytes, nowTs)) {
                                             hasSramFile = true
+                                            if (server != null) {
+                                                coroutineScope.launch {
+                                                    val synced = LootStreamHostClient.uploadGameSavesBundle(
+                                                        context = context,
+                                                        server = server,
+                                                        remoteItemId = item.remoteItemId ?: item.id,
+                                                        syncKey = gameSyncKey,
+                                                        title = item.title,
+                                                        system = activeRom.system.id,
+                                                        coreId = resolvedCore.id,
+                                                        sramBytes = bytes,
+                                                        sramUpdatedAt = nowTs
+                                                    )
+                                                    if (synced) {
+                                                        EmulatorSaveStore.markSyncedToHost(context, item.id, activeRom.system, nowTs)
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                     onAutoSaveCaptured = { isExit, stateBytes, sramBytes ->
@@ -445,23 +591,31 @@ fun GameEmulatorOverlay(
                                             pendingExitDeferred?.complete(stateBytes to sramBytes)
                                         } else {
                                             coroutineScope.launch {
+                                                val nowTs = System.currentTimeMillis()
                                                 if (stateBytes != null && stateBytes.isNotEmpty()) {
-                                                    EmulatorSaveStore.saveAutoSaveStateBytes(context, item.id, activeRom.system, stateBytes)
+                                                    EmulatorSaveStore.saveAutoSaveStateBytes(context, item.id, activeRom.system, stateBytes, nowTs)
                                                 }
                                                 if (sramBytes != null && sramBytes.isNotEmpty()) {
-                                                    EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, sramBytes)
+                                                    EmulatorSaveStore.saveSramBytes(context, item.id, activeRom.system, sramBytes, nowTs)
                                                 }
                                                 if (server != null && ((stateBytes != null && stateBytes.isNotEmpty()) || (sramBytes != null && sramBytes.isNotEmpty()))) {
-                                                    LootStreamHostClient.uploadGameAutoSave(
+                                                    val synced = LootStreamHostClient.uploadGameSavesBundle(
                                                         context = context,
                                                         server = server,
                                                         remoteItemId = item.remoteItemId ?: item.id,
+                                                        syncKey = gameSyncKey,
                                                         title = item.title,
                                                         system = activeRom.system.id,
                                                         coreId = resolvedCore.id,
                                                         stateBytes = stateBytes,
-                                                        sramBytes = sramBytes
+                                                        stateUpdatedAt = nowTs,
+                                                        sramBytes = sramBytes,
+                                                        sramUpdatedAt = nowTs
                                                     )
+                                                    if (synced) {
+                                                        EmulatorSaveStore.markSyncedToHost(context, item.id, activeRom.system, nowTs)
+                                                        saveSyncStatusNote = "Cloud auto-saved"
+                                                    }
                                                 }
                                             }
                                         }
@@ -476,7 +630,37 @@ fun GameEmulatorOverlay(
 
                     if (isLandscape) {
                         Box(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
-                            canvasContent()
+                            if (showPhoneQrCard) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    ) {
+                                        canvasContent()
+                                    }
+                                    PhoneControllerQrPanel(
+                                        system = activeRom.system,
+                                        qrBitmap = qrImageBitmap,
+                                        controllerUrl = qrControllerUrl,
+                                        connectedPhoneCount = connectedPhoneCount,
+                                        saveSyncStatusNote = saveSyncStatusNote,
+                                        onHide = { showPhoneQrCard = false },
+                                        modifier = Modifier
+                                            .width(268.dp)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            } else {
+                                canvasContent()
+                            }
                             if (showTouchControls) {
                                 VirtualGamepadDeck(
                                     system = activeRom.system,
@@ -749,13 +933,187 @@ private fun BootingOverlay(core: LibretroCore) {
 }
 
 @Composable
+private fun PhoneControllerQrPanel(
+    system: RomSystem,
+    qrBitmap: ImageBitmap?,
+    controllerUrl: String,
+    connectedPhoneCount: Int,
+    saveSyncStatusNote: String,
+    onHide: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xEC0F172A),
+        border = BorderStroke(
+            width = 1.5.dp,
+            color = if (connectedPhoneCount > 0) Color(0x8800FF87) else Color(0x8800E5FF)
+        ),
+        modifier = modifier.testTag("phone_controller_qr_panel")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhoneAndroid,
+                        contentDescription = null,
+                        tint = Color(0xFF00E5FF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "PHONE CONTROLLER",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF00E5FF),
+                        letterSpacing = 0.8.sp
+                    )
+                }
+                Text(
+                    text = "Scan QR to play ${system.label} on your phone while watching on TV",
+                    fontSize = 11.sp,
+                    color = Color(0xFFCBD5E1),
+                    textAlign = TextAlign.Center,
+                    lineHeight = 15.sp
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(vertical = 6.dp)
+                    .sizeIn(maxWidth = 168.dp, maxHeight = 168.dp)
+                    .aspectRatio(1f)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                    if (qrBitmap != null) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "Scan QR code to open phone controller",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = Color(0xFF0F172A),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (connectedPhoneCount > 0) Color(0x2200FF87) else Color(0x22F59E0B),
+                    border = BorderStroke(
+                        1.dp,
+                        if (connectedPhoneCount > 0) Color(0x8800FF87) else Color(0x88F59E0B)
+                    )
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (connectedPhoneCount > 0) Color(0xFF00FF87) else Color(0xFFF59E0B))
+                        )
+                        Text(
+                            text = if (connectedPhoneCount > 0) {
+                                "$connectedPhoneCount Phone Connected"
+                            } else {
+                                "Waiting for phone scan..."
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (connectedPhoneCount > 0) Color(0xFF00FF87) else Color(0xFFFBBF24)
+                        )
+                    }
+                }
+
+                if (controllerUrl.isNotBlank()) {
+                    Text(
+                        text = controllerUrl.substringBefore("&"),
+                        fontSize = 10.sp,
+                        color = Color(0xFF94A3B8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (saveSyncStatusNote.isNotBlank()) {
+                    Text(
+                        text = saveSyncStatusNote,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF38BDF8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Button(
+                    onClick = onHide,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                    modifier = Modifier.fillMaxWidth().testTag("hide_phone_qr_button")
+                ) {
+                    Text(
+                        text = if (connectedPhoneCount > 0) "Minimize QR (Expand Game)" else "Hide QR Panel",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun resolvedCoreIdHint(
+    system: RomSystem,
+    engineMode: EmulationEngineMode,
+    preferences: AppPreferences
+): String {
+    return if (engineMode == EmulationEngineMode.BASIC) {
+        if (system == RomSystem.SNES) LibretroCore.SNES9X.id else LibretroCore.FCEUMM.id
+    } else {
+        if (system == RomSystem.SNES) preferences.emulatorSnesCore else preferences.emulatorNesCore
+    }
+}
+
+@Composable
 private fun EmulatorTopHudBar(
     title: String,
     system: RomSystem,
     activeCore: LibretroCore,
     isRetroArch: Boolean,
     connectedControllers: List<String>,
+    connectedPhoneCount: Int,
+    saveSyncStatusNote: String,
     showTouchControls: Boolean,
+    showPhoneQrCard: Boolean,
     isMuted: Boolean,
     isCoreReady: Boolean,
     hasSaveFile: Boolean,
@@ -763,6 +1121,7 @@ private fun EmulatorTopHudBar(
     isRewindActive: Boolean,
     onBack: () -> Unit,
     onToggleTouch: () -> Unit,
+    onTogglePhoneQr: () -> Unit,
     onOpenControls: () -> Unit,
     onOpenRetroArchMenu: () -> Unit,
     onToggleFastForward: () -> Unit,
@@ -810,10 +1169,12 @@ private fun EmulatorTopHudBar(
             Text(
                 text = buildString {
                     append(if (isRetroArch) activeCore.shortName else "Basic (${activeCore.shortName})")
-                    if (connectedControllers.isNotEmpty()) append(" • ${connectedControllers.first()}")
+                    if (connectedPhoneCount > 0) append(" • Phone Pad Connected")
+                    else if (connectedControllers.isNotEmpty()) append(" • ${connectedControllers.first()}")
+                    else if (saveSyncStatusNote.isNotBlank()) append(" • $saveSyncStatusNote")
                 },
                 fontSize = 10.sp,
-                color = if (isRetroArch) Color(0xFF00E5FF) else Color(0xFF94A3B8),
+                color = if (connectedPhoneCount > 0) Color(0xFF00FF87) else if (isRetroArch) Color(0xFF00E5FF) else Color(0xFF94A3B8),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -844,6 +1205,15 @@ private fun EmulatorTopHudBar(
                     modifier = Modifier.size(19.dp)
                 )
             }
+        }
+
+        IconButton(onClick = onTogglePhoneQr, modifier = Modifier.testTag("emu_qr_controller_button")) {
+            Icon(
+                Icons.Default.QrCode2,
+                contentDescription = "Phone QR Controller",
+                tint = if (connectedPhoneCount > 0) Color(0xFF00FF87) else if (showPhoneQrCard) Color(0xFF00E5FF) else Color(0xFF94A3B8),
+                modifier = Modifier.size(19.dp)
+            )
         }
 
         IconButton(onClick = onToggleTouch, modifier = Modifier.testTag("emu_toggle_touch")) {

@@ -39,6 +39,8 @@ sub OnContentSet()
     if data.mediaType <> invalid and data.mediaType <> "" then
         if data.mediaType = "AUDIO" then
             metaParts.Push("MUSIC")
+        else if data.mediaType = "GAME" then
+            metaParts.Push("GAME")
         else if data.mediaType = "EPISODE" then
             metaParts.Push("EPISODE")
         else if data.mediaType = "SERIES" then

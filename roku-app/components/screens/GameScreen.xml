@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="GameScreen" extends="Group">
+    <interface>
+        <field id="hostUrl" type="string" value="" />
+        <field id="token" type="string" value="" />
+        <field id="gameItem" type="assocarray" onChange="OnGameItemSet" />
+        <field id="gameClosed" type="boolean" alwaysNotify="true" />
+        <function name="StopAndClose" />
+    </interface>
+
+    <children>
+        <!-- Fullscreen Arcade Canvas Backdrop -->
+        <Rectangle width="1920" height="1080" color="0x070B16FF" />
+
+        <!-- Top Arcade HUD Header -->
+        <Rectangle width="1920" height="92" color="0x0B1328F5" />
+        <Rectangle width="1920" height="2" translation="[0, 90]" color="0x2D4473FF" />
+
+        <Rectangle id="sysBadgeBg" width="96" height="40" translation="[60, 26]" color="0xDC2626FF" />
+        <Label id="sysBadgeLabel" text="NES" width="96" height="40" translation="[60, 26]" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xFFFFFFFF" />
+
+        <Label id="gameTitleLabel" text="Loading Game..." translation="[176, 16]" width="760" height="36" vertAlign="center" font="font:MediumBoldSystemFont" color="0xF8FAFCFF" />
+        <Label id="engineStatusLabel" text="Connecting to LootStream Host..." translation="[176, 52]" width="760" height="28" vertAlign="center" font="font:SmallestSystemFont" color="0x38BDF8FF" />
+
+        <!-- HUD Action Buttons (x=1030..1860) -->
+        <Group id="btnToggleQr" translation="[1030, 22]" focusable="true">
+            <Rectangle id="btnToggleQrFocus" width="234" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnToggleQrBg" width="230" height="48" color="0x14203CFF" />
+            <Label id="btnToggleQrLbl" text="Hide Phone QR" width="230" height="48" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0x00E5FFFF" />
+        </Group>
+
+        <Group id="btnSaveNow" translation="[1280, 22]" focusable="true">
+            <Rectangle id="btnSaveNowFocus" width="264" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnSaveNowBg" width="260" height="48" color="0x14203CFF" />
+            <Label id="btnSaveNowLbl" text="Save &amp; Sync Now" width="260" height="48" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0x00FF87FF" />
+        </Group>
+
+        <Group id="btnExitGame" translation="[1560, 22]" focusable="true">
+            <Rectangle id="btnExitGameFocus" width="304" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnExitGameBg" width="300" height="48" color="0x3B1224FF" />
+            <Label id="btnExitGameLbl" text="Exit &amp; Auto-Save" width="300" height="48" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xFCA5A5FF" />
+        </Group>
+
+        <!-- Double-Buffered 4:3 TV Game Viewport -->
+        <Group id="stageGroup" translation="[60, 118]">
+            <Rectangle id="stageBorder" width="1200" height="900" color="0x111D38FF" />
+            <Rectangle id="stageInner" width="1192" height="892" translation="[4, 4]" color="0x000000FF" />
+            <Poster id="framePosterA" width="1192" height="892" translation="[4, 4]" loadDisplayMode="scaleToFit" visible="false" />
+            <Poster id="framePosterB" width="1192" height="892" translation="[4, 4]" loadDisplayMode="scaleToFit" visible="false" />
+            <Label id="stageLoadingLabel" text="Starting TV Game Session..." translation="[40, 410]" width="1112" height="80" horizAlign="center" vertAlign="center" wrap="true" font="font:MediumBoldSystemFont" color="0x94A3B8FF" visible="true" />
+        </Group>
+
+        <!-- Right Side Phone Controller QR Panel -->
+        <Group id="qrPanel" translation="[1300, 118]" visible="true">
+            <Rectangle width="560" height="900" color="0x0F172AF5" />
+            <Rectangle width="560" height="4" color="0x00E5FFFF" />
+
+            <Label text="PHONE GAMEPAD" translation="[36, 34]" width="488" height="42" horizAlign="center" font="font:MediumBoldSystemFont" color="0x00E5FFFF" />
+            <Label text="Scan this QR code with your phone camera to open the touch controller while the game plays on TV." translation="[36, 86]" width="488" height="84" wrap="true" horizAlign="center" font="font:SmallSystemFont" color="0xCBD5E1FF" />
+
+            <!-- High-contrast White QR Card -->
+            <Rectangle width="348" height="348" translation="[106, 194]" color="0xFFFFFFFF" />
+            <Poster id="qrPoster" width="316" height="316" translation="[122, 210]" loadDisplayMode="scaleToFit" />
+
+            <Rectangle id="phoneStatusBg" width="488" height="52" translation="[36, 582]" color="0x1E293BFF" />
+            <Label id="phoneStatusLabel" text="Waiting for phone QR scan..." translation="[44, 584]" width="472" height="48" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xFBBF24FF" />
+
+            <Label text="Or open on phone browser:" translation="[36, 658]" width="488" height="30" horizAlign="center" font="font:SmallestSystemFont" color="0x94A3B8FF" />
+            <Label id="gamepadUrlLabel" text="" translation="[28, 692]" width="504" height="56" wrap="true" horizAlign="center" font="font:SmallestBoldSystemFont" color="0xE2E8F0FF" />
+
+            <Rectangle width="488" height="2" translation="[36, 768]" color="0x1E293BFF" />
+            <Label id="syncStatusLabel" text="Save states &amp; SRAM sync automatically between Phone, TV &amp; PC." translation="[36, 788]" width="488" height="84" wrap="true" horizAlign="center" font="font:SmallestSystemFont" color="0x38BDF8FF" />
+        </Group>
+
+        <Timer id="frameTimer" repeat="true" duration="0.065" />
+        <Timer id="statusTimer" repeat="true" duration="2.5" />
+    </children>
+
+    <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/screens/GameScreen.brs" />
+</component>

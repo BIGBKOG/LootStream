@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -160,13 +159,6 @@ internal fun HomeTopBarChrome(
                     )
                 }
                 Column {
-                    val tabBadgeLabel = when (currentTab) {
-                        MainTab.HOME -> s.navHomeShort
-                        MainTab.LIBRARY -> s.navLibraryShort
-                        MainTab.UP_NEXT -> s.navUpNextShort
-                        MainTab.COLLECTIONS -> s.navVaultShort
-                        MainTab.SETTINGS -> s.navSettingsShort
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "Loot",
@@ -182,38 +174,6 @@ internal fun HomeTopBarChrome(
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                                .border(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            if (reducedMotion) {
-                                Text(
-                                    tabBadgeLabel,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    letterSpacing = 0.5.sp
-                                )
-                            } else {
-                                AnimatedContent(
-                                    targetState = tabBadgeLabel,
-                                    transitionSpec = { ExpressiveMotion.popNumberTransform(false) },
-                                    label = "top_tab_badge"
-                                ) { tabBadgeText ->
-                                    Text(
-                                        tabBadgeText,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
-                            }
-                        }
                     }
                     val subtitleLabel = when (currentTab) {
                         MainTab.HOME -> if (activeHostProfile != null) {

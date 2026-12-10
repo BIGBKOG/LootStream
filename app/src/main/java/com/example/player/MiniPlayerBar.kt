@@ -102,7 +102,8 @@ fun MiniPlayerBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val sub = item.subtitle.ifBlank { item.sourceType.label }
+                    val livePrefix = state.activeChannel?.let { "LIVE • CH ${it.channelNumber} • ${it.channelName}" }
+                    val sub = livePrefix ?: item.subtitle.ifBlank { item.sourceType.label }
                     Text(
                         text = sub,
                         style = MaterialTheme.typography.labelSmall,

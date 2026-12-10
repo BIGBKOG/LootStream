@@ -7,7 +7,7 @@ TMP_PKG="$(mktemp -d)"
 trap 'rm -rf "$TMP_PKG"' EXIT
 
 PKG_NAME="lootstream-host"
-PKG_VERSION="1.5.0"
+PKG_VERSION="2.1.0"
 
 chmod 0755 "$TMP_PKG"
 mkdir -p \
@@ -20,6 +20,7 @@ mkdir -p \
   "$TMP_PKG/usr/lib/systemd/user"
 
 cp "$SCRIPT_DIR/lootstream_linux_host.py" "$TMP_PKG/opt/lootstream-host/"
+cp "$SCRIPT_DIR/lootstream_arcade_tv.py" "$TMP_PKG/opt/lootstream-host/"
 cp "$SCRIPT_DIR/lootstream_desktop_app.py" "$TMP_PKG/opt/lootstream-host/"
 cp "$SCRIPT_DIR/start-lootstream-host.sh" "$TMP_PKG/opt/lootstream-host/"
 cp "$SCRIPT_DIR/web/index.html" "$TMP_PKG/opt/lootstream-host/web/"
@@ -34,6 +35,7 @@ cp "$SCRIPT_DIR/lootstream-host.png" "$TMP_PKG/usr/share/icons/hicolor/256x256/a
 
 chmod 0755 \
   "$TMP_PKG/opt/lootstream-host/lootstream_linux_host.py" \
+  "$TMP_PKG/opt/lootstream-host/lootstream_arcade_tv.py" \
   "$TMP_PKG/opt/lootstream-host/lootstream_desktop_app.py" \
   "$TMP_PKG/opt/lootstream-host/start-lootstream-host.sh"
 

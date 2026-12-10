@@ -82,40 +82,47 @@
             color="0x94A3B8FF" />
 
         <!-- Row 2: Full-Width Custom Pill Navigation & Utility Actions (No Cramped Button Padding) -->
-        <!-- Left Group: Library Filter Tabs (x=72..886) -->
+        <!-- Left Group: Library Filter Tabs (x=72..896) -->
         <Group id="btnTabAll" translation="[72, 70]" focusable="true">
-            <Rectangle id="btnTabAllFocus" width="114" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
-            <Rectangle id="btnTabAllBg" width="110" height="48" color="0x14203CFF" />
-            <Rectangle id="btnTabAllInd" width="110" height="4" translation="[0, 44]" color="0x00FF87FF" visible="true" />
-            <Label id="btnTabAllLbl" text="All" width="110" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0x00FF87FF" />
+            <Rectangle id="btnTabAllFocus" width="94" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabAllBg" width="90" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabAllInd" width="90" height="4" translation="[0, 44]" color="0x00FF87FF" visible="true" />
+            <Label id="btnTabAllLbl" text="All" width="90" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0x00FF87FF" />
         </Group>
 
-        <Group id="btnTabMovies" translation="[198, 70]" focusable="true">
-            <Rectangle id="btnTabMoviesFocus" width="154" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
-            <Rectangle id="btnTabMoviesBg" width="150" height="48" color="0x14203CFF" />
-            <Rectangle id="btnTabMoviesInd" width="150" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
-            <Label id="btnTabMoviesLbl" text="Movies" width="150" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        <Group id="btnTabMovies" translation="[174, 70]" focusable="true">
+            <Rectangle id="btnTabMoviesFocus" width="130" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabMoviesBg" width="126" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabMoviesInd" width="126" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabMoviesLbl" text="Movies" width="126" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
         </Group>
 
-        <Group id="btnTabShows" translation="[364, 70]" focusable="true">
-            <Rectangle id="btnTabShowsFocus" width="178" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
-            <Rectangle id="btnTabShowsBg" width="174" height="48" color="0x14203CFF" />
-            <Rectangle id="btnTabShowsInd" width="174" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
-            <Label id="btnTabShowsLbl" text="TV Shows" width="174" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        <Group id="btnTabShows" translation="[312, 70]" focusable="true">
+            <Rectangle id="btnTabShowsFocus" width="158" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabShowsBg" width="154" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabShowsInd" width="154" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabShowsLbl" text="TV Shows" width="154" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
         </Group>
 
-        <Group id="btnTabMusic" translation="[554, 70]" focusable="true">
-            <Rectangle id="btnTabMusicFocus" width="142" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
-            <Rectangle id="btnTabMusicBg" width="138" height="48" color="0x14203CFF" />
-            <Rectangle id="btnTabMusicInd" width="138" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
-            <Label id="btnTabMusicLbl" text="Music" width="138" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        <Group id="btnTabMusic" translation="[478, 70]" focusable="true">
+            <Rectangle id="btnTabMusicFocus" width="122" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabMusicBg" width="118" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabMusicInd" width="118" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabMusicLbl" text="Music" width="118" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
         </Group>
 
-        <Group id="btnTabFavs" translation="[708, 70]" focusable="true">
-            <Rectangle id="btnTabFavsFocus" width="178" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
-            <Rectangle id="btnTabFavsBg" width="174" height="48" color="0x14203CFF" />
-            <Rectangle id="btnTabFavsInd" width="174" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
-            <Label id="btnTabFavsLbl" text="Favorites" width="174" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        <Group id="btnTabGames" translation="[608, 70]" focusable="true">
+            <Rectangle id="btnTabGamesFocus" width="128" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabGamesBg" width="124" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabGamesInd" width="124" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabGamesLbl" text="Games" width="124" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
+        </Group>
+
+        <Group id="btnTabFavs" translation="[744, 70]" focusable="true">
+            <Rectangle id="btnTabFavsFocus" width="156" height="52" translation="[-2, -2]" color="0x00E5FFFF" opacity="0.0" />
+            <Rectangle id="btnTabFavsBg" width="152" height="48" color="0x14203CFF" />
+            <Rectangle id="btnTabFavsInd" width="152" height="4" translation="[0, 44]" color="0x00FF87FF" visible="false" />
+            <Label id="btnTabFavsLbl" text="Favorites" width="152" height="46" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" color="0xCBD5E1FF" />
         </Group>
 
         <!-- Right Group: Search, Profile, Sync, Switch Host (x=1048..1848) -->

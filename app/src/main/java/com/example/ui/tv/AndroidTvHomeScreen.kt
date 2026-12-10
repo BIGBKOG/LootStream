@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -81,6 +83,7 @@ import com.example.i18n.localizedLabel
 import com.example.ui.LootStreamViewModel
 import com.example.ui.SettingsScreen
 import com.example.ui.ShowGroupingEngine
+import com.example.ui.channels.TvGuideScreen
 import com.example.ui.components.ProfileAvatarCircle
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.NeonCyan
@@ -113,7 +116,16 @@ fun AndroidTvHomeScreen(
     val playbackState by viewModel.playbackState.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val channelGuideSnapshots by viewModel.channelGuideSnapshots.collectAsState()
+    val availableChannelGenres = remember(allMediaItems) {
+        allMediaItems.flatMap { it.genres }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .sorted()
+    }
 
+    var showChannelsGuide by remember { mutableStateOf(false) }
     var spotlightItem by remember { mutableStateOf<MediaItem?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
@@ -135,11 +147,13 @@ fun AndroidTvHomeScreen(
 
     BackHandler(
         enabled = isSearchVisible ||
+            showChannelsGuide ||
             (selectedTab == MainTab.LIBRARY && selectedShowKey != null) ||
             selectedTab != MainTab.HOME
     ) {
         when {
             isSearchVisible -> viewModel.setSearchVisible(false)
+            showChannelsGuide -> showChannelsGuide = false
             selectedTab == MainTab.LIBRARY && selectedShowKey != null -> viewModel.selectShowKey(null)
             selectedTab != MainTab.HOME -> viewModel.selectTab(MainTab.HOME)
         }
@@ -266,39 +280,81 @@ fun AndroidTvHomeScreen(
                     TvSidebarNavItem(
                         label = s.tabHome,
                         icon = Icons.Default.Home,
-                        selected = selectedTab == MainTab.HOME,
-                        onClick = { viewModel.selectTab(MainTab.HOME) },
+                        selected = selectedTab == MainTab.HOME && !showChannelsGuide,
+                        onClick = {
+                            showChannelsGuide = false
+                            viewModel.selectTab(MainTab.HOME)
+                        },
                         testTag = "tv_nav_home"
+                    )
+                    TvSidebarNavItem(
+                        label = "TV Channels",
+                        icon = Icons.Default.LiveTv,
+                        selected = showChannelsGuide,
+                        badgeCount = channelGuideSnapshots.count { it.nowPlaying != null }.takeIf { it > 0 },
+                        onClick = { showChannelsGuide = true },
+                        testTag = "tv_nav_channels"
                     )
                     TvSidebarNavItem(
                         label = s.tabLibrary,
                         icon = Icons.Default.VideoLibrary,
-                        selected = selectedTab == MainTab.LIBRARY,
+                        selected = selectedTab == MainTab.LIBRARY && mediaTypeFilter != MediaType.GAME && !showChannelsGuide,
                         badgeCount = stats.totalItems.takeIf { it > 0 },
-                        onClick = { viewModel.selectTab(MainTab.LIBRARY) },
+                        onClick = {
+                            showChannelsGuide = false
+                            if (mediaTypeFilter == MediaType.GAME) {
+                                viewModel.setMediaTypeFilter(MediaType.ALL)
+                            }
+                            viewModel.selectTab(MainTab.LIBRARY)
+                        },
                         testTag = "tv_nav_library"
+                    )
+                    val tvGamesCount = remember(allMediaItems) {
+                        allMediaItems.count { it.mediaType == MediaType.GAME || it.isEmulatedGame }
+                    }
+                    TvSidebarNavItem(
+                        label = "Retro Games",
+                        icon = Icons.Default.Gamepad,
+                        selected = selectedTab == MainTab.LIBRARY && mediaTypeFilter == MediaType.GAME && !showChannelsGuide,
+                        badgeCount = tvGamesCount.takeIf { it > 0 },
+                        onClick = {
+                            showChannelsGuide = false
+                            viewModel.selectShowKey(null)
+                            viewModel.setMediaTypeFilter(MediaType.GAME)
+                            viewModel.selectTab(MainTab.LIBRARY)
+                        },
+                        testTag = "tv_nav_games"
                     )
                     TvSidebarNavItem(
                         label = s.tabUpNext,
                         icon = Icons.AutoMirrored.Filled.PlaylistPlay,
-                        selected = selectedTab == MainTab.UP_NEXT,
+                        selected = selectedTab == MainTab.UP_NEXT && !showChannelsGuide,
                         badgeCount = stats.continueWatchingCount.takeIf { it > 0 },
-                        onClick = { viewModel.selectTab(MainTab.UP_NEXT) },
+                        onClick = {
+                            showChannelsGuide = false
+                            viewModel.selectTab(MainTab.UP_NEXT)
+                        },
                         testTag = "tv_nav_up_next"
                     )
                     TvSidebarNavItem(
                         label = s.tabVault,
                         icon = Icons.Default.Bookmarks,
-                        selected = selectedTab == MainTab.COLLECTIONS,
+                        selected = selectedTab == MainTab.COLLECTIONS && !showChannelsGuide,
                         badgeCount = stats.favoritesCount.takeIf { it > 0 },
-                        onClick = { viewModel.selectTab(MainTab.COLLECTIONS) },
+                        onClick = {
+                            showChannelsGuide = false
+                            viewModel.selectTab(MainTab.COLLECTIONS)
+                        },
                         testTag = "tv_nav_collections"
                     )
                     TvSidebarNavItem(
                         label = s.tabSettings,
                         icon = Icons.Default.Settings,
-                        selected = selectedTab == MainTab.SETTINGS,
-                        onClick = { viewModel.selectTab(MainTab.SETTINGS) },
+                        selected = selectedTab == MainTab.SETTINGS && !showChannelsGuide,
+                        onClick = {
+                            showChannelsGuide = false
+                            viewModel.selectTab(MainTab.SETTINGS)
+                        },
                         testTag = "tv_nav_settings"
                     )
                 }
@@ -391,7 +447,22 @@ fun AndroidTvHomeScreen(
                 )
             }
 
-            when (selectedTab) {
+            if (showChannelsGuide) {
+                TvGuideScreen(
+                    snapshots = channelGuideSnapshots,
+                    activeChannelId = playbackState.activeChannel?.channelId,
+                    availableGenres = availableChannelGenres,
+                    embeddedInTv = true,
+                    onClose = { showChannelsGuide = false },
+                    onSaveChannel = { viewModel.saveCustomVirtualChannel(it) },
+                    onTogglePin = { viewModel.togglePinVirtualChannel(it) },
+                    onDeleteChannel = { viewModel.deleteVirtualChannel(it) },
+                    onTuneChannel = { viewModel.tuneToChannel(it) },
+                    onBuildM3uExport = { viewModel.buildChannelM3uPlaylist() },
+                    onBuildXmltvExport = { viewModel.buildChannelXmltvGuide() },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else when (selectedTab) {
                 MainTab.HOME -> TvHomeDashboardContent(
                     spotlightItem = spotlightItem,
                     continueWatching = continueWatchingItems,

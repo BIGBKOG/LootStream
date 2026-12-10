@@ -7,6 +7,9 @@ import com.example.data.model.CollectionsFilter
 import com.example.data.model.MainTab
 import com.example.data.model.MediaSourceType
 import com.example.data.model.PlayerResizeMode
+import com.example.data.model.TranscodeCodec
+import com.example.data.model.TranscodeMode
+import com.example.data.model.TranscodeQuality
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.EpicGamesBlue
 import com.example.ui.theme.GogPurple
@@ -421,6 +424,11 @@ class AppPreferences(context: Context) {
         private const val KEY_REMOTE_TAILSCALE_URL = "key_remote_tailscale_url"
         private const val KEY_PAIRING_TOKEN = "key_pairing_token"
         private const val KEY_TAILSCALE_REMOTE_ENABLED = "key_tailscale_remote_enabled"
+        private const val KEY_HAS_INITIALIZED_AUTO_CHANNELS = "key_has_initialized_auto_channels"
+        private const val KEY_SUPPRESSED_AUTO_CHANNELS = "key_suppressed_auto_channels"
+        private const val KEY_TRANSCODE_MODE = "key_transcode_mode"
+        private const val KEY_TRANSCODE_QUALITY = "key_transcode_quality"
+        private const val KEY_TRANSCODE_CODEC = "key_transcode_codec"
     }
 
     var themeMode: ThemeMode
@@ -653,4 +661,36 @@ class AppPreferences(context: Context) {
     var isTailscaleRemoteEnabled: Boolean
         get() = prefs.getBoolean(KEY_TAILSCALE_REMOTE_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_TAILSCALE_REMOTE_ENABLED, value).apply()
+
+    var hasInitializedAutoChannels: Boolean
+        get() = prefs.getBoolean(KEY_HAS_INITIALIZED_AUTO_CHANNELS, false)
+        set(value) = prefs.edit().putBoolean(KEY_HAS_INITIALIZED_AUTO_CHANNELS, value).apply()
+
+    var suppressedAutoChannelIds: Set<String>
+        get() = prefs.getStringSet(KEY_SUPPRESSED_AUTO_CHANNELS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_SUPPRESSED_AUTO_CHANNELS, value).apply()
+
+    var transcodeMode: TranscodeMode
+        get() {
+            val saved = prefs.getString(KEY_TRANSCODE_MODE, TranscodeMode.DIRECT.name)
+            return runCatching { TranscodeMode.valueOf(saved ?: TranscodeMode.DIRECT.name) }
+                .getOrDefault(TranscodeMode.DIRECT)
+        }
+        set(value) = prefs.edit().putString(KEY_TRANSCODE_MODE, value.name).apply()
+
+    var transcodeQuality: TranscodeQuality
+        get() {
+            val saved = prefs.getString(KEY_TRANSCODE_QUALITY, TranscodeQuality.ORIGINAL.name)
+            return runCatching { TranscodeQuality.valueOf(saved ?: TranscodeQuality.ORIGINAL.name) }
+                .getOrDefault(TranscodeQuality.ORIGINAL)
+        }
+        set(value) = prefs.edit().putString(KEY_TRANSCODE_QUALITY, value.name).apply()
+
+    var transcodeCodec: TranscodeCodec
+        get() {
+            val saved = prefs.getString(KEY_TRANSCODE_CODEC, TranscodeCodec.H264.name)
+            return runCatching { TranscodeCodec.valueOf(saved ?: TranscodeCodec.H264.name) }
+                .getOrDefault(TranscodeCodec.H264)
+        }
+        set(value) = prefs.edit().putString(KEY_TRANSCODE_CODEC, value.name).apply()
 }

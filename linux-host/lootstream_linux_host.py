@@ -11,6 +11,7 @@ Serves:
 """
 
 import argparse
+import difflib
 import hashlib
 import http.server
 import json
@@ -28,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import webbrowser
 import zipfile
@@ -37,7 +39,13 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 
-APP_VERSION = "1.5.0"
+from lootstream_arcade_tv import (
+    RemoteTvGameSessionManager,
+    build_phone_controller_html,
+    generate_qr_png,
+)
+
+APP_VERSION = "2.1.0"
 DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
 UPDATE_CHECK_INTERVAL_SEC = 60
 DISCOVERY_PORT = 8766
@@ -675,20 +683,363 @@ def save_private_api_keys(
     return bool(next_tmdb), bool(next_omdb)
 
 
+_IMDB_ID_RE = re.compile(r"(?i)(?<![A-Za-z0-9])(tt\d{6,9})(?![A-Za-z0-9])")
 _RELEASE_TAG_RE = re.compile(
-    r"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|dvdrip|remux|proper|repack|extended|unrated|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|nf|amzn|dsnp|hmax|reenc)\b.*$"
+    r"(?i)\b(2160p|1080p|1080i|720p|576p|480p|360p|4k|8k|uhd|fhd|hdr10\+?|hdr10plus|hdr|dovi|dv|hlg|sdr|bluray|blu-ray|bdrip|brrip|bdremux|web-dl|webdl|webrip|webhd|hdtv|pdtv|sdtv|dvdrip|dvdscr|dvd-r|dvdr|hdrip|hdcam|telesync|hdts|telecine|screener|workprint|remux|proper|repack|rerip|internal|extended|unrated|uncut|remastered|criterion|directors?\.?cut|x264|x265|h\.?264|h\.?265|hevc|av1|vp9|xvid|divx|mpeg2|aac2?|ac3|eac3|ddp5?|dd[25]|dts(?:-?hd)?|atmos|truehd|flac|opus|mp3|10bit|8bit|nf|amzn|dsnp|hmax|atvp|pcok|reenc|yify|yts|rarbg|ettv|eztv|galaxyrg|galaxytv|subsplease|horriblesubs|tigole|qxr|cmrg|ntb|flux|sparks|geckos|ion10|dual|multi|dubbed|subbed|korsub|readnfo|muxed|encoded|videoplayback)\b"
 )
-_SEASON_EP_RE = re.compile(r"(?i)[\s._-]*(?:S\d{1,2}\s*E\d{1,3}|\d{1,2}x\d{1,3})\b.*$")
+_SEASON_EP_RE = re.compile(
+    r"(?i)(?:^|[\s._\-\[\(]|(?<=[a-z]))(?:S\d{1,2}[\s._-]*E\d{1,3}(?:[\s._-]*E\d{1,3})*|(?<![A-Za-z0-9])\d{1,2}x\d{1,3}|(?:Season|Series|Staffel|Temporada)[\s._-]*\d{1,2}(?:[\s._-]*(?:Episode|Ep\.?)[\s._-]*\d{1,3})?)(?![A-Za-z0-9]).*$"
+)
+_SEASON_EP_SEARCH_RE = re.compile(
+    r"(?i)(?:^|[\s._\-\[\(]|(?<=[a-z]))S(\d{1,2})[\s._-]*E(\d{1,3})(?:[\s._-]*E\d{1,3})*(?![A-Za-z0-9])|(?<![A-Za-z0-9])(\d{1,2})[xX](\d{1,3})(?![A-Za-z0-9])"
+)
+_FOLDER_SEASON_EP_RE = re.compile(
+    r"(?i)\b(?:Season|Series|Staffel|Temporada)[\s._-]*(\d{1,2})\b.*?\b(?:Episode|Ep\.?|E)?[\s._-]*(\d{1,3})\b"
+)
+_ANIME_GROUP_EP_RE = re.compile(
+    r"^(?:\[[^\]]+\]\s*)+(.+?)\s+[-–—]\s+0*(\d{1,3})(?:v\d)?(?=\s*(?:\(|\[|\d{3,4}p|$))"
+)
+_STANDALONE_EP_RE = re.compile(r"(?i)\b(?:Episode|Ep\.?)[\s._-]*(\d{1,3})\b")
 _SEASON_DIR_RE = re.compile(r"(?i)^(?:season|series|staffel|temporada|s)[\s._-]*0*(\d{1,2})$")
-_YEAR_RE = re.compile(r"(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)")
+_GENERIC_MEDIA_DIRS = {
+    "tv", "shows", "tv shows", "series", "anime", "movies", "movie", "films", "videos", "video",
+    "downloads", "download", "media", "library", "files", "host", "stream", "storage"
+}
+_YEAR_RE = re.compile(r"(?:^|[\s._(\[-]|(?<=[A-Za-z]))((?:19|20)\d{2})(?=[\s._)\]-]|$)")
+_BRACKET_YEAR_RE = re.compile(r"[\(\[]((?:19|20)\d{2})[\)\]]")
+_SITE_DOMAIN_PREFIX_RE = re.compile(
+    r"(?i)^(?:https?://)?(?:www\.)?[a-z0-9.-]+\.(?:com|org|net|to|tv|cc|io|me|gg|mx|sx|ws|info|club|live)\s*[-–—|_:]+\s*"
+)
+_CAMERA_PREFIX_RE = re.compile(
+    r"(?i)^(?:VID|IMG|PXL|MOV|MVI|DSC|CLIP|REC|WA|V)[_-]?\d{6,8}(?:[_-]?\d{4,6})?[_-]*"
+)
+_LEADING_NOISE_RE = re.compile(
+    r"(?i)^(?:copy\s+of|watch(?:\s+online)?|download|stream|new\s+folder)\s+(?=\S)"
+)
+_LEADING_INDEX_RE = re.compile(r"^(?:\[\d{1,3}\]|\d{1,2}[.)]|\d{1,2}\s+-\s+)\s*(?=\S)")
+_LEADING_HASH_RE = re.compile(r"^(?:\[[A-Fa-f0-9]{6,10}\]\s*)+")
+_TRAILING_HASH_RE = re.compile(r"(?:\s*\[[A-Fa-f0-9]{6,10}\])+$")
+_ID_TAG_STRIP_RE = re.compile(
+    r"(?i)(?:\{(?:imdb|tmdb|tvdb|edition)[^}]*\}|\[(?:imdb|tmdb|tvdb)[-_][^\]]*\]|(?:imdb|tmdb|tvdb)[-_]?\s*(?:tt)?\d{5,9}|\btt\d{6,9}\b)"
+)
+_MULTI_WORD_RELEASE_RE = re.compile(
+    r"(?i)\b(?:director'?s?\s*cut|extended\s*(?:cut|edition)|special\s*edition|final\s*cut|theatrical\s*(?:cut|edition)|unrated\s*(?:cut|edition)|anniversary\s*edition|collector'?s?\s*edition|ultimate\s*edition|criterion\s*collection|dual\s*audio|dolby\s*(?:vision|atmos|digital)|web[\s.-]*dl|blu[\s.-]*ray|hdr10\s*plus|hd[\s.-]*rip|no\s*commentary)\b"
+)
+_PAREN_JUNK_RE = re.compile(
+    r"(?i)\((?:[^)]*(?:\d{3,4}p|x26[45]|h\.?26[45]|hevc|av1|bluray|blu-ray|bdrip|brrip|web[- ]?dl|webrip|dvdrip|hdtv|remux|aac|ac3|eac3|dts|atmos|truehd|10bit|8bit|yify|yts|rarbg|dual|multi|dubbed|subbed|extended|unrated|uncut|remastered|repack|proper|cam|hdcam|ts|telesync|\b(?:19|20)\d{2}\b)[^)]*)\)"
+)
+_GAME_TAG_RE = re.compile(
+    r"(?i)[\[(]game[\])]|\b(?:fitgirl|dodi|codex|rune|skidrow|plaza|elamigos|gog|steamrip|nsp|xci|walkthrough|longplay|playthrough)\b"
+)
+_KNOWN_SCENE_GROUPS = {
+    "yify", "yts", "rarbg", "ettv", "eztv", "psa", "tigole", "qxr", "joy", "utr",
+    "galaxyrg", "galaxytv", "sparks", "geckos", "ntb", "flux", "monolith", "fgt",
+    "ion10", "evo", "vxt", "cmrg", "ethel", "syncopy", "kogi", "amiable", "subsplease",
+    "horriblesubs", "erai", "judas", "ember", "dkb", "pahe", "tgx", "megusta",
+    "killers", "fleet", "rovers", "blow", "dimension", "lol", "avs", "sva", "tb",
+    "cakes", "ggez", "successfulcrab", "nogrp", "msd", "stuttershit"
+}
+_STRICT_RELEASE_TOKENS = {
+    "2160p", "1080p", "1080i", "720p", "576p", "480p", "360p", "uhd", "fhd",
+    "hdr10+", "hdr10plus", "hdr10", "hdr", "dovi", "dv", "hlg", "sdr",
+    "bluray", "blu-ray", "bdrip", "brrip", "bdremux", "remux", "web-dl", "webdl",
+    "webrip", "webhd", "hdtv", "pdtv", "sdtv", "dvdrip", "dvdscr", "dvd-r", "dvdr",
+    "hdrip", "hdcam", "telesync", "hdts", "telecine", "screener", "workprint",
+    "x264", "x265", "h264", "h265", "hevc", "av1", "vp9", "xvid", "divx", "mpeg2",
+    "10bit", "8bit", "aac", "aac2", "ac3", "eac3", "ddp", "ddp5", "dd5", "dd2",
+    "dts", "dtshd", "dts-hd", "atmos", "truehd", "flac", "opus", "mp3", "5.1", "7.1",
+    "2.0", "6ch", "2ch", "proper", "repack", "rerip", "internal", "extended", "unrated",
+    "uncut", "remastered", "criterion", "theatrical", "imax", "nf", "amzn", "dsnp",
+    "hmax", "atvp", "pcok", "yify", "yts", "rarbg", "ettv", "eztv", "galaxyrg",
+    "galaxytv", "subsplease", "horriblesubs", "tigole", "qxr", "cmrg", "ntb", "flux",
+    "sparks", "geckos", "ion10", "dual", "multi", "dubbed", "subbed", "hc", "korsub",
+    "readnfo", "sample", "trailer", "muxed", "reenc", "encoded", "videoplayback"
+}
+_LOOSE_NOISE_TOKENS = {
+    "4k", "8k", "hd", "sd", "web", "cam", "ts", "tc", "r5", "scr", "retail", "real",
+    "limited", "complete", "batch", "eng", "english", "spa", "spanish", "latino",
+    "fre", "french", "ger", "german", "ita", "italian", "jpn", "japanese", "kor",
+    "korean", "hin", "hindi", "rus", "russian", "ara", "por", "chi", "sub", "subs",
+    "subtitles", "audio", "hulu", "cr", "bili", "copy", "final", "export", "render",
+    "v2", "v3", "v4", "hq", "lq", "rip", "movie", "film", "video", "clip", "sync",
+    "fixed", "plus", "edition", "version", "part"
+}
+_TECH_DIGIT_SKIP = {"x264", "x265", "h264", "h265", "ac3", "eac3", "av1", "vp9", "aac2", "ddp5", "hdr10"}
+
+
+def _fold_accents(text: str) -> str:
+    nfkd = unicodedata.normalize("NFD", str(text or ""))
+    return "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
+
+
+def _normalize_match_text(text: str) -> str:
+    folded = _fold_accents(text).lower().replace("&", " and ")
+    cleaned = re.sub(r"[^a-z0-9]+", " ", folded)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _split_camel_and_digits(text: str) -> str:
+    out = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(text or ""))
+    out = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", out)
+    out = re.sub(r"([A-Za-z])((?:19|20)\d{2})(?=$|\b|\s|[\(\[\.\-_])", r"\1 \2", out)
+    out = re.sub(
+        r"([A-Za-z]{2,})([0-9]{1,2})(?=$|\s|[\(\[\.\-_])",
+        lambda m: m.group(0) if m.group(0).lower() in _TECH_DIGIT_SKIP else f"{m.group(1)} {m.group(2)}",
+        out,
+    )
+    return out
+
+
+def _clean_media_fragment_with_year(text: str, loose: bool = False) -> Tuple[str, Optional[int]]:
+    work = str(text or "").strip()
+    if not work:
+        return "", None
+    work = re.sub(
+        r"(?i)\.(?:mkv|mp4|avi|mov|m4v|webm|wmv|flv|ts|m2ts|mpg|mpeg|vob|iso|ogv|3gp|mp3|flac|m4a|wav|aac|ogg)$",
+        "",
+        work,
+    )
+
+    for _ in range(3):
+        prev = work
+        work = _SITE_DOMAIN_PREFIX_RE.sub("", work)
+        work = _LEADING_HASH_RE.sub("", work)
+        work = _CAMERA_PREFIX_RE.sub("", work)
+        work = _LEADING_NOISE_RE.sub("", work)
+        work = _LEADING_INDEX_RE.sub("", work)
+        work = work.strip()
+        if work == prev:
+            break
+
+    # Extract year early before paren/token stripping
+    extracted_year: Optional[int] = None
+    m_br = _BRACKET_YEAR_RE.search(work)
+    if m_br:
+        extracted_year = int(m_br.group(1))
+    else:
+        for m_yr in _YEAR_RE.finditer(work):
+            cand = int(m_yr.group(1))
+            idx = m_yr.start(1)
+            prefix = work[:idx].strip(" ._-[(")
+            if prefix:
+                extracted_year = cand
+
+    work = _ID_TAG_STRIP_RE.sub(" ", work)
+    work = _TRAILING_HASH_RE.sub("", work)
+    work = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", work)
+    work = _MULTI_WORD_RELEASE_RE.sub(" ", work)
+    work = re.sub(r"\([^)]*\)", " ", work) if loose else _PAREN_JUNK_RE.sub(" ", work)
+
+    work = work.replace("_", " ").replace(".", " ")
+    work = _split_camel_and_digits(work)
+
+    # Strip trailing scene group like "-YIFY", "-RARBG", "-NTb"
+    m_grp = re.match(r"^(.*?)\s*-\s*([A-Za-z0-9]{2,12})$", work.strip())
+    if m_grp:
+        tail = m_grp.group(2)
+        if tail.lower() in _KNOWN_SCENE_GROUPS or (
+            tail.isupper() and any(ch.isalpha() for ch in tail) and len(tail) <= 10
+        ):
+            work = m_grp.group(1)
+
+    if extracted_year is None:
+        for m_yr in _YEAR_RE.finditer(work):
+            if work[: m_yr.start(1)].strip(" ._-"):
+                extracted_year = int(m_yr.group(1))
+
+    kept: List[str] = []
+    for tok in work.split():
+        norm = tok.strip(",;:!~|-_/")
+        if not norm:
+            continue
+        low = norm.lower().lstrip("([{").rstrip(")]}")
+        if low in _STRICT_RELEASE_TOKENS:
+            continue
+        if loose and low in _LOOSE_NOISE_TOKENS:
+            continue
+        if re.fullmatch(r"(?:19|20)\d{2}", low):
+            if kept:
+                continue
+            kept.append(low)
+            continue
+        if re.fullmatch(r"\d{3,4}[pi]", low):
+            continue
+        if re.fullmatch(r"[hx]\.?26[45]", low):
+            continue
+        if extracted_year is not None and (low in _STRICT_RELEASE_TOKENS or (len(kept) >= 2 and low in _KNOWN_SCENE_GROUPS)):
+            break
+        kept.append(norm)
+
+    cleaned = " ".join(kept)
+    if loose:
+        cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -:|/,.")
+    if len(cleaned) <= 1 and re.fullmatch(r"(?:19|20)\d{2}", text.strip()):
+        cleaned = text.strip()
+    return cleaned, extracted_year
 
 
 def _clean_media_fragment(text: str) -> str:
-    work = str(text or "").replace(".", " ").replace("_", " ")
-    work = _RELEASE_TAG_RE.sub(" ", work)
-    work = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", work)
-    work = re.sub(r"\s+", " ", work).strip(" -:|")
-    return work
+    cleaned, _ = _clean_media_fragment_with_year(text, loose=False)
+    return cleaned
+
+
+def _build_query_candidates(
+    raw_source: str,
+    extracted_series: str = "",
+    folder_fallback: str = "",
+    clean_hint: str = "",
+) -> List[str]:
+    candidates: List[str] = []
+    seen: set = set()
+
+    def add_cand(val: str) -> None:
+        v = re.sub(r"\s+", " ", (val or "").strip(" -:|/"))
+        if not v or len(v) < 2:
+            return
+        key = v.lower()
+        if key not in seen:
+            seen.add(key)
+            candidates.append(v)
+
+    strict_clean, _ = _clean_media_fragment_with_year(raw_source, loose=False)
+    loose_clean, _ = _clean_media_fragment_with_year(raw_source, loose=True)
+
+    add_cand(strict_clean)
+    add_cand(loose_clean)
+    if clean_hint:
+        add_cand(_clean_media_fragment(clean_hint))
+    if extracted_series:
+        add_cand(_clean_media_fragment(extracted_series))
+
+    if "&" in strict_clean:
+        add_cand(strict_clean.replace("&", " and "))
+    elif re.search(r"(?i)\band\b", strict_clean):
+        add_cand(re.sub(r"(?i)\band\b", "&", strict_clean))
+
+    no_parens = re.sub(r"\([^)]*\)", " ", strict_clean)
+    no_parens = re.sub(r"\s+", " ", no_parens).strip()
+    add_cand(no_parens)
+
+    punct_norm = re.sub(r"['’`]+", "", strict_clean)
+    punct_norm = re.sub(r"[:;|/]+", " ", punct_norm)
+    add_cand(punct_norm)
+
+    if ":" in strict_clean:
+        add_cand(strict_clean.split(":", 1)[0])
+    if " - " in strict_clean:
+        add_cand(strict_clean.split(" - ", 1)[0])
+
+    if folder_fallback:
+        add_cand(_clean_media_fragment(folder_fallback))
+
+    words = [w for w in loose_clean.split() if w]
+    if len(words) > 2:
+        for drop in range(1, min(len(words) - 1, 4)):
+            add_cand(" ".join(words[:-drop]))
+    if len(words) >= 4:
+        add_cand(" ".join(words[1:]))
+
+    return candidates[:7]
+
+
+def _score_imdb_match(
+    candidate_label: str,
+    candidate_qid: str,
+    candidate_year: Optional[int],
+    has_poster: bool,
+    rank_idx: int,
+    search_query: str,
+    primary_query: str,
+    req_kind: str,
+    req_year: Optional[int],
+) -> float:
+    norm_label = _normalize_match_text(candidate_label)
+    norm_search = _normalize_match_text(search_query)
+    norm_primary = _normalize_match_text(primary_query)
+    if not norm_label or (not norm_search and not norm_primary):
+        return -1000.0
+
+    label_compact = norm_label.replace(" ", "")
+    search_compact = norm_search.replace(" ", "")
+    primary_compact = norm_primary.replace(" ", "")
+
+    label_tokens = set(norm_label.split())
+    search_tokens = set(norm_search.split())
+    primary_tokens = set(norm_primary.split())
+
+    def token_overlap(qt: set, lt: set) -> float:
+        if not qt or not lt:
+            return 0.0
+        inter = len(qt & lt)
+        if inter == 0:
+            return 0.0
+        return (inter / len(qt)) * 0.65 + (inter / len(lt)) * 0.35
+
+    if norm_label == norm_primary or (primary_compact and label_compact == primary_compact):
+        title_score = 72.0
+    elif norm_label == norm_search or (search_compact and label_compact == search_compact):
+        title_score = 62.0
+    elif (norm_primary and (norm_label.startswith(norm_primary) or norm_primary.startswith(norm_label))):
+        title_score = 44.0
+    elif (norm_search and (norm_label.startswith(norm_search) or norm_search.startswith(norm_label))):
+        title_score = 38.0
+    else:
+        best_cov = max(token_overlap(primary_tokens, label_tokens), token_overlap(search_tokens, label_tokens))
+        best_edit = max(
+            difflib.SequenceMatcher(None, norm_primary, norm_label).ratio() if norm_primary else 0.0,
+            difflib.SequenceMatcher(None, norm_search, norm_label).ratio() if norm_search else 0.0,
+        )
+        edit_bonus = best_edit * 36.0 if best_edit >= 0.72 else best_edit * 14.0
+        title_score = max(best_cov * 48.0, edit_bonus) + min(best_cov * 14.0, edit_bonus * 0.4)
+
+    if title_score < 16.0:
+        return -100.0
+
+    ql = str(candidate_qid or "").strip().lower()
+    rk = (req_kind or "all").strip().lower()
+    if rk in ("game", "videogame"):
+        if "game" in ql:
+            type_score = 48.0
+        elif "tv" in ql:
+            type_score = -18.0
+        else:
+            type_score = -8.0
+    elif rk in ("tv", "series", "episode"):
+        if ql in ("tvseries", "tvminiseries", "tv series", "tv mini series"):
+            type_score = 42.0
+        elif "tv" in ql:
+            type_score = 24.0
+        elif "game" in ql:
+            type_score = -28.0
+        else:
+            type_score = -2.0
+    else:
+        if ql in ("movie", "tvmovie", "feature", "tv movie"):
+            type_score = 34.0
+        elif ql in ("short", "video"):
+            type_score = 16.0
+        elif "tv" in ql:
+            type_score = 6.0
+        elif "game" in ql:
+            type_score = -24.0
+        else:
+            type_score = 4.0
+
+    year_score = 0.0
+    if req_year and candidate_year:
+        diff = abs(int(req_year) - int(candidate_year))
+        if diff == 0:
+            year_score = 28.0
+        elif diff == 1:
+            year_score = 14.0
+        elif diff == 2:
+            year_score = 4.0
+        else:
+            year_score = -16.0
+
+    poster_bonus = 8.0 if has_poster else 0.0
+    return title_score + type_score + year_score + poster_bonus - (rank_idx * 0.45)
 
 
 def _parse_episode_path_info(
@@ -697,9 +1048,12 @@ def _parse_episode_path_info(
     stem: str,
     is_audio: bool,
 ) -> dict:
-    year_match = _YEAR_RE.search(stem)
-    release_year = int(year_match.group(1)) if year_match else None
+    clean_title_parsed, release_year = _clean_media_fragment_with_year(stem, loose=False)
     clean_stem = re.sub(r"[._]+", " ", stem).strip()
+
+    # Inline IMDb ttID anywhere in filename or folder path
+    m_imdb = _IMDB_ID_RE.search(stem) or _IMDB_ID_RE.search(full_path)
+    detected_imdb = m_imdb.group(1).lower() if m_imdb else ""
 
     if is_audio:
         return {
@@ -709,14 +1063,13 @@ def _parse_episode_path_info(
             "episodeNumber": None,
             "cleanTitle": clean_stem,
             "releaseYear": release_year,
+            "imdbId": detected_imdb,
         }
 
-    # Check explicit game folders or [Game] tags
+    # Check explicit game folders or game release tags (excludes movie REPACKs)
     lower_parts = [p.lower() for p in Path(full_path).parts]
-    if any(k in lower_parts for k in ("games", "game", "videogames", "video games", "gameplay", "roms")) or re.search(
-        r"(?i)[\[(]game[\])]", stem
-    ):
-        title_clean = _clean_media_fragment(stem) or clean_stem
+    if any(k in lower_parts for k in ("games", "game", "videogames", "video games", "gameplay", "roms")) or _GAME_TAG_RE.search(stem):
+        title_clean = clean_title_parsed or _clean_media_fragment_with_year(stem, loose=True)[0] or clean_stem
         return {
             "mediaType": "GAME",
             "seriesName": None,
@@ -724,10 +1077,11 @@ def _parse_episode_path_info(
             "episodeNumber": None,
             "cleanTitle": title_clean,
             "releaseYear": release_year,
+            "imdbId": detected_imdb,
         }
 
-    # 1) Explicit SxxExx or SxEE in filename
-    m_se = re.match(r"^(.*?)[.\s_-]+[Ss](\d{1,2})\s*[Ee](\d{1,3})(?:[.\s_-]*(.*))?$", stem)
+    # 1) Explicit SxxExx / BreakingBadS01E03 / 1x03 in filename
+    m_se = re.match(r"^(.*?)(?:[.\s_\-\[\(]+|(?<=[a-z]))[Ss](\d{1,2})\s*[Ee](\d{1,3})(?:[\s._-]*[Ee]\d{1,3})*(?:[.\s_-]*(.*))?$", stem)
     if not m_se:
         m_se = re.match(r"^(.*?)[.\s_-]+(\d{1,2})[xX](\d{1,3})(?:[.\s_-]*(.*))?$", stem)
     if m_se:
@@ -735,13 +1089,12 @@ def _parse_episode_path_info(
         season_num = int(m_se.group(2))
         episode_num = int(m_se.group(3))
         ep_rest = _clean_media_fragment(m_se.group(4) or "")
-        # Fallback series name from grandparent/parent folder if filename omitted it (e.g. "S01E01 - Days Gone Bye.mkv")
         if not raw_series:
             p = Path(full_path)
             parent_dir = p.parent.name
             if _SEASON_DIR_RE.match(parent_dir) and p.parent.parent != p.parent:
                 raw_series = _clean_media_fragment(p.parent.parent.name)
-            elif parent_dir.lower() not in ("tv", "shows", "tv shows", "series", "anime"):
+            elif parent_dir.lower() not in _GENERIC_MEDIA_DIRS:
                 raw_series = _clean_media_fragment(parent_dir)
         ep_title = ep_rest if ep_rest else f"Episode {episode_num}"
         return {
@@ -751,6 +1104,39 @@ def _parse_episode_path_info(
             "episodeNumber": episode_num,
             "cleanTitle": ep_title,
             "releaseYear": release_year,
+            "imdbId": detected_imdb,
+        }
+
+    # 1b) Anime release style: "[SubsPlease] Show Title - 04 (1080p) [CRC].mkv"
+    m_anime = _ANIME_GROUP_EP_RE.match(stem.strip())
+    if m_anime:
+        raw_series = _clean_media_fragment(m_anime.group(1))
+        episode_num = int(m_anime.group(2))
+        return {
+            "mediaType": "EPISODE",
+            "seriesName": raw_series or clean_stem,
+            "seasonNumber": 1,
+            "episodeNumber": episode_num,
+            "cleanTitle": f"Episode {episode_num}",
+            "releaseYear": release_year,
+            "imdbId": detected_imdb,
+        }
+
+    # 1c) "Show Season 2 Episode 05" in filename
+    m_fse = re.match(r"^(.*?)[\s._-]+(?:Season|Series|Staffel|Temporada)[\s._-]*(\d{1,2})[\s._-]+(?:Episode|Ep\.?|E)[\s._-]*(\d{1,3})(?:[\s._-]*(.*))?$", stem, re.IGNORECASE)
+    if m_fse:
+        raw_series = _clean_media_fragment(m_fse.group(1))
+        season_num = int(m_fse.group(2))
+        episode_num = int(m_fse.group(3))
+        ep_rest = _clean_media_fragment(m_fse.group(4) or "")
+        return {
+            "mediaType": "EPISODE",
+            "seriesName": raw_series or clean_stem,
+            "seasonNumber": season_num,
+            "episodeNumber": episode_num,
+            "cleanTitle": ep_rest if ep_rest else f"Episode {episode_num}",
+            "releaseYear": release_year,
+            "imdbId": detected_imdb,
         }
 
     # 2) Folder-hierarchy Season folder: Show Name/Season 1/01 - Episode Name.mkv
@@ -764,13 +1150,12 @@ def _parse_episode_path_info(
         m_dir = _SEASON_DIR_RE.match(folder_name.strip())
         if m_dir:
             season_num = int(m_dir.group(1))
-            # Pick nearest non-generic parent as series name
             cand_series = ""
             if idx > 0:
                 cand_series = _clean_media_fragment(rel_parts[idx - 1])
             elif len(Path(folder_root).parts) > 0:
                 cand_series = _clean_media_fragment(Path(folder_root).name)
-            if cand_series.lower() in ("tv", "shows", "tv shows", "series", "anime", ""):
+            if cand_series.lower() in _GENERIC_MEDIA_DIRS or not cand_series:
                 cand_series = _clean_media_fragment(Path(full_path).parents[2].name) if len(Path(full_path).parents) > 2 else ""
 
             m_ep_num = re.match(r"^(?:[Ee](?:p(?:isode)?)?[\s._-]*)?0*(\d{1,3})(?:[\s._-]+(.*))?$", stem.strip())
@@ -786,6 +1171,7 @@ def _parse_episode_path_info(
                 "episodeNumber": episode_num,
                 "cleanTitle": ep_title,
                 "releaseYear": release_year,
+                "imdbId": detected_imdb,
             }
 
     # 3) Plain Series directory vs Movie
@@ -794,13 +1180,24 @@ def _parse_episode_path_info(
     else:
         media_type = "MOVIE"
 
+    best_clean = clean_title_parsed or _clean_media_fragment_with_year(stem, loose=True)[0] or clean_stem
+    # If filename itself became blank/junk (e.g. "videoplayback.mp4"), fall back to non-generic parent directory
+    if (not clean_title_parsed and Path(full_path).parent.name.lower() not in _GENERIC_MEDIA_DIRS):
+        parent_clean = _clean_media_fragment(Path(full_path).parent.name)
+        if parent_clean:
+            best_clean = parent_clean
+            if release_year is None:
+                _, p_yr = _clean_media_fragment_with_year(Path(full_path).parent.name, loose=False)
+                release_year = p_yr
+
     return {
         "mediaType": media_type,
         "seriesName": None,
         "seasonNumber": None,
         "episodeNumber": None,
-        "cleanTitle": _clean_media_fragment(stem) or clean_stem,
+        "cleanTitle": best_clean,
         "releaseYear": release_year,
+        "imdbId": detected_imdb,
     }
 
 
@@ -808,27 +1205,20 @@ def _parse_media_query(entry: dict) -> Tuple[str, Optional[int], str]:
     mtype = str(entry.get("mediaType") or "MOVIE").upper()
     if mtype == "GAME":
         raw_g = str(entry.get("title") or "")
-        work_g = _clean_media_fragment(raw_g)
-        yr_g = entry.get("releaseYear")
-        if yr_g:
-            work_g = re.sub(rf"[\[(\s]*{yr_g}[\])\s]*", " ", work_g).strip()
-        return (work_g or raw_g.strip(), yr_g, "game")
+        work_g, yr_g = _clean_media_fragment_with_year(raw_g, loose=False)
+        yr_final = entry.get("releaseYear") or yr_g
+        return (work_g or raw_g.strip(), yr_final, "game")
 
     is_series = mtype in ("SERIES", "EPISODE") or bool(entry.get("seriesName"))
     raw = str(entry.get("seriesName") or "") if (mtype == "EPISODE" and entry.get("seriesName")) else str(entry.get("title") or "")
     if _SEASON_EP_RE.search(raw) or _SEASON_EP_RE.search(str(entry.get("title") or "")):
         is_series = True
-    work = _SEASON_EP_RE.sub(" ", raw).replace(".", " ").replace("_", " ")
-    yr = entry.get("releaseYear")
-    if yr is None:
-        ym = _YEAR_RE.search(work)
-        if ym and ym.group(1).isdigit():
-            yr = int(ym.group(1))
-    work = _RELEASE_TAG_RE.sub(" ", work)
-    if yr:
-        work = re.sub(rf"[\[(\s]*{yr}[\])\s]*", " ", work)
-    work = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", work)
-    work = re.sub(r"\s+", " ", work).strip(" -:|")
+    raw_before_ep = _SEASON_EP_RE.sub(" ", raw)
+    work, parsed_yr = _clean_media_fragment_with_year(raw_before_ep, loose=False)
+    if not work:
+        work, loose_yr = _clean_media_fragment_with_year(raw_before_ep, loose=True)
+        parsed_yr = parsed_yr or loose_yr
+    yr = entry.get("releaseYear") or parsed_yr
     return (work or str(entry.get("seriesName") or entry.get("title") or "").strip(), yr, "tv" if is_series else "movie")
 
 
@@ -919,6 +1309,342 @@ def _http_get_text_safe(url: str, extra_headers: Optional[Dict[str, str]] = None
         return None
 
 
+_TRANSCODE_CAPS_LOCK = threading.Lock()
+_TRANSCODE_CAPS_CACHE: Optional[dict] = None
+
+
+def _normalize_transcode_vendor(raw: Optional[str]) -> str:
+    val = str(raw or "").strip().lower()
+    if val in ("intel", "qsv"):
+        return "intel"
+    if val in ("amd", "amf", "radeon"):
+        return "amd"
+    if val in ("sw", "software", "cpu"):
+        return "software"
+    if val in ("direct", "none", "off"):
+        return "direct"
+    return "auto"
+
+
+def _normalize_transcode_codec(raw: Optional[str]) -> str:
+    val = str(raw or "").strip().lower()
+    if val in ("hevc", "h265", "x265"):
+        return "hevc"
+    return "h264"
+
+
+def _normalize_transcode_bitrate(raw: Optional[str]) -> str:
+    val = re.sub(r"\s+", "", str(raw or "").strip())
+    if re.match(r"^\d+(\.\d+)?[kKmM]$", val):
+        return val
+    if val.isdigit() and int(val) > 0:
+        num = int(val)
+        return f"{num}M" if num <= 60 else f"{num}k"
+    return "8M"
+
+
+def _scan_linux_drm_devices() -> Tuple[Optional[str], Optional[str], List[dict]]:
+    intel_node: Optional[str] = None
+    amd_node: Optional[str] = None
+    devices: List[dict] = []
+    lspci_lines: List[str] = []
+    try:
+        lspci_bin = shutil.which("lspci")
+        if lspci_bin:
+            out = subprocess.check_output([lspci_bin], stderr=subprocess.DEVNULL, timeout=3).decode("utf-8", errors="replace")
+            for ln in out.splitlines():
+                if any(tok in ln for tok in ("VGA", "Display", "3D")):
+                    lspci_lines.append(ln.strip())
+    except Exception:
+        pass
+
+    drm_root = Path("/sys/class/drm")
+    if drm_root.is_dir():
+        for entry in sorted(drm_root.iterdir()):
+            if not entry.name.startswith("renderD"):
+                continue
+            dev_node = f"/dev/dri/{entry.name}"
+            if not os.path.exists(dev_node):
+                continue
+            vendor_hex = ""
+            try:
+                vendor_hex = (entry / "device" / "vendor").read_text(encoding="utf-8", errors="ignore").strip().lower()
+            except OSError:
+                pass
+            if vendor_hex == "0x8086":
+                vendor = "intel"
+                if intel_node is None:
+                    intel_node = dev_node
+                label = next((ln for ln in lspci_lines if "intel" in ln.lower()), "Intel GPU")
+                devices.append({"vendor": "intel", "device": dev_node, "name": label})
+            elif vendor_hex == "0x1002":
+                vendor = "amd"
+                if amd_node is None:
+                    amd_node = dev_node
+                label = next((ln for ln in lspci_lines if any(k in ln.lower() for k in ("amd", "ati", "radeon"))), "AMD Radeon GPU")
+                devices.append({"vendor": "amd", "device": dev_node, "name": label})
+    if not devices and lspci_lines:
+        for ln in lspci_lines:
+            low = ln.lower()
+            if "intel" in low:
+                devices.append({"vendor": "intel", "device": "", "name": ln})
+            elif "amd" in low or "ati" in low or "radeon" in low:
+                devices.append({"vendor": "amd", "device": "", "name": ln})
+    return intel_node, amd_node, devices
+
+
+def _probe_ffmpeg_encoder(ffmpeg_bin: str, args: List[str]) -> bool:
+    try:
+        proc = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y"] + args + ["-f", "null", "-"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def detect_transcode_capabilities(force_refresh: bool = False) -> dict:
+    global _TRANSCODE_CAPS_CACHE
+    with _TRANSCODE_CAPS_LOCK:
+        if _TRANSCODE_CAPS_CACHE is not None and not force_refresh:
+            return dict(_TRANSCODE_CAPS_CACHE)
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    ffprobe_bin = shutil.which("ffprobe")
+    intel_node, amd_node, gpu_devices = _scan_linux_drm_devices()
+
+    listed_encoders: set = set()
+    if ffmpeg_bin:
+        try:
+            enc_out = subprocess.check_output(
+                [ffmpeg_bin, "-hide_banner", "-encoders"],
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            ).decode("utf-8", errors="replace")
+            for ln in enc_out.splitlines():
+                parts = ln.strip().split()
+                if len(parts) >= 2 and parts[0].startswith("V"):
+                    listed_encoders.add(parts[1].strip())
+        except Exception:
+            pass
+
+    intel_qsv: List[str] = []
+    intel_vaapi: List[str] = []
+    amd_amf: List[str] = []
+    amd_vaapi: List[str] = []
+    software_encs: List[str] = []
+
+    if ffmpeg_bin:
+        # Probe Intel QSV
+        if intel_node or any(d.get("vendor") == "intel" for d in gpu_devices):
+            for enc in ("h264_qsv", "hevc_qsv"):
+                if enc in listed_encoders:
+                    qargs = ["-qsv_device", intel_node] if intel_node else []
+                    qargs += ["-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12", "-c:v", enc]
+                    if _probe_ffmpeg_encoder(ffmpeg_bin, qargs):
+                        intel_qsv.append(enc)
+            if intel_node:
+                for enc in ("h264_vaapi", "hevc_vaapi"):
+                    if enc in listed_encoders:
+                        vargs = ["-vaapi_device", intel_node, "-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", enc]
+                        if _probe_ffmpeg_encoder(ffmpeg_bin, vargs):
+                            intel_vaapi.append(enc)
+
+        # Probe AMD AMF & VA-API
+        if amd_node or any(d.get("vendor") == "amd" for d in gpu_devices):
+            for enc in ("h264_amf", "hevc_amf"):
+                if enc in listed_encoders:
+                    aargs = ["-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12", "-c:v", enc]
+                    if _probe_ffmpeg_encoder(ffmpeg_bin, aargs):
+                        amd_amf.append(enc)
+            if amd_node:
+                for enc in ("h264_vaapi", "hevc_vaapi"):
+                    if enc in listed_encoders:
+                        vargs = ["-vaapi_device", amd_node, "-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", enc]
+                        if _probe_ffmpeg_encoder(ffmpeg_bin, vargs):
+                            amd_vaapi.append(enc)
+
+        for enc in ("libx264", "libx265"):
+            if enc in listed_encoders:
+                software_encs.append(enc)
+
+    intel_encoders = intel_qsv + intel_vaapi
+    amd_encoders = amd_amf + amd_vaapi
+    intel_avail = len(intel_encoders) > 0
+    amd_avail = len(amd_encoders) > 0
+
+    if intel_qsv:
+        default_backend = f"Intel QSV ({intel_qsv[0]})"
+    elif intel_vaapi:
+        default_backend = f"Intel VA-API ({intel_vaapi[0]})"
+    elif amd_amf:
+        default_backend = f"AMD AMF ({amd_amf[0]})"
+    elif amd_vaapi:
+        default_backend = f"AMD VA-API ({amd_vaapi[0]})"
+    elif software_encs:
+        default_backend = f"Software CPU ({software_encs[0]})"
+    else:
+        default_backend = "Unavailable (FFmpeg missing)"
+
+    snap = {
+        "ffmpegAvailable": ffmpeg_bin is not None,
+        "ffprobeAvailable": ffprobe_bin is not None,
+        "ffmpegPath": ffmpeg_bin or "",
+        "intelAvailable": intel_avail,
+        "amdAvailable": amd_avail,
+        "intelNode": intel_node or "",
+        "amdNode": amd_node or "",
+        "intelQsvEncoders": intel_qsv,
+        "intelVaapiEncoders": intel_vaapi,
+        "intelEncoders": intel_encoders,
+        "amdAmfEncoders": amd_amf,
+        "amdVaapiEncoders": amd_vaapi,
+        "amdEncoders": amd_encoders,
+        "softwareEncoders": software_encs,
+        "gpuDevices": gpu_devices,
+        "activeBackendLabel": default_backend,
+    }
+    with _TRANSCODE_CAPS_LOCK:
+        _TRANSCODE_CAPS_CACHE = dict(snap)
+    return snap
+
+
+def build_transcode_candidates(
+    caps: dict,
+    mode: str,
+    codec: str,
+    max_height: int,
+    bitrate: str,
+    hw_decode: bool,
+    preferred_vendor: str,
+    input_path: str,
+    start_sec: float,
+    fmt: str,
+) -> List[Tuple[str, List[str]]]:
+    norm_mode = (mode or "auto").strip().lower()
+    norm_codec = _normalize_transcode_codec(codec)
+    eff_bitrate = _normalize_transcode_bitrate(bitrate)
+    h_int = int(max_height) if max_height and int(max_height) >= 240 else 0
+    scale_expr = f"scale=-2:min({h_int}\\,ih)" if h_int > 0 else "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+
+    intel_node = str(caps.get("intelNode") or "")
+    amd_node = str(caps.get("amdNode") or "")
+    intel_qsv = list(caps.get("intelQsvEncoders") or [])
+    intel_vaapi = list(caps.get("intelVaapiEncoders") or [])
+    amd_amf = list(caps.get("amdAmfEncoders") or [])
+    amd_vaapi = list(caps.get("amdVaapiEncoders") or [])
+    sw_encs = list(caps.get("softwareEncoders") or [])
+
+    qsv_enc = ("hevc_qsv" if (norm_codec == "hevc" and "hevc_qsv" in intel_qsv) else ("h264_qsv" if "h264_qsv" in intel_qsv else (intel_qsv[0] if intel_qsv else "")))
+    intel_va_enc = ("hevc_vaapi" if (norm_codec == "hevc" and "hevc_vaapi" in intel_vaapi) else ("h264_vaapi" if "h264_vaapi" in intel_vaapi else (intel_vaapi[0] if intel_vaapi else "")))
+    amf_enc = ("hevc_amf" if (norm_codec == "hevc" and "hevc_amf" in amd_amf) else ("h264_amf" if "h264_amf" in amd_amf else (amd_amf[0] if amd_amf else "")))
+    amd_va_enc = ("hevc_vaapi" if (norm_codec == "hevc" and "hevc_vaapi" in amd_vaapi) else ("h264_vaapi" if "h264_vaapi" in amd_vaapi else (amd_vaapi[0] if amd_vaapi else "")))
+    sw_enc = ("libx265" if (norm_codec == "hevc" and "libx265" in sw_encs) else "libx264")
+
+    order: List[str] = []
+    if norm_mode == "intel":
+        order = ["intel_qsv", "intel_vaapi", "sw"]
+    elif norm_mode == "qsv":
+        order = ["intel_qsv", "sw"]
+    elif norm_mode == "amd":
+        order = ["amd_amf", "amd_vaapi", "sw"]
+    elif norm_mode == "amf":
+        order = ["amd_amf", "sw"]
+    elif norm_mode == "vaapi":
+        order = ["intel_vaapi", "amd_vaapi", "sw"]
+    elif norm_mode in ("software", "sw", "cpu"):
+        order = ["sw"]
+    else:
+        if preferred_vendor == "intel":
+            order = ["intel_qsv", "intel_vaapi", "amd_amf", "amd_vaapi", "sw"]
+        elif preferred_vendor == "amd":
+            order = ["amd_amf", "amd_vaapi", "intel_qsv", "intel_vaapi", "sw"]
+        elif preferred_vendor == "software":
+            order = ["sw"]
+        else:
+            order = ["intel_qsv", "amd_amf", "intel_vaapi", "amd_vaapi", "sw"]
+
+    common_out = [
+        "-map", "0:v:0",
+        "-map", "0:a:0?",
+        "-sn",
+        "-c:a", "aac",
+        "-ac", "2",
+        "-b:a", "192k",
+    ]
+    if fmt == "ts":
+        mux_out = ["-f", "mpegts", "pipe:1"]
+    else:
+        mux_out = ["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]
+
+    seek_args = ["-ss", f"{start_sec:.3f}"] if start_sec and start_sec > 0.1 else []
+
+    candidates: List[Tuple[str, List[str]]] = []
+    for backend in order:
+        if backend == "intel_qsv" and qsv_enc:
+            pre = []
+            if hw_decode:
+                pre += ["-hwaccel", "qsv"] if not intel_node else ["-qsv_device", intel_node, "-hwaccel", "auto"]
+            elif intel_node:
+                pre += ["-qsv_device", intel_node]
+            cmd = (
+                pre
+                + seek_args
+                + ["-i", input_path, "-vf", f"{scale_expr},format=nv12", "-c:v", qsv_enc, "-preset", "veryfast", "-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-bufsize", eff_bitrate, "-g", "48"]
+                + common_out
+                + mux_out
+            )
+            candidates.append((f"Intel QSV ({qsv_enc})", cmd))
+        elif backend == "intel_vaapi" and intel_va_enc and intel_node:
+            pre = ["-vaapi_device", intel_node]
+            if hw_decode:
+                pre += ["-hwaccel", "vaapi", "-hwaccel_device", intel_node]
+            cmd = (
+                pre
+                + seek_args
+                + ["-i", input_path, "-vf", f"{scale_expr},format=nv12,hwupload", "-c:v", intel_va_enc, "-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-g", "48"]
+                + common_out
+                + mux_out
+            )
+            candidates.append((f"Intel VA-API ({intel_va_enc})", cmd))
+        elif backend == "amd_amf" and amf_enc:
+            pre = ["-hwaccel", "auto"] if hw_decode else []
+            cmd = (
+                pre
+                + seek_args
+                + ["-i", input_path, "-vf", f"{scale_expr},format=nv12", "-c:v", amf_enc, "-usage", "transcoding", "-quality", "balanced", "-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-g", "48"]
+                + common_out
+                + mux_out
+            )
+            candidates.append((f"AMD AMF ({amf_enc})", cmd))
+        elif backend == "amd_vaapi" and amd_va_enc and amd_node:
+            pre = ["-vaapi_device", amd_node]
+            if hw_decode:
+                pre += ["-hwaccel", "vaapi", "-hwaccel_device", amd_node]
+            cmd = (
+                pre
+                + seek_args
+                + ["-i", input_path, "-vf", f"{scale_expr},format=nv12,hwupload", "-c:v", amd_va_enc, "-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-g", "48"]
+                + common_out
+                + mux_out
+            )
+            candidates.append((f"AMD VA-API ({amd_va_enc})", cmd))
+        elif backend == "sw":
+            cmd = (
+                seek_args
+                + ["-i", input_path, "-vf", f"{scale_expr},format=yuv420p", "-c:v", sw_enc, "-preset", "veryfast", "-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-bufsize", eff_bitrate, "-g", "48"]
+                + common_out
+                + mux_out
+            )
+            candidates.append((f"Software ({sw_enc})", cmd))
+
+    return candidates
+
+
+
 class LinuxHostStore:
     def __init__(
         self,
@@ -973,6 +1699,11 @@ class LinuxHostStore:
         self.tailscale_auth_url: str = ""
         self.tailscale_status_message: str = "Remote access off"
         self._tailscale_lock = threading.Lock()
+        self.transcode_vendor: str = "auto"
+        self.transcode_codec: str = "h264"
+        self.transcode_max_height: int = 1080
+        self.transcode_bitrate: str = "8M"
+        self.transcode_hw_decode: bool = True
 
         self.auto_check_updates: bool = True
         self.last_update_check_at: int = 0
@@ -1002,6 +1733,7 @@ class LinuxHostStore:
         self._update_lock = threading.Lock()
         self._relaunch_callback = None
         self._close_window_callback = None
+        self.tv_game_sessions = RemoteTvGameSessionManager()
 
         if self.state_path and os.path.isfile(self.state_path):
             _enforce_owner_only(os.path.dirname(self.state_path), is_dir=True)
@@ -1113,6 +1845,19 @@ class LinuxHostStore:
                 self.prefer_native_retroarch = bool(data.get("preferNativeRetroArch", False))
             if "remoteAccessTailscaleEnabled" in data:
                 self.remote_access_tailscale_enabled = bool(data.get("remoteAccessTailscaleEnabled", False))
+            if "transcodeVendor" in data:
+                self.transcode_vendor = _normalize_transcode_vendor(data.get("transcodeVendor"))
+            if "transcodeCodec" in data:
+                self.transcode_codec = _normalize_transcode_codec(data.get("transcodeCodec"))
+            if "transcodeMaxHeight" in data:
+                try:
+                    self.transcode_max_height = int(data.get("transcodeMaxHeight") or 0)
+                except Exception:
+                    pass
+            if "transcodeBitrate" in data:
+                self.transcode_bitrate = _normalize_transcode_bitrate(data.get("transcodeBitrate"))
+            if "transcodeHwDecode" in data:
+                self.transcode_hw_decode = bool(data.get("transcodeHwDecode", True))
         except Exception:
             pass
 
@@ -1141,6 +1886,11 @@ class LinuxHostStore:
                         "retroarchCoresDir": self.retroarch_cores_dir,
                         "preferNativeRetroArch": self.prefer_native_retroarch,
                         "remoteAccessTailscaleEnabled": self.remote_access_tailscale_enabled,
+                        "transcodeVendor": self.transcode_vendor,
+                        "transcodeCodec": self.transcode_codec,
+                        "transcodeMaxHeight": self.transcode_max_height,
+                        "transcodeBitrate": self.transcode_bitrate,
+                        "transcodeHwDecode": self.transcode_hw_decode,
                         "folders": self.folders,
                         "tokens": sorted(self.tokens),
                         "progress": self.progress,
@@ -1162,6 +1912,17 @@ class LinuxHostStore:
             _enforce_owner_only(self.state_path, is_dir=False)
         except Exception:
             pass
+
+    def get_transcode_payload(self, refresh: bool = False) -> dict:
+        caps = detect_transcode_capabilities(force_refresh=refresh)
+        with self.lock:
+            out = dict(caps)
+            out["preferredVendor"] = self.transcode_vendor
+            out["preferredCodec"] = self.transcode_codec
+            out["defaultMaxHeight"] = self.transcode_max_height
+            out["defaultBitrate"] = self.transcode_bitrate
+            out["hwDecode"] = self.transcode_hw_decode
+        return out
 
     def _ensure_profiles_initialized(self) -> None:
         with self.lock:
@@ -1447,6 +2208,11 @@ class LinuxHostStore:
         retroarch_cores_dir: Optional[str] = None,
         prefer_native_retroarch: Optional[bool] = None,
         remote_access_tailscale_enabled: Optional[bool] = None,
+        transcode_vendor: Optional[str] = None,
+        transcode_codec: Optional[str] = None,
+        transcode_max_height: Optional[int] = None,
+        transcode_bitrate: Optional[str] = None,
+        transcode_hw_decode: Optional[bool] = None,
     ) -> dict:
         restart_needed = False
         cert_msg = ""
@@ -1498,6 +2264,19 @@ class LinuxHostStore:
                 self.remote_access_tailscale_enabled = new_ts
                 if not new_ts:
                     self.tailscale_status_message = "Remote access off"
+            if transcode_vendor is not None:
+                self.transcode_vendor = _normalize_transcode_vendor(transcode_vendor)
+            if transcode_codec is not None:
+                self.transcode_codec = _normalize_transcode_codec(transcode_codec)
+            if transcode_max_height is not None:
+                try:
+                    self.transcode_max_height = int(transcode_max_height)
+                except Exception:
+                    pass
+            if transcode_bitrate is not None:
+                self.transcode_bitrate = _normalize_transcode_bitrate(transcode_bitrate)
+            if transcode_hw_decode is not None:
+                self.transcode_hw_decode = bool(transcode_hw_decode)
             self._save_state()
         if ts_turned_on:
             self.detect_tailscale_status(trigger_up=False)
@@ -1720,134 +2499,372 @@ class LinuxHostStore:
         cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (item_id or "").strip()).strip("_")
         return (cleaned[:80] if cleaned else "game")
 
-    def load_game_autosave(self, item_id: str) -> dict:
+    def _compute_game_sync_key(self, title: str, system: str) -> str:
+        sys_clean = re.sub(r"[^a-z0-9]", "", (system or "nes").strip().lower())
+        sys_norm = "snes" if sys_clean == "snes" else "nes"
+        ascii_title = unicodedata.normalize("NFKD", str(title or "")).encode("ascii", "ignore").decode("ascii").lower()
+        stripped = re.sub(r"(\([^)]*\)|\[[^\]]*\])", " ", ascii_title)
+        slug = re.sub(r"[^a-z0-9]+", "_", stripped).strip("_")[:64] or "game"
+        return f"{sys_norm}_{slug}"
+
+    def _resolve_game_cache_keys(self, item_id: str, sync_key: str = "") -> List[str]:
+        keys: List[str] = []
+        clean_sk = (sync_key or "").strip()
+        if not clean_sk:
+            with self.lock:
+                entry = self.by_id.get(item_id)
+            if entry:
+                clean_sk = self._compute_game_sync_key(
+                    entry.get("title") or "",
+                    entry.get("romSystem") or "nes",
+                )
+        if clean_sk:
+            sk_key = f"sk_{self._sanitize_game_cache_key(clean_sk)}"
+            keys.append(sk_key)
+        item_key = self._sanitize_game_cache_key(item_id)
+        if item_key and item_key not in keys:
+            keys.append(item_key)
+        return keys
+
+    def _read_game_cache_for_key(self, cache_dir: str, key: str) -> dict:
+        meta_path = os.path.join(cache_dir, f"{key}.meta.json")
+        meta: dict = {}
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    meta = json.loads(mf.read()) or {}
+            except Exception:
+                meta = {}
+        top_ts = int(meta.get("updatedAt") or 0)
+        state_path = os.path.join(cache_dir, f"{key}.state")
+        sram_path = os.path.join(cache_dir, f"{key}.srm")
+
+        state_b64 = ""
+        state_ts = int(meta.get("stateUpdatedAt") or 0)
+        if os.path.isfile(state_path):
+            with open(state_path, "rb") as sf:
+                sb = sf.read()
+            if sb:
+                state_b64 = base64.b64encode(sb).decode("ascii")
+                if state_ts <= 0:
+                    state_ts = top_ts or int(os.path.getmtime(state_path) * 1000)
+
+        sram_b64 = ""
+        sram_ts = int(meta.get("sramUpdatedAt") or 0)
+        if os.path.isfile(sram_path):
+            with open(sram_path, "rb") as rf:
+                rb = rf.read()
+            if rb:
+                sram_b64 = base64.b64encode(rb).decode("ascii")
+                if sram_ts <= 0:
+                    sram_ts = top_ts or int(os.path.getmtime(sram_path) * 1000)
+
+        slot_ts_map = meta.get("slotUpdatedAt") if isinstance(meta.get("slotUpdatedAt"), dict) else {}
+        slots: dict = {}
+        for slot in range(4):
+            sp = os.path.join(cache_dir, f"{key}.slot{slot}.state")
+            if os.path.isfile(sp):
+                with open(sp, "rb") as slf:
+                    slb = slf.read()
+                if slb:
+                    sts = int(slot_ts_map.get(str(slot)) or 0)
+                    if sts <= 0:
+                        sts = top_ts or int(os.path.getmtime(sp) * 1000)
+                    slots[str(slot)] = {
+                        "slot": slot,
+                        "stateBase64": base64.b64encode(slb).decode("ascii"),
+                        "updatedAt": sts,
+                        "size": len(slb),
+                    }
+        return {
+            "title": str(meta.get("title") or ""),
+            "system": str(meta.get("system") or ""),
+            "coreId": str(meta.get("coreId") or ""),
+            "syncKey": str(meta.get("syncKey") or ""),
+            "updatedAt": max([top_ts, state_ts, sram_ts] + [v["updatedAt"] for v in slots.values()]),
+            "stateBase64": state_b64,
+            "stateUpdatedAt": state_ts,
+            "sramBase64": sram_b64,
+            "sramUpdatedAt": sram_ts,
+            "slots": slots,
+        }
+
+    def load_game_saves_bundle(self, item_id: str, sync_key: str = "") -> dict:
         result: dict = {"ok": True, "itemId": item_id, "exists": False}
         try:
             cache_dir = self.get_game_cache_dir()
-            key = self._sanitize_game_cache_key(item_id)
-            state_path = os.path.join(cache_dir, f"{key}.state")
-            sram_path = os.path.join(cache_dir, f"{key}.srm")
-            meta_path = os.path.join(cache_dir, f"{key}.meta.json")
+            keys = self._resolve_game_cache_keys(item_id, sync_key)
+            best_title = ""
+            best_sys = ""
+            best_core = ""
+            best_sk = sync_key
+            best_state_b64 = ""
+            best_state_ts = 0
+            best_sram_b64 = ""
+            best_sram_ts = 0
+            merged_slots: dict = {}
 
-            state_b64 = ""
-            sram_b64 = ""
-            state_size = 0
-            sram_size = 0
-            if os.path.isfile(state_path):
-                with open(state_path, "rb") as sf:
-                    sb = sf.read()
-                if sb:
-                    state_size = len(sb)
-                    state_b64 = base64.b64encode(sb).decode("ascii")
-            if os.path.isfile(sram_path):
-                with open(sram_path, "rb") as rf:
-                    rb = rf.read()
-                if rb:
-                    sram_size = len(rb)
-                    sram_b64 = base64.b64encode(rb).decode("ascii")
-            if not state_b64 and not sram_b64:
+            for k in keys:
+                snap = self._read_game_cache_for_key(cache_dir, k)
+                if snap["title"] and not best_title:
+                    best_title = snap["title"]
+                if snap["system"] and not best_sys:
+                    best_sys = snap["system"]
+                if snap["coreId"] and not best_core:
+                    best_core = snap["coreId"]
+                if snap["syncKey"] and not best_sk:
+                    best_sk = snap["syncKey"]
+                if snap["stateBase64"] and snap["stateUpdatedAt"] >= best_state_ts:
+                    best_state_b64 = snap["stateBase64"]
+                    best_state_ts = snap["stateUpdatedAt"]
+                if snap["sramBase64"] and snap["sramUpdatedAt"] >= best_sram_ts:
+                    best_sram_b64 = snap["sramBase64"]
+                    best_sram_ts = snap["sramUpdatedAt"]
+                for s_str, s_obj in snap["slots"].items():
+                    prev = merged_slots.get(s_str)
+                    if prev is None or s_obj["updatedAt"] >= prev["updatedAt"]:
+                        merged_slots[s_str] = s_obj
+
+            if not best_state_b64 and not best_sram_b64 and not merged_slots:
                 return result
 
-            meta: dict = {}
-            if os.path.isfile(meta_path):
-                try:
-                    with open(meta_path, "r", encoding="utf-8") as mf:
-                        meta = json.loads(mf.read()) or {}
-                except Exception:
-                    meta = {}
-
+            top_ts = max([best_state_ts, best_sram_ts] + [v["updatedAt"] for v in merged_slots.values()])
             result.update(
                 {
                     "exists": True,
-                    "title": str(meta.get("title") or ""),
-                    "system": str(meta.get("system") or ""),
-                    "coreId": str(meta.get("coreId") or ""),
-                    "updatedAt": int(meta.get("updatedAt") or 0),
-                    "stateSize": state_size,
-                    "sramSize": sram_size,
-                    "stateBase64": state_b64,
-                    "sramBase64": sram_b64,
+                    "title": best_title,
+                    "system": best_sys,
+                    "coreId": best_core,
+                    "syncKey": best_sk,
+                    "updatedAt": top_ts,
+                    "stateUpdatedAt": best_state_ts,
+                    "sramUpdatedAt": best_sram_ts,
+                    "stateBase64": best_state_b64,
+                    "sramBase64": best_sram_b64,
+                    "slots": merged_slots,
                 }
             )
             return result
         except Exception as exc:
-            self.log_event(f"Failed to read game auto-save cache: {exc}")
+            self.log_event(f"Failed to read multi-slot game cache: {exc}")
             return result
 
-    def save_game_autosave(self, item_id: str, payload: dict) -> Tuple[bool, dict]:
+    def save_game_saves_bundle(self, item_id: str, payload: dict) -> Tuple[bool, dict]:
         max_bytes = 24 * 1024 * 1024
         try:
-            state_b64 = str(payload.get("stateBase64") or "").strip()
-            sram_b64 = str(payload.get("sramBase64") or "").strip()
             title = str(payload.get("title") or "").strip()
             system_name = str(payload.get("system") or "").strip()
             core_id = str(payload.get("coreId") or "").strip()
-
-            if not title:
+            sync_key = str(payload.get("syncKey") or "").strip()
+            if not title or not system_name or not sync_key:
                 with self.lock:
                     entry = self.by_id.get(item_id)
                 if entry:
-                    title = str(entry.get("title") or "")
+                    if not title:
+                        title = str(entry.get("title") or "")
                     if not system_name:
-                        system_name = str(entry.get("romSystem") or "")
+                        system_name = str(entry.get("romSystem") or "nes")
+                if not sync_key and title:
+                    sync_key = self._compute_game_sync_key(title, system_name or "nes")
 
-            state_bytes = b""
-            sram_bytes = b""
-            if state_b64:
-                state_bytes = base64.b64decode(state_b64)
-                if len(state_bytes) > max_bytes:
-                    return False, {"ok": False, "error": "Save state exceeds cache size limit."}
-            if sram_b64:
-                sram_bytes = base64.b64decode(sram_b64)
-                if len(sram_bytes) > max_bytes:
-                    return False, {"ok": False, "error": "SRAM exceeds cache size limit."}
-            if not state_bytes and not sram_bytes:
+            now_ms = int(time.time() * 1000)
+            req_top_ts = int(payload.get("updatedAt") or now_ms)
+            req_state_ts = int(payload.get("stateUpdatedAt") or req_top_ts)
+            req_sram_ts = int(payload.get("sramUpdatedAt") or req_top_ts)
+
+            state_b64 = str(payload.get("stateBase64") or "").strip()
+            sram_b64 = str(payload.get("sramBase64") or "").strip()
+            state_bytes = base64.b64decode(state_b64) if state_b64 else b""
+            sram_bytes = base64.b64decode(sram_b64) if sram_b64 else b""
+            if len(state_bytes) > max_bytes or len(sram_bytes) > max_bytes:
+                return False, {"ok": False, "error": "Save data exceeds cache size limit."}
+
+            raw_slots = payload.get("slots") if isinstance(payload.get("slots"), dict) else {}
+            parsed_slots: Dict[int, Tuple[bytes, int]] = {}
+            for slot in range(4):
+                sobj = raw_slots.get(str(slot))
+                if isinstance(sobj, dict):
+                    sb64 = str(sobj.get("stateBase64") or "").strip()
+                    if sb64:
+                        sbytes = base64.b64decode(sb64)
+                        if len(sbytes) > max_bytes:
+                            return False, {"ok": False, "error": f"Slot {slot + 1} exceeds cache size limit."}
+                        sts = int(sobj.get("updatedAt") or req_top_ts)
+                        parsed_slots[slot] = (sbytes, sts)
+
+            if not state_bytes and not sram_bytes and not parsed_slots:
                 return False, {"ok": False, "error": "No save data provided."}
 
             cache_dir = self.get_game_cache_dir()
-            key = self._sanitize_game_cache_key(item_id)
-            state_path = os.path.join(cache_dir, f"{key}.state")
-            sram_path = os.path.join(cache_dir, f"{key}.srm")
-            meta_path = os.path.join(cache_dir, f"{key}.meta.json")
+            keys = self._resolve_game_cache_keys(item_id, sync_key)
 
-            if state_bytes:
-                with open(state_path, "wb") as sf:
-                    sf.write(state_bytes)
-                _enforce_owner_only(state_path, is_dir=False)
-            if sram_bytes:
-                with open(sram_path, "wb") as rf:
-                    rf.write(sram_bytes)
-                _enforce_owner_only(sram_path, is_dir=False)
+            for key in keys:
+                meta_path = os.path.join(cache_dir, f"{key}.meta.json")
+                existing_meta: dict = {}
+                if os.path.isfile(meta_path):
+                    try:
+                        with open(meta_path, "r", encoding="utf-8") as mf:
+                            existing_meta = json.loads(mf.read()) or {}
+                    except Exception:
+                        existing_meta = {}
 
-            now_ms = int(time.time() * 1000)
-            final_state_size = os.path.getsize(state_path) if os.path.isfile(state_path) else 0
-            final_sram_size = os.path.getsize(sram_path) if os.path.isfile(sram_path) else 0
-            meta = {
-                "itemId": item_id,
-                "title": title,
-                "system": system_name,
-                "coreId": core_id,
-                "updatedAt": now_ms,
-                "hasState": final_state_size > 0,
-                "hasSram": final_sram_size > 0,
-                "stateSize": final_state_size,
-                "sramSize": final_sram_size,
-            }
-            with open(meta_path, "w", encoding="utf-8") as mf:
-                json.dump(meta, mf)
-            _enforce_owner_only(meta_path, is_dir=False)
+                ex_state_ts = int(existing_meta.get("stateUpdatedAt") or existing_meta.get("updatedAt") or 0)
+                ex_sram_ts = int(existing_meta.get("sramUpdatedAt") or existing_meta.get("updatedAt") or 0)
+                ex_slot_ts = existing_meta.get("slotUpdatedAt") if isinstance(existing_meta.get("slotUpdatedAt"), dict) else {}
 
-            self.log_event(f"Auto-saved game cache for {title or item_id}")
+                state_path = os.path.join(cache_dir, f"{key}.state")
+                sram_path = os.path.join(cache_dir, f"{key}.srm")
+
+                if state_bytes and (req_state_ts >= ex_state_ts or not os.path.isfile(state_path)):
+                    with open(state_path, "wb") as sf:
+                        sf.write(state_bytes)
+                    _enforce_owner_only(state_path, is_dir=False)
+                    ex_state_ts = req_state_ts
+
+                if sram_bytes and (req_sram_ts >= ex_sram_ts or not os.path.isfile(sram_path)):
+                    with open(sram_path, "wb") as rf:
+                        rf.write(sram_bytes)
+                    _enforce_owner_only(sram_path, is_dir=False)
+                    ex_sram_ts = req_sram_ts
+
+                for slot, (sbytes, sts) in parsed_slots.items():
+                    sp = os.path.join(cache_dir, f"{key}.slot{slot}.state")
+                    prev_sts = int(ex_slot_ts.get(str(slot)) or 0)
+                    if sts >= prev_sts or not os.path.isfile(sp):
+                        with open(sp, "wb") as slf:
+                            slf.write(sbytes)
+                        _enforce_owner_only(sp, is_dir=False)
+                        ex_slot_ts[str(slot)] = sts
+
+                final_state_size = os.path.getsize(state_path) if os.path.isfile(state_path) else 0
+                final_sram_size = os.path.getsize(sram_path) if os.path.isfile(sram_path) else 0
+                best_updated = max([ex_state_ts, ex_sram_ts] + [int(v) for v in ex_slot_ts.values() if v])
+                new_meta = {
+                    "itemId": item_id,
+                    "title": title or str(existing_meta.get("title") or ""),
+                    "system": system_name or str(existing_meta.get("system") or ""),
+                    "coreId": core_id or str(existing_meta.get("coreId") or ""),
+                    "syncKey": sync_key or str(existing_meta.get("syncKey") or ""),
+                    "updatedAt": best_updated or now_ms,
+                    "stateUpdatedAt": ex_state_ts,
+                    "sramUpdatedAt": ex_sram_ts,
+                    "slotUpdatedAt": ex_slot_ts,
+                    "hasState": final_state_size > 0,
+                    "hasSram": final_sram_size > 0,
+                    "stateSize": final_state_size,
+                    "sramSize": final_sram_size,
+                }
+                with open(meta_path, "w", encoding="utf-8") as mf:
+                    json.dump(new_meta, mf)
+                _enforce_owner_only(meta_path, is_dir=False)
+
+            self.log_event(f"Synced game saves for {title or sync_key or item_id}")
             return True, {
                 "ok": True,
                 "itemId": item_id,
-                "updatedAt": now_ms,
-                "stateSize": final_state_size,
-                "sramSize": final_sram_size,
+                "syncKey": sync_key,
+                "updatedAt": max(req_state_ts, req_sram_ts, max([v[1] for v in parsed_slots.values()] or [0])),
                 "cacheDir": cache_dir,
             }
         except Exception as exc:
             return False, {"ok": False, "error": str(exc)}
+
+    def start_tv_game_session(self, item_id: str, host_header: str = "") -> Tuple[bool, dict]:
+        with self.lock:
+            entry = self.by_id.get(item_id)
+        if not entry or entry.get("mediaType") != "GAME":
+            return False, {"ok": False, "error": "Game item not found."}
+        file_path = entry.get("filePath") or ""
+        if not file_path or not os.path.isfile(file_path):
+            return False, {"ok": False, "error": "ROM file missing on disk."}
+
+        rom_sys = (entry.get("romSystem") or "nes").lower()
+        rom_bytes = b""
+        rom_name = os.path.basename(file_path)
+        if Path(file_path).suffix.lower() == ".zip":
+            extracted = extract_rom_bytes(file_path)
+            if not extracted:
+                return False, {"ok": False, "error": "No NES/SNES ROM found inside ZIP archive."}
+            rom_bytes, inner_name, _det_sys = extracted
+            rom_name = inner_name or rom_name
+        else:
+            with open(file_path, "rb") as rf:
+                rom_bytes = rf.read()
+
+        title = str(entry.get("title") or rom_name)
+        sync_key = self._compute_game_sync_key(title, rom_sys)
+        bundle = self.load_game_saves_bundle(item_id, sync_key=sync_key)
+        initial_state = base64.b64decode(bundle["stateBase64"]) if bundle.get("stateBase64") else b""
+        initial_sram = base64.b64decode(bundle["sramBase64"]) if bundle.get("sramBase64") else b""
+
+        setup = self.discover_retroarch_setup()
+        sess = self.tv_game_sessions.start_session(
+            item_id=item_id,
+            title=title,
+            system=rom_sys,
+            sync_key=sync_key,
+            rom_bytes=rom_bytes,
+            rom_name=rom_name,
+            cores=setup.get("cores", []),
+            cache_dir=self.get_game_cache_dir(),
+            initial_state=initial_state,
+            initial_sram=initial_sram,
+            save_callback=self.save_game_saves_bundle,
+        )
+
+        lan_ips = get_lan_ipv4_addresses()
+        public_host = ""
+        cleaned_hdr = (host_header or "").strip()
+        hdr_hostname = cleaned_hdr.split(":")[0].lower()
+        if cleaned_hdr and hdr_hostname not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+            public_host = cleaned_hdr if ":" in cleaned_hdr else f"{cleaned_hdr}:{self.port}"
+        elif lan_ips:
+            public_host = f"{lan_ips[0]}:{self.port}"
+        else:
+            public_host = f"127.0.0.1:{self.port}"
+
+        scheme = self.active_scheme()
+        gamepad_url = f"{scheme}://{public_host}/gamepad?s={sess.session_id}"
+        self.log_event(f"Started TV Arcade session for {title} ({sess.backend_label})")
+        return True, {
+            "ok": True,
+            "sessionId": sess.session_id,
+            "backend": sess.backend_label,
+            "note": sess.note,
+            "title": title,
+            "system": rom_sys,
+            "syncKey": sync_key,
+            "gamepadUrl": gamepad_url,
+            "qrPngUrl": f"/api/gamepad/qr.png?s={sess.session_id}",
+            "frameUrl": f"/api/games/session/{sess.session_id}/frame.png",
+            "statusUrl": f"/api/games/session/{sess.session_id}/status",
+        }
+
+    def load_game_autosave(self, item_id: str, sync_key: str = "") -> dict:
+        bundle = self.load_game_saves_bundle(item_id, sync_key=sync_key)
+        if not bundle.get("exists"):
+            return {"ok": True, "itemId": item_id, "exists": False}
+        st_b64 = bundle.get("stateBase64") or ""
+        sr_b64 = bundle.get("sramBase64") or ""
+        if not st_b64 and not sr_b64:
+            return {"ok": True, "itemId": item_id, "exists": False}
+        return {
+            "ok": True,
+            "itemId": item_id,
+            "exists": True,
+            "title": bundle.get("title", ""),
+            "system": bundle.get("system", ""),
+            "coreId": bundle.get("coreId", ""),
+            "syncKey": bundle.get("syncKey", ""),
+            "updatedAt": int(bundle.get("updatedAt") or 0),
+            "stateUpdatedAt": int(bundle.get("stateUpdatedAt") or 0),
+            "sramUpdatedAt": int(bundle.get("sramUpdatedAt") or 0),
+            "stateBase64": st_b64,
+            "sramBase64": sr_b64,
+        }
+
+    def save_game_autosave(self, item_id: str, payload: dict) -> Tuple[bool, dict]:
+        return self.save_game_saves_bundle(item_id, payload)
 
     def get_subtitle_cache_dir(self) -> str:
         cache_dir = os.path.join(os.path.dirname(self.state_path), "subtitles")
@@ -2273,6 +3290,7 @@ class LinuxHostStore:
                         continue
 
                     stem = Path(fname).stem
+                    detected_imdb_id = ""
                     if rom_info is not None:
                         rom_sys, rom_badge, _rom_entry = rom_info
                         clean_title = _clean_media_fragment(stem) or re.sub(r"[._]+", " ", stem).strip()
@@ -2292,6 +3310,7 @@ class LinuxHostStore:
                         episode_num = parsed_info["episodeNumber"]
                         media_type = parsed_info["mediaType"]
                         clean_title = parsed_info["cleanTitle"]
+                        detected_imdb_id = parsed_info.get("imdbId") or ""
                         rom_sys = ""
                         subtitle_val = ""
                         codec_badge = ext.lstrip(".").upper()
@@ -2326,6 +3345,7 @@ class LinuxHostStore:
                         "backdropUrl": f"/api/artwork/{item_id}?kind=backdrop" if backdrop_path else "",
                         "durationMs": dur_ms,
                         "releaseYear": release_year,
+                        "imdbId": detected_imdb_id,
                         "genres": [subtitle_val or series_name or parent_name],
                         "codecBadge": codec_badge,
                         "seriesName": series_name,
@@ -2406,41 +3426,66 @@ class LinuxHostStore:
             return "MOVIE"
         return None
 
-    def _search_imdb_suggestions(
+    def _query_imdb_find_html(
         self,
-        title: str,
-        media_type: str = "all",
-        year: Optional[int] = None,
+        search_text: str,
+        primary_query: str,
+        req_kind: str = "all",
+        req_year: Optional[int] = None,
         data_saver: bool = False,
-    ) -> List[dict]:
-        clean = re.sub(r"\s+", " ", (title or "").strip())
+    ) -> List[Tuple[float, dict]]:
+        clean = re.sub(r"\s+", " ", _fold_accents(search_text)).strip()
         if not clean:
             return []
-        first_ch = next((c.lower() for c in clean if c.isalnum()), "x")
-        url = f"https://v3.sg.media-imdb.com/suggestion/{first_ch}/{quote(clean)}.json"
-        res = _http_get_json_safe(url)
-        rows = (res or {}).get("d") or []
-        req_kind = (media_type or "all").strip().lower()
-        preferred: List[dict] = []
-        secondary: List[dict] = []
-        for item in rows:
+        html_text = _http_get_text_safe(f"https://www.imdb.com/find/?q={quote(clean)}&s=tt")
+        if not html_text:
+            return []
+        m_nd = re.search(r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>', html_text, re.DOTALL | re.IGNORECASE)
+        if not m_nd:
+            return []
+        try:
+            nd = json.loads(m_nd.group(1).strip())
+        except Exception:
+            return []
+        results = (
+            nd.get("props", {})
+            .get("pageProps", {})
+            .get("titleResults", {})
+            .get("results")
+            or []
+        )
+        scored: List[Tuple[float, dict]] = []
+        for idx, item in enumerate(results):
             if not isinstance(item, dict):
                 continue
             iid = str(item.get("id") or "").strip()
             if not iid.startswith("tt"):
                 continue
-            mapped_type = self._imdb_qid_to_media_type(str(item.get("qid") or item.get("q") or ""))
-            if not mapped_type:
+            label = str(item.get("titleNameText") or "").strip()
+            if not label:
                 continue
-            yr_val = item.get("y")
-            yr_int = int(yr_val) if isinstance(yr_val, int) or (isinstance(yr_val, str) and yr_val.isdigit()) else None
-            img = self._resize_imdb_image(str(((item.get("i") or {}).get("imageUrl")) or ""), data_saver=data_saver)
-            cast_raw = str(item.get("s") or "")
-            cast_list = [x.strip() for x in cast_raw.split(",") if x.strip()][:8]
+            raw_yr = str(item.get("titleReleaseText") or "")
+            m_y = re.search(r"((?:19|20)\d{2})", raw_yr)
+            yr_int = int(m_y.group(1)) if m_y else None
+            raw_type = str(item.get("titleTypeText") or item.get("imageType") or "").lower()
+            if "series" in raw_type or "tv mini" in raw_type:
+                mapped_type, qid_hint = "SERIES", "tvSeries"
+            elif "game" in raw_type:
+                mapped_type, qid_hint = "GAME", "videoGame"
+            else:
+                mapped_type, qid_hint = "MOVIE", "movie"
+            img_obj = item.get("titlePosterImageModel") or {}
+            img = self._resize_imdb_image(str(img_obj.get("url") or ""), data_saver=data_saver)
+            sc = _score_imdb_match(
+                label, qid_hint, yr_int, bool(img), idx, clean, primary_query, req_kind, req_year
+            )
+            if sc < 0:
+                continue
+            cast_list = [x.strip() for x in str(item.get("topCredits") or "").split(",") if x.strip()][:8]
             cand = {
                 "tmdbId": "",
                 "imdbId": iid,
-                "title": str(item.get("l") or "").strip(),
+                "title": label,
                 "releaseYear": yr_int,
                 "mediaType": mapped_type,
                 "overview": "",
@@ -2452,20 +3497,93 @@ class LinuxHostStore:
                 "communityRating": None,
                 "providerName": "IMDb",
             }
-            type_ok = (
-                req_kind in ("all", "", "auto")
-                or (req_kind in ("tv", "series", "episode") and mapped_type == "SERIES")
-                or (req_kind in ("game", "videogame") and mapped_type == "GAME")
-                or (req_kind == "movie" and mapped_type == "MOVIE")
-            )
-            yr_bonus = 1 if (year and yr_int == year) else 0
-            if type_ok and yr_bonus:
-                preferred.insert(0, cand)
-            elif type_ok:
-                preferred.append(cand)
-            else:
-                secondary.append(cand)
-        return (preferred + secondary)[:10]
+            scored.append((sc, cand))
+        return scored
+
+    def _search_imdb_suggestions(
+        self,
+        title: str,
+        media_type: str = "all",
+        year: Optional[int] = None,
+        data_saver: bool = False,
+    ) -> List[dict]:
+        candidates_to_try = _build_query_candidates(title)
+        if not candidates_to_try:
+            return []
+        primary_query = candidates_to_try[0]
+        req_kind = (media_type or "all").strip().lower()
+        scored_by_id: Dict[str, Tuple[float, dict]] = {}
+        best_overall = -1000.0
+
+        for cand_query in candidates_to_try:
+            folded = re.sub(r"\s+", " ", _fold_accents(cand_query)).strip()
+            if not folded:
+                continue
+            first_ch = next((c.lower() for c in folded if c.isalnum()), "x")
+            url = f"https://v3.sg.media-imdb.com/suggestion/{first_ch}/{quote(folded)}.json"
+            res = _http_get_json_safe(url)
+            rows = (res or {}).get("d") or []
+            for idx, item in enumerate(rows):
+                if not isinstance(item, dict):
+                    continue
+                iid = str(item.get("id") or "").strip()
+                if not iid.startswith("tt"):
+                    continue
+                qid = str(item.get("qid") or item.get("q") or "")
+                mapped_type = self._imdb_qid_to_media_type(qid)
+                if not mapped_type:
+                    continue
+                yr_val = item.get("y")
+                yr_int = int(yr_val) if isinstance(yr_val, int) or (isinstance(yr_val, str) and yr_val.isdigit()) else None
+                img = self._resize_imdb_image(str(((item.get("i") or {}).get("imageUrl")) or ""), data_saver=data_saver)
+                label = str(item.get("l") or "").strip()
+                sc = _score_imdb_match(
+                    label, qid or mapped_type, yr_int, bool(img), idx, folded, primary_query, req_kind, year
+                )
+                if sc < 0:
+                    continue
+                cast_raw = str(item.get("s") or "")
+                cast_list = [x.strip() for x in cast_raw.split(",") if x.strip()][:8]
+                cand = {
+                    "tmdbId": "",
+                    "imdbId": iid,
+                    "title": label,
+                    "releaseYear": yr_int,
+                    "mediaType": mapped_type,
+                    "overview": "",
+                    "posterUrl": img,
+                    "backdropUrl": "",
+                    "genres": [],
+                    "cast": cast_list,
+                    "director": "",
+                    "communityRating": None,
+                    "providerName": "IMDb",
+                }
+                prev = scored_by_id.get(iid)
+                if prev is None or sc > prev[0]:
+                    scored_by_id[iid] = (sc, cand)
+                if sc > best_overall:
+                    best_overall = sc
+            if best_overall >= 54.0 and cand_query == primary_query:
+                break
+            if best_overall >= 60.0:
+                break
+
+        # Fallback to IMDb HTML /find/ search if suggestions yielded weak or empty hits
+        if not scored_by_id or best_overall < 46.0:
+            for cand_query in candidates_to_try[:2]:
+                for sc, cand in self._query_imdb_find_html(
+                    cand_query, primary_query, req_kind=req_kind, req_year=year, data_saver=data_saver
+                ):
+                    iid = cand["imdbId"]
+                    prev = scored_by_id.get(iid)
+                    if prev is None or sc > prev[0]:
+                        scored_by_id[iid] = (sc, cand)
+                if scored_by_id:
+                    break
+
+        ranked = sorted(scored_by_id.values(), key=lambda x: x[0], reverse=True)
+        return [item for _, item in ranked[:10]]
 
     def _fetch_imdb_title_page_details(self, imdb_id: str, data_saver: bool = False) -> Optional[dict]:
         iid = (imdb_id or "").strip()
@@ -2804,18 +3922,29 @@ class LinuxHostStore:
         episode: Optional[int] = None,
     ) -> Tuple[bool, Optional[dict]]:
         tmdb_key, omdb_key = _load_private_api_keys(self.state_path)
-        clean_title = (title or "").strip()
+        raw_title = (title or "").strip()
         clean_imdb = (imdb_id or "").strip()
+        if not clean_imdb and raw_title:
+            m_inline_imdb = _IMDB_ID_RE.search(raw_title)
+            if m_inline_imdb:
+                clean_imdb = m_inline_imdb.group(1).lower()
+        clean_title_parsed, parsed_yr = _clean_media_fragment_with_year(raw_title, loose=False)
+        clean_title = clean_title_parsed or raw_title
+        effective_year = year or parsed_yr
         clean_tmdb = (str(tmdb_id or "")).strip()
         if not clean_title and not clean_imdb and not clean_tmdb:
             return True, None
 
         mlower = (media_type or "movie").strip().lower()
-        is_game = mlower in ("game", "videogame")
-        is_series = (not is_game) and (mlower in ("tv", "series", "episode") or (season is not None))
+        is_game = (mlower in ("game", "videogame")) or bool(_GAME_TAG_RE.search(raw_title))
+        is_series = (not is_game) and (
+            mlower in ("tv", "series", "episode")
+            or (season is not None)
+            or bool(_SEASON_EP_SEARCH_RE.search(raw_title))
+        )
         kind_tag = "gm" if is_game else ("tv" if is_series else "mv")
         cache_key = (
-            f"{kind_tag}:{clean_title.lower()}:{year or ''}:"
+            f"{kind_tag}:{clean_title.lower()}:{effective_year or ''}:"
             f"{clean_tmdb}:{clean_imdb}:s{season or ''}:e{episode or ''}:{'1' if data_saver else '0'}"
         )
         with self.lock:
@@ -2848,27 +3977,27 @@ class LinuxHostStore:
         # 2) Title-based search across IMDb (zero-key default) + private TMDb/OMDb
         if meta is None and clean_title:
             if is_game:
-                imdb_cands = self._search_imdb_suggestions(clean_title, media_type="game", year=year, data_saver=data_saver)
+                imdb_cands = self._search_imdb_suggestions(raw_title or clean_title, media_type="game", year=effective_year, data_saver=data_saver)
                 if imdb_cands:
                     first_g = imdb_cands[0]
                     detail_g = self._fetch_imdb_title_page_details(first_g["imdbId"], data_saver=data_saver)
                     meta = self._merge_meta_fields(detail_g, first_g)
                 if omdb_key and (not meta or not meta.get("overview")):
-                    omdb_g = self._lookup_omdb(omdb_key, clean_title, year, False, media_kind="game")
+                    omdb_g = self._lookup_omdb(omdb_key, clean_title, effective_year, False, media_kind="game")
                     meta = self._merge_meta_fields(meta, omdb_g)
             else:
                 if tmdb_key:
-                    meta = self._lookup_tmdb(tmdb_key, clean_title, year, is_series, data_saver)
+                    meta = self._lookup_tmdb(tmdb_key, clean_title, effective_year, is_series, data_saver)
                 if omdb_key and (not meta or not meta.get("posterUrl") or not meta.get("cast") or not meta.get("overview")):
-                    omdb_gap = self._lookup_omdb(omdb_key, clean_title, year, is_series)
+                    omdb_gap = self._lookup_omdb(omdb_key, clean_title, effective_year, is_series)
                     meta = self._merge_meta_fields(meta, omdb_gap)
 
                 # Zero-key IMDb fallback & poster/imdbId enrichment (prefer IMDb Suggestion API)
                 if not meta or not meta.get("posterUrl") or not meta.get("imdbId"):
                     imdb_hits = self._search_imdb_suggestions(
-                        clean_title,
+                        raw_title or clean_title,
                         media_type="tv" if is_series else "movie",
-                        year=year,
+                        year=effective_year,
                         data_saver=data_saver,
                     )
                     if imdb_hits:
@@ -2889,7 +4018,7 @@ class LinuxHostStore:
 
             if not series_imdb and clean_title:
                 # Resolve series IMDb ID via Suggestion endpoint so IMDb season scraping works even when TMDb matched!
-                imdb_hits = self._search_imdb_suggestions(clean_title, media_type="tv", year=year, data_saver=data_saver)
+                imdb_hits = self._search_imdb_suggestions(raw_title or clean_title, media_type="tv", year=effective_year, data_saver=data_saver)
                 if imdb_hits:
                     series_imdb = str(imdb_hits[0].get("imdbId") or "")
                     if not series_poster and imdb_hits[0].get("posterUrl"):
@@ -3251,6 +4380,7 @@ class LinuxHostStore:
             query_title,
             query_year,
             query_kind,
+            imdb_id=entry.get("imdbId") or None,
             season=entry.get("seasonNumber"),
             episode=entry.get("episodeNumber"),
         )
@@ -3458,7 +4588,7 @@ class LinuxHostStore:
                 else:
                     item_out["cast"] = []
                     item_out["director"] = ""
-                    item_out["imdbId"] = ""
+                    item_out["imdbId"] = entry.get("imdbId") or ""
                     item_out["communityRating"] = None
                     item_out["contentRating"] = normalize_content_rating(entry.get("contentRating"))
                     item_out["metadataProvider"] = ""
@@ -3490,6 +4620,11 @@ class LinuxHostStore:
                 item_out["subtitleLabel"] = sub_found[1] if sub_found else ""
 
                 item_out["originalTitle"] = entry.get("title", "")
+                if item_out.get("mediaType") == "GAME":
+                    item_out["syncKey"] = self._compute_game_sync_key(
+                        item_out.get("title") or entry.get("title") or "",
+                        item_out.get("romSystem") or "nes",
+                    )
                 item_out["durationMs"] = prog.get("durationMs") or entry.get("durationMs", 0)
                 item_out["playbackPositionMs"] = prog.get("playbackPositionMs", 0)
                 item_out["isFavorite"] = prog.get("isFavorite", False)
@@ -3868,6 +5003,15 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_raw_bytes(self, status: int, content_type: str, data: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _send_static_file(self, file_path: Path) -> None:
         if not file_path.is_file():
             self.send_response(404)
@@ -3915,7 +5059,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 return
             qs = parse_qs(parsed.query)
             extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
-            self._serve_stream(parsed.path, head_only=True, extract_rom=extract_rom)
+            self._serve_stream(parsed.path, head_only=True, extract_rom=extract_rom, query=qs)
         else:
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -3961,6 +5105,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         # Android + Host Shared API
         if path == "/api/info":
             profiles_payload = self.store.get_profiles_payload()
+            transcode_payload = self.store.get_transcode_payload(refresh=False)
             with self.store.lock:
                 self._send_json(
                     200,
@@ -3976,8 +5121,18 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "profiles": profiles_payload["profiles"],
                         "activeProfileId": profiles_payload["activeProfileId"],
                         "profileSetupCompleted": profiles_payload["profileSetupCompleted"],
+                        "transcode": transcode_payload,
                     },
                 )
+            return
+
+        if path == "/api/transcode/capabilities":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            qs = parse_qs(parsed.query)
+            do_refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+            self._send_json(200, self.store.get_transcode_payload(refresh=do_refresh))
             return
 
         if path == "/api/library":
@@ -4034,7 +5189,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 return
             qs = parse_qs(parsed.query)
             extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
-            self._serve_stream(path, head_only=False, extract_rom=extract_rom)
+            self._serve_stream(path, head_only=False, extract_rom=extract_rom, query=qs)
             return
 
         if path.startswith("/api/artwork/"):
@@ -4101,16 +5256,114 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
-        if path.startswith("/api/games/") and path.endswith("/autosave"):
+        if path == "/gamepad":
+            qs = parse_qs(parsed.query)
+            sid = (qs.get("s") or [""])[0].strip()
+            sess = self.store.tv_game_sessions.get(sid)
+            if not sess:
+                self._send_raw_bytes(
+                    404,
+                    "text/html; charset=utf-8",
+                    b"<html><body style='background:#070B16;color:#F8FAFC;font-family:sans-serif;padding:24px;'><h2>Game Session Expired</h2><p>Launch a retro game on your TV to get a fresh controller QR code.</p></body></html>",
+                )
+                return
+            html = build_phone_controller_html(sess.title, sess.system, sess.session_id)
+            self._send_raw_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"))
+            return
+
+        if path == "/api/gamepad/qr.png":
+            qs = parse_qs(parsed.query)
+            sid = (qs.get("s") or [""])[0].strip()
+            sess = self.store.tv_game_sessions.get(sid)
+            if not sess:
+                self._send_json(404, {"error": "Session not found"})
+                return
+            lan_ips = get_lan_ipv4_addresses()
+            hdr = str(self.headers.get("Host") or "").strip()
+            hdr_host = hdr.split(":")[0].lower()
+            if hdr and hdr_host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+                pub_host = hdr if ":" in hdr else f"{hdr}:{self.store.port}"
+            elif lan_ips:
+                pub_host = f"{lan_ips[0]}:{self.store.port}"
+            else:
+                pub_host = f"127.0.0.1:{self.store.port}"
+            target_url = f"{self.store.active_scheme()}://{pub_host}/gamepad?s={sess.session_id}"
+            png_bytes = generate_qr_png(target_url, module_px=8, border_modules=2)
+            self._send_raw_bytes(200, "image/png", png_bytes)
+            return
+
+        if path.startswith("/api/gamepad/") and path.endswith("/status"):
+            sid = unquote(path[len("/api/gamepad/") : -len("/status")].strip("/"))
+            sess = self.store.tv_game_sessions.get(sid)
+            if not sess:
+                self._send_json(404, {"ok": False, "error": "Session not found"})
+                return
+            qs = parse_qs(parsed.query)
+            cid = (qs.get("cid") or [""])[0].strip()
+            if cid:
+                sess.mark_client(cid)
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "title": sess.title,
+                    "system": sess.system,
+                    "clients": sess.client_count(),
+                },
+            )
+            return
+
+        if path.startswith("/api/games/session/"):
+            rest = path[len("/api/games/session/") :]
+            if "/" in rest:
+                sid, sub = rest.split("/", 1)
+                sid = unquote(sid)
+                sub = sub.strip("/")
+                sess = self.store.tv_game_sessions.get(sid)
+                if sub == "frame.png":
+                    if not sess:
+                        self._send_json(404, {"error": "Session not found"})
+                        return
+                    self._send_raw_bytes(200, "image/png", sess.get_frame_png())
+                    return
+                if sub == "status":
+                    if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                        self._send_json(401, {"error": "Unauthorized"})
+                        return
+                    if not sess:
+                        self._send_json(404, {"ok": False, "running": False, "error": "Session ended"})
+                        return
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "running": not sess.closed,
+                            "backend": sess.backend_label,
+                            "clients": sess.client_count(),
+                            "frameSeq": sess.runner.frame_seq if sess.runner else 0,
+                            "lastSaveAt": sess.last_save_epoch_ms,
+                            "note": sess.note,
+                        },
+                    )
+                    return
+
+        if path.startswith("/api/games/") and (path.endswith("/saves") or path.endswith("/autosave")):
             if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
-            raw_id = path[len("/api/games/") : -len("/autosave")].strip("/")
+            is_bundle = path.endswith("/saves")
+            suffix = "/saves" if is_bundle else "/autosave"
+            raw_id = path[len("/api/games/") : -len(suffix)].strip("/")
             item_id = unquote(raw_id)
             if not item_id:
                 self._send_json(400, {"ok": False, "error": "Missing game itemId"})
                 return
-            self._send_json(200, self.store.load_game_autosave(item_id))
+            qs = parse_qs(parsed.query)
+            sync_key = (qs.get("syncKey") or [""])[0].strip()
+            if is_bundle:
+                self._send_json(200, self.store.load_game_saves_bundle(item_id, sync_key=sync_key))
+            else:
+                self._send_json(200, self.store.load_game_autosave(item_id, sync_key=sync_key))
             return
 
         if path == "/api/metadata/lookup":
@@ -4240,6 +5493,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "pairedDevices": list(self.store.paired_devices),
                         "activityLog": list(self.store.activity_log[-30:]),
                         "ffprobeAvailable": shutil.which("ffprobe") is not None,
+                        "transcode": self.store.get_transcode_payload(refresh=False),
                         "updateInfo": upd_info,
                         "profiles": profiles_payload["profiles"],
                         "activeProfileId": profiles_payload["activeProfileId"],
@@ -4413,17 +5667,64 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
-        if path.startswith("/api/games/") and path.endswith("/autosave"):
+        if path.startswith("/api/gamepad/") and path.endswith("/input"):
+            sid = unquote(path[len("/api/gamepad/") : -len("/input")].strip("/"))
+            sess = self.store.tv_game_sessions.get(sid)
+            if not sess:
+                self._send_json(404, {"ok": False, "error": "Session expired"})
+                return
+            payload = self._read_json_body()
+            btn_id = int(payload.get("btn") if payload.get("btn") is not None else -1)
+            down = bool(payload.get("down", False))
+            cid = str(payload.get("cid") or "")
+            sess.set_button(btn_id, down, cid)
+            self._send_json(200, {"ok": True})
+            return
+
+        if path.startswith("/api/games/session/"):
+            rest = path[len("/api/games/session/") :]
+            if "/" in rest:
+                sid, sub = rest.split("/", 1)
+                sid = unquote(sid)
+                sub = sub.strip("/")
+                sess = self.store.tv_game_sessions.get(sid)
+                if sub == "save":
+                    if not sess:
+                        self._send_json(404, {"ok": False, "error": "Session expired"})
+                        return
+                    saved = sess.save_now()
+                    self._send_json(200, {"ok": True, "saved": saved, "lastSaveAt": sess.last_save_epoch_ms})
+                    return
+                if sub == "stop":
+                    if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                        self._send_json(401, {"error": "Unauthorized"})
+                        return
+                    stopped = self.store.tv_game_sessions.stop_session(sid)
+                    self._send_json(200, {"ok": True, "stopped": stopped})
+                    return
+
+        if path.startswith("/api/games/") and path.endswith("/session/start"):
             if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
-            raw_id = path[len("/api/games/") : -len("/autosave")].strip("/")
+            raw_id = path[len("/api/games/") : -len("/session/start")].strip("/")
+            item_id = unquote(raw_id)
+            ok, result = self.store.start_tv_game_session(item_id, host_header=str(self.headers.get("Host") or ""))
+            self._send_json(200 if ok else 400, result)
+            return
+
+        if path.startswith("/api/games/") and (path.endswith("/saves") or path.endswith("/autosave")):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            suffix = "/saves" if path.endswith("/saves") else "/autosave"
+            raw_id = path[len("/api/games/") : -len(suffix)].strip("/")
             item_id = unquote(raw_id)
             if not item_id:
                 self._send_json(400, {"ok": False, "error": "Missing game itemId"})
                 return
             payload = self._read_json_body()
-            ok, result = self.store.save_game_autosave(item_id, payload)
+            ok, result = self.store.save_game_saves_bundle(item_id, payload)
             self._send_json(200 if ok else 400, result)
             return
 
@@ -4527,6 +5828,11 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     if "remoteAccessTailscaleEnabled" in payload
                     else None
                 ),
+                transcode_vendor=payload.get("transcodeVendor") if "transcodeVendor" in payload else None,
+                transcode_codec=payload.get("transcodeCodec") if "transcodeCodec" in payload else None,
+                transcode_max_height=payload.get("transcodeMaxHeight") if "transcodeMaxHeight" in payload else None,
+                transcode_bitrate=payload.get("transcodeBitrate") if "transcodeBitrate" in payload else None,
+                transcode_hw_decode=payload.get("transcodeHwDecode") if "transcodeHwDecode" in payload else None,
             )
             apply_restart = bool(payload.get("applyRestart", False)) and bool(res.get("restartRequired"))
             if apply_restart and self.store._relaunch_callback is not None:
@@ -4534,6 +5840,19 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 threading.Timer(0.6, self.store._relaunch_callback).start()
             else:
                 res["restarting"] = False
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if path == "/api/host/transcode/settings":
+            payload = self._read_json_body()
+            res = self.store.update_config(
+                transcode_vendor=payload.get("preferredVendor") if "preferredVendor" in payload else payload.get("transcodeVendor"),
+                transcode_codec=payload.get("preferredCodec") if "preferredCodec" in payload else payload.get("transcodeCodec"),
+                transcode_max_height=payload.get("defaultMaxHeight") if "defaultMaxHeight" in payload else payload.get("transcodeMaxHeight"),
+                transcode_bitrate=payload.get("defaultBitrate") if "defaultBitrate" in payload else payload.get("transcodeBitrate"),
+                transcode_hw_decode=payload.get("hwDecode") if "hwDecode" in payload else payload.get("transcodeHwDecode"),
+            )
+            res["transcode"] = self.store.get_transcode_payload(refresh=bool(payload.get("refresh")))
             self._send_json(200 if res.get("ok") else 400, res)
             return
 
@@ -4686,7 +6005,13 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
 
         self._send_json(404, {"error": "Not found"})
 
-    def _serve_stream(self, path: str, head_only: bool, extract_rom: bool = False) -> None:
+    def _serve_stream(
+        self,
+        path: str,
+        head_only: bool,
+        extract_rom: bool = False,
+        query: Optional[dict] = None,
+    ) -> None:
         item_id = unquote(path[len("/api/stream/") :])
         with self.store.lock:
             entry = self.store.by_id.get(item_id)
@@ -4711,6 +6036,117 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 if not head_only:
                     self.wfile.write(rom_bytes)
+                return
+
+        qs = query or {}
+        tc_flag = (qs.get("transcode") or ["0"])[0].strip().lower()
+        tc_mode_raw = (qs.get("mode") or [""])[0].strip().lower()
+        want_transcode = (
+            (tc_flag in ("1", "true", "yes") or (tc_mode_raw and tc_mode_raw not in ("direct", "none", "off")))
+            and str(entry.get("mediaType") or "").upper() not in ("AUDIO", "GAME")
+        )
+        if want_transcode:
+            caps = detect_transcode_capabilities(force_refresh=False)
+            ffmpeg_bin = caps.get("ffmpegPath") or ""
+            if ffmpeg_bin:
+                with self.store.lock:
+                    pref_vendor = self.store.transcode_vendor
+                    def_codec = self.store.transcode_codec
+                    def_height = self.store.transcode_max_height
+                    def_bitrate = self.store.transcode_bitrate
+                    hw_decode = self.store.transcode_hw_decode
+
+                req_mode = tc_mode_raw or pref_vendor or "auto"
+                if req_mode in ("direct", "none", "off"):
+                    req_mode = "auto"
+                req_codec = (qs.get("codec") or [def_codec])[0].strip().lower()
+                raw_height = (qs.get("maxHeight") or [str(def_height)])[0].strip()
+                try:
+                    req_height = int(raw_height)
+                except Exception:
+                    req_height = def_height
+                req_bitrate = (qs.get("bitrate") or [def_bitrate])[0].strip()
+                raw_start = (qs.get("start") or ["0"])[0].strip()
+                try:
+                    req_start = max(0.0, float(raw_start))
+                except Exception:
+                    req_start = 0.0
+                req_fmt = (qs.get("fmt") or ["mp4"])[0].strip().lower()
+                if req_fmt not in ("mp4", "ts"):
+                    req_fmt = "mp4"
+                out_mime = "video/mp2t" if req_fmt == "ts" else "video/mp4"
+
+                candidates = build_transcode_candidates(
+                    caps=caps,
+                    mode=req_mode,
+                    codec=req_codec,
+                    max_height=req_height,
+                    bitrate=req_bitrate,
+                    hw_decode=hw_decode,
+                    preferred_vendor=pref_vendor,
+                    input_path=file_path,
+                    start_sec=req_start,
+                    fmt=req_fmt,
+                )
+                if head_only and candidates:
+                    self.send_response(200)
+                    self.send_header("Content-Type", out_mime)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend")
+                    self.send_header("X-LootStream-Transcoded", "1")
+                    self.send_header("X-LootStream-Transcode-Backend", candidates[0][0])
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
+
+                for backend_label, ff_args in candidates:
+                    proc = None
+                    try:
+                        proc = subprocess.Popen(
+                            [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y"] + ff_args,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,
+                            bufsize=65536,
+                        )
+                        first_chunk = proc.stdout.read(65536) if proc.stdout else b""
+                        if not first_chunk:
+                            proc.wait(timeout=2)
+                            continue
+                        self.store.log_event(f"Hardware/FFmpeg transcode started: {entry.get('title')} via {backend_label}")
+                        self.send_response(200)
+                        self.send_header("Content-Type", out_mime)
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.send_header("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend")
+                        self.send_header("X-LootStream-Transcoded", "1")
+                        self.send_header("X-LootStream-Transcode-Backend", backend_label)
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(first_chunk)
+                        while True:
+                            chunk = proc.stdout.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                        return
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
+                    except Exception:
+                        continue
+                    finally:
+                        if proc is not None and proc.poll() is None:
+                            try:
+                                proc.terminate()
+                                proc.wait(timeout=1.5)
+                            except Exception:
+                                try:
+                                    proc.kill()
+                                except Exception:
+                                    pass
+                self.send_response(500)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
                 return
 
         total_len = os.path.getsize(file_path)

@@ -12,6 +12,7 @@ sub Init()
         "btnTabMovies",
         "btnTabShows",
         "btnTabMusic",
+        "btnTabGames",
         "btnTabFavs",
         "btnSearch",
         "btnProfile",
@@ -61,9 +62,9 @@ sub OnHeaderInfoChanged()
     profName = m.top.activeProfileName
     if profName <> "" then
         if Len(profName) > 12 then profName = Left(profName, 11) + "..."
-        m.toolbarItems[6].lbl.text = profName
+        m.toolbarItems[7].lbl.text = profName
     else
-        m.toolbarItems[6].lbl.text = "Profile"
+        m.toolbarItems[7].lbl.text = "Profile"
     end if
 end sub
 
@@ -79,25 +80,25 @@ end sub
 
 sub UpdateToolbarHighlight()
     f = UCase(m.top.activeFilter)
-    tabMap = ["ALL", "MOVIES", "SHOWS", "MUSIC", "FAVORITES"]
+    tabMap = ["ALL", "MOVIES", "SHOWS", "MUSIC", "GAMES", "FAVORITES"]
     sq = m.top.searchQuery
     hasSearch = (sq <> invalid and sq.Trim() <> "")
     if hasSearch then
         sqShort = sq.Trim()
         if Len(sqShort) > 10 then sqShort = Left(sqShort, 9) + "..."
-        m.toolbarItems[5].lbl.text = "Clear: " + sqShort
+        m.toolbarItems[6].lbl.text = "Clear: " + sqShort
     else
-        m.toolbarItems[5].lbl.text = "Search"
+        m.toolbarItems[6].lbl.text = "Search"
     end if
 
     for i = 0 to m.toolbarItems.Count() - 1
         item = m.toolbarItems[i]
         isFocused = item.group.hasFocus()
-        isActiveTab = (i <= 4 and tabMap[i] = f)
+        isActiveTab = (i <= 5 and tabMap[i] = f)
 
-        if i <= 4 then
+        if i <= 5 then
             item.ind.visible = isActiveTab
-        else if i = 5 then
+        else if i = 6 then
             item.ind.visible = hasSearch
         end if
 
@@ -110,13 +111,13 @@ sub UpdateToolbarHighlight()
             if isActiveTab then
                 item.bg.color = "0x1B2B4EFF"
                 item.lbl.color = "0x00FF87FF"
-            else if i = 5 and hasSearch then
+            else if i = 6 and hasSearch then
                 item.bg.color = "0x1B2B4EFF"
                 item.lbl.color = "0x00E5FFFF"
-            else if i = 6 then
+            else if i = 7 then
                 item.bg.color = "0x14203CFF"
                 item.lbl.color = "0xB066FFFF"
-            else if i = 7 then
+            else if i = 8 then
                 item.bg.color = "0x14203CFF"
                 item.lbl.color = "0x00FF87FF"
             else
@@ -145,6 +146,7 @@ sub RebuildRows()
     continueRow = []
     moviesRow = []
     showsRow = []
+    gamesRow = []
     videosRow = []
     musicRow = []
     favRow = []
@@ -164,6 +166,8 @@ sub RebuildRows()
             moviesRow.Push(it)
         else if mt = "SERIES" or mt = "EPISODE" then
             showsRow.Push(it)
+        else if mt = "GAME" then
+            gamesRow.Push(it)
         else if mt = "AUDIO" then
             musicRow.Push(it)
         else
@@ -178,6 +182,7 @@ sub RebuildRows()
         AppendCategoryRow(root, "Continue Watching", continueRow)
         AppendCategoryRow(root, "Movies", moviesRow)
         AppendCategoryRow(root, "TV Shows & Episodes", showsRow)
+        AppendCategoryRow(root, "Retro Games (Phone QR)", gamesRow)
         AppendCategoryRow(root, "Videos", videosRow)
         AppendCategoryRow(root, "Music & Audio", musicRow)
         AppendCategoryRow(root, "Favorites", favRow)
@@ -189,6 +194,8 @@ sub RebuildRows()
         AppendCategoryRow(root, "TV Shows & Episodes", showsRow)
     else if filterMode = "MUSIC" then
         AppendCategoryRow(root, "Music & Audio Tracks", musicRow)
+    else if filterMode = "GAMES" then
+        AppendCategoryRow(root, "Retro Games (Play on TV with Phone QR)", gamesRow)
     else if filterMode = "FAVORITES" then
         AppendCategoryRow(root, "Favorite Media", favRow)
     end if
@@ -218,6 +225,7 @@ function MatchesFilter(it as object, filterMode as string, query as string) as b
     if filterMode = "MOVIES" and mt <> "MOVIE" then return false
     if filterMode = "SHOWS" and mt <> "SERIES" and mt <> "EPISODE" then return false
     if filterMode = "MUSIC" and mt <> "AUDIO" then return false
+    if filterMode = "GAMES" and mt <> "GAME" then return false
     if filterMode = "FAVORITES" and it.isFavorite <> true then return false
 
     if query <> "" then
@@ -313,18 +321,20 @@ sub OnToolbarButtonSelected()
     else if m.toolbarIdx = 3 then
         SetFilterAndRefresh("MUSIC")
     else if m.toolbarIdx = 4 then
-        SetFilterAndRefresh("FAVORITES")
+        SetFilterAndRefresh("GAMES")
     else if m.toolbarIdx = 5 then
+        SetFilterAndRefresh("FAVORITES")
+    else if m.toolbarIdx = 6 then
         if m.top.searchQuery <> "" then
             m.top.requestClearSearch = true
         else
             m.top.requestSearch = true
         end if
-    else if m.toolbarIdx = 6 then
-        m.top.requestProfilePicker = true
     else if m.toolbarIdx = 7 then
-        m.top.requestRefresh = true
+        m.top.requestProfilePicker = true
     else if m.toolbarIdx = 8 then
+        m.top.requestRefresh = true
+    else if m.toolbarIdx = 9 then
         m.top.requestSwitchHost = true
     end if
 end sub

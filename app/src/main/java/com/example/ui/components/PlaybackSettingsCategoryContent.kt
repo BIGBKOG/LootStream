@@ -160,6 +160,10 @@ fun PlaybackSettingsCategoryContent(
 
     Spacer(modifier = Modifier.height(20.dp))
 
+    HardwareTranscodeSettingsSection(viewModel = viewModel)
+
+    Spacer(modifier = Modifier.height(20.dp))
+
     SectionHeader(
         title = when (lang) {
             AppLanguage.SPANISH -> "COMPORTAMIENTO DE REPRODUCCIÓN"

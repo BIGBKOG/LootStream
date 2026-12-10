@@ -21,8 +21,8 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace LootStreamHost
 {
@@ -100,6 +100,11 @@ namespace LootStreamHost
         public string RetroArchCoresDir { get; set; }
         public bool? PreferNativeRetroArch { get; set; }
         public bool? RemoteAccessTailscaleEnabled { get; set; }
+        public string TranscodeVendor { get; set; }
+        public string TranscodeCodec { get; set; }
+        public int? TranscodeMaxHeight { get; set; }
+        public string TranscodeBitrate { get; set; }
+        public bool? TranscodeHwDecode { get; set; }
 
         public HostState()
         {
@@ -129,6 +134,11 @@ namespace LootStreamHost
             RetroArchCoresDir = "";
             PreferNativeRetroArch = false;
             RemoteAccessTailscaleEnabled = false;
+            TranscodeVendor = "auto";
+            TranscodeCodec = "h264";
+            TranscodeMaxHeight = 1080;
+            TranscodeBitrate = "8M";
+            TranscodeHwDecode = true;
         }
     }
 
@@ -211,7 +221,7 @@ namespace LootStreamHost
 
     public static class SelfInstaller
     {
-        public const string AppVersion = "1.5.0";
+        public const string AppVersion = "2.1.0";
         public const string AppDisplayName = "LootStream Host";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LootStreamHost";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -8980,6 +8990,7 @@ namespace LootStreamHost
                 if (method == "GET" && path == "/api/info")
                 {
                     Dictionary<string, object> profPayload = BuildProfilesPayload();
+                    Dictionary<string, object> tcPayload = GetTranscodePayload(false);
                     Dictionary<string, object> info = new Dictionary<string, object>();
                     lock (_syncLock)
                     {
@@ -8994,7 +9005,21 @@ namespace LootStreamHost
                     info["profiles"] = profPayload["profiles"];
                     info["activeProfileId"] = profPayload["activeProfileId"];
                     info["profileSetupCompleted"] = profPayload["profileSetupCompleted"];
+                    info["transcode"] = tcPayload;
                     WriteJson(res, 200, info);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/transcode/capabilities")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string refRaw = req.QueryString["refresh"] ?? "0";
+                    bool doRefresh = refRaw == "1" || string.Equals(refRaw, "true", StringComparison.OrdinalIgnoreCase);
+                    WriteJson(res, 200, GetTranscodePayload(doRefresh));
                     return;
                 }
 
@@ -9236,6 +9261,19 @@ namespace LootStreamHost
                             return;
                         }
                     }
+                    string tcFlag = (req.QueryString["transcode"] ?? "0").Trim().ToLowerInvariant();
+                    string tcModeRaw = (req.QueryString["mode"] ?? "").Trim().ToLowerInvariant();
+                    bool wantTranscode = (tcFlag == "1" || tcFlag == "true" || tcFlag == "yes" ||
+                        (!string.IsNullOrEmpty(tcModeRaw) && tcModeRaw != "direct" && tcModeRaw != "none" && tcModeRaw != "off"))
+                        && !string.Equals(entry.MediaType, "AUDIO", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(entry.MediaType, "GAME", StringComparison.OrdinalIgnoreCase);
+                    if (wantTranscode)
+                    {
+                        if (ServeTranscodedStream(req, res, entry, method == "HEAD"))
+                        {
+                            return;
+                        }
+                    }
                     ServeFileWithRange(req, res, entry.FilePath, method == "HEAD");
                     return;
                 }
@@ -9433,7 +9471,7 @@ namespace LootStreamHost
                     return;
                 }
 
-                if (path.StartsWith("/api/games/") && path.EndsWith("/autosave"))
+                if (path.StartsWith("/api/games/") && (path.EndsWith("/saves") || path.EndsWith("/autosave")))
                 {
                     bool isLocal = IsLocalLoopback(req);
                     if (!isLocal && !IsAuthorized(req))
@@ -9441,9 +9479,12 @@ namespace LootStreamHost
                         WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
                         return;
                     }
+                    bool isBundle = path.EndsWith("/saves");
+                    string suffix = isBundle ? "/saves" : "/autosave";
                     string trimmed = path.Substring("/api/games/".Length);
-                    trimmed = trimmed.Substring(0, trimmed.Length - "/autosave".Length).Trim('/');
+                    trimmed = trimmed.Substring(0, trimmed.Length - suffix.Length).Trim('/');
                     string itemId = Uri.UnescapeDataString(trimmed);
+                    string syncKey = (req.QueryString["syncKey"] ?? "").Trim();
                     if (string.IsNullOrEmpty(itemId))
                     {
                         WriteJson(res, 400, new Dictionary<string, object> { { "ok", false }, { "error", "Missing game itemId" } });
@@ -9451,13 +9492,13 @@ namespace LootStreamHost
                     }
                     if (method == "GET")
                     {
-                        WriteJson(res, 200, LoadGameAutoSave(itemId));
+                        WriteJson(res, 200, isBundle ? LoadGameSavesBundle(itemId, syncKey) : LoadGameAutoSave(itemId, syncKey));
                         return;
                     }
                     if (method == "POST")
                     {
                         Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
-                        Dictionary<string, object> saveResult = SaveGameAutoSave(itemId, payload);
+                        Dictionary<string, object> saveResult = SaveGameSavesBundle(itemId, payload);
                         bool okSave = saveResult.ContainsKey("ok") && Convert.ToBoolean(saveResult["ok"]);
                         WriteJson(res, okSave ? 200 : 400, saveResult);
                         return;
@@ -9569,6 +9610,8 @@ namespace LootStreamHost
                     GetMetadataProviderStatus(out hasTmdbKey, out hasOmdbKey);
                     bool providersConfigured = true;
                     Dictionary<string, object> updSnapshot = GetUpdateStatusDict();
+                    Dictionary<string, object> tcHostPayload = GetTranscodePayload(false);
+                    bool hasFfprobe = !string.IsNullOrEmpty(FindWindowsExe("ffprobe.exe"));
                     lock (_syncLock)
                     {
                         stateResp["serverId"] = _state.ServerId;
@@ -9604,7 +9647,8 @@ namespace LootStreamHost
                         stateResp["folders"] = new List<string>(_state.Folders);
                         stateResp["pairedDevices"] = new List<PairedDeviceInfo>(_state.PairedDevices);
                         stateResp["activityLog"] = new List<string>(_activityLog);
-                        stateResp["ffprobeAvailable"] = false;
+                        stateResp["ffprobeAvailable"] = hasFfprobe;
+                        stateResp["transcode"] = tcHostPayload;
                         stateResp["updateInfo"] = updSnapshot;
                         stateResp["profiles"] = profPayloadHost["profiles"];
                         stateResp["activeProfileId"] = profPayloadHost["activeProfileId"];
@@ -9791,6 +9835,27 @@ namespace LootStreamHost
                                 _tailscaleStatusMessage = "Remote access off";
                             }
                         }
+                        if (payload.ContainsKey("transcodeVendor") && payload["transcodeVendor"] != null)
+                        {
+                            _state.TranscodeVendor = NormalizeTranscodeVendor(payload["transcodeVendor"].ToString());
+                        }
+                        if (payload.ContainsKey("transcodeCodec") && payload["transcodeCodec"] != null)
+                        {
+                            _state.TranscodeCodec = NormalizeTranscodeCodec(payload["transcodeCodec"].ToString());
+                        }
+                        if (payload.ContainsKey("transcodeMaxHeight") && payload["transcodeMaxHeight"] != null)
+                        {
+                            int mh;
+                            if (int.TryParse(payload["transcodeMaxHeight"].ToString(), out mh)) _state.TranscodeMaxHeight = mh;
+                        }
+                        if (payload.ContainsKey("transcodeBitrate") && payload["transcodeBitrate"] != null)
+                        {
+                            _state.TranscodeBitrate = NormalizeTranscodeBitrate(payload["transcodeBitrate"].ToString());
+                        }
+                        if (payload.ContainsKey("transcodeHwDecode") && payload["transcodeHwDecode"] != null)
+                        {
+                            _state.TranscodeHwDecode = Convert.ToBoolean(payload["transcodeHwDecode"]);
+                        }
                         SaveState();
                     }
                     if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
@@ -9822,6 +9887,35 @@ namespace LootStreamHost
                         { "port", nextPort },
                         { "message", restartNeeded ? "Saved settings. Server restart ready to bind updated port/HTTPS." : "Saved host settings." }
                     });
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/host/transcode/settings")
+                {
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    bool doRefresh = payload.ContainsKey("refresh") && payload["refresh"] != null && Convert.ToBoolean(payload["refresh"]);
+                    lock (_syncLock)
+                    {
+                        object vObj = payload.ContainsKey("preferredVendor") ? payload["preferredVendor"] : (payload.ContainsKey("transcodeVendor") ? payload["transcodeVendor"] : null);
+                        if (vObj != null) _state.TranscodeVendor = NormalizeTranscodeVendor(vObj.ToString());
+                        object cObj = payload.ContainsKey("preferredCodec") ? payload["preferredCodec"] : (payload.ContainsKey("transcodeCodec") ? payload["transcodeCodec"] : null);
+                        if (cObj != null) _state.TranscodeCodec = NormalizeTranscodeCodec(cObj.ToString());
+                        object hObj = payload.ContainsKey("defaultMaxHeight") ? payload["defaultMaxHeight"] : (payload.ContainsKey("transcodeMaxHeight") ? payload["transcodeMaxHeight"] : null);
+                        if (hObj != null)
+                        {
+                            int mh;
+                            if (int.TryParse(hObj.ToString(), out mh)) _state.TranscodeMaxHeight = mh;
+                        }
+                        object bObj = payload.ContainsKey("defaultBitrate") ? payload["defaultBitrate"] : (payload.ContainsKey("transcodeBitrate") ? payload["transcodeBitrate"] : null);
+                        if (bObj != null) _state.TranscodeBitrate = NormalizeTranscodeBitrate(bObj.ToString());
+                        object dObj = payload.ContainsKey("hwDecode") ? payload["hwDecode"] : (payload.ContainsKey("transcodeHwDecode") ? payload["transcodeHwDecode"] : null);
+                        if (dObj != null) _state.TranscodeHwDecode = Convert.ToBoolean(dObj);
+                        SaveState();
+                    }
+                    Dictionary<string, object> tcResp = new Dictionary<string, object>();
+                    tcResp["ok"] = true;
+                    tcResp["transcode"] = GetTranscodePayload(doRefresh);
+                    WriteJson(res, 200, tcResp);
                     return;
                 }
 
@@ -10181,6 +10275,10 @@ namespace LootStreamHost
                     d["metadataUpdatedAt"] = meta != null ? meta.UpdatedAt : 0L;
                     d["codecBadge"] = entry.CodecBadge;
                     d["romSystem"] = entry.RomSystem ?? "";
+                    if (string.Equals(entry.MediaType, "GAME", StringComparison.OrdinalIgnoreCase))
+                    {
+                        d["syncKey"] = ComputeGameSyncKey(d["title"] != null ? d["title"].ToString() : entry.Title, entry.RomSystem ?? "nes");
+                    }
                     string foundSubPath;
                     string foundSubLbl;
                     bool hasSub = FindSubtitleForItem(entry.Id, entry.FilePath, out foundSubPath, out foundSubLbl);
@@ -10506,7 +10604,60 @@ namespace LootStreamHost
             return key;
         }
 
-        private Dictionary<string, object> LoadGameAutoSave(string itemId)
+        private static string ComputeGameSyncKey(string title, string systemName)
+        {
+            string sysLow = (systemName ?? "nes").Trim().ToLowerInvariant();
+            string sysNorm = sysLow.Contains("snes") ? "snes" : "nes";
+            string raw = System.Text.RegularExpressions.Regex.Replace((title ?? "").ToLowerInvariant(), @"(\([^)]*\)|\[[^\]]*\])", " ");
+            StringBuilder sb = new StringBuilder();
+            bool prevUnderscore = false;
+            foreach (char ch in raw)
+            {
+                if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+                {
+                    sb.Append(ch);
+                    prevUnderscore = false;
+                    if (sb.Length >= 64) break;
+                }
+                else if (!prevUnderscore && sb.Length > 0)
+                {
+                    sb.Append('_');
+                    prevUnderscore = true;
+                }
+            }
+            string slug = sb.ToString().Trim('_');
+            if (string.IsNullOrEmpty(slug)) slug = "game";
+            return sysNorm + "_" + slug;
+        }
+
+        private List<string> ResolveGameCacheKeys(string itemId, string syncKey)
+        {
+            List<string> keys = new List<string>();
+            string cleanSk = (syncKey ?? "").Trim();
+            if (string.IsNullOrEmpty(cleanSk))
+            {
+                lock (_syncLock)
+                {
+                    MediaEntry e;
+                    if (_catalogById.TryGetValue(itemId, out e) && e != null)
+                    {
+                        cleanSk = ComputeGameSyncKey(e.Title ?? "", e.RomSystem ?? "nes");
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(cleanSk))
+            {
+                keys.Add("sk_" + SanitizeGameCacheKey(cleanSk));
+            }
+            string itemKey = SanitizeGameCacheKey(itemId);
+            if (!string.IsNullOrEmpty(itemKey) && !keys.Contains(itemKey))
+            {
+                keys.Add(itemKey);
+            }
+            return keys;
+        }
+
+        private Dictionary<string, object> LoadGameSavesBundle(string itemId, string syncKey = "")
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = true;
@@ -10515,149 +10666,261 @@ namespace LootStreamHost
             try
             {
                 string cacheDir = GetGameCacheDir();
-                string key = SanitizeGameCacheKey(itemId);
-                string statePath = Path.Combine(cacheDir, key + ".state");
-                string sramPath = Path.Combine(cacheDir, key + ".srm");
-                string metaPath = Path.Combine(cacheDir, key + ".meta.json");
+                List<string> keys = ResolveGameCacheKeys(itemId, syncKey);
+                string bestTitle = "";
+                string bestSys = "";
+                string bestCore = "";
+                string bestSk = syncKey ?? "";
+                string bestStateB64 = "";
+                long bestStateTs = 0L;
+                string bestSramB64 = "";
+                long bestSramTs = 0L;
+                Dictionary<string, object> mergedSlots = new Dictionary<string, object>();
 
-                string stateB64 = "";
-                string sramB64 = "";
-                int stateSize = 0;
-                int sramSize = 0;
-                if (File.Exists(statePath))
+                foreach (string key in keys)
                 {
-                    byte[] sb = File.ReadAllBytes(statePath);
-                    if (sb.Length > 0)
+                    string metaPath = Path.Combine(cacheDir, key + ".meta.json");
+                    Dictionary<string, object> meta = File.Exists(metaPath)
+                        ? ParseJsonObject(File.ReadAllText(metaPath, Encoding.UTF8))
+                        : new Dictionary<string, object>();
+
+                    long topTs = meta.ContainsKey("updatedAt") && meta["updatedAt"] != null ? Convert.ToInt64(meta["updatedAt"]) : 0L;
+                    if (string.IsNullOrEmpty(bestTitle) && meta.ContainsKey("title") && meta["title"] != null) bestTitle = meta["title"].ToString();
+                    if (string.IsNullOrEmpty(bestSys) && meta.ContainsKey("system") && meta["system"] != null) bestSys = meta["system"].ToString();
+                    if (string.IsNullOrEmpty(bestCore) && meta.ContainsKey("coreId") && meta["coreId"] != null) bestCore = meta["coreId"].ToString();
+                    if (string.IsNullOrEmpty(bestSk) && meta.ContainsKey("syncKey") && meta["syncKey"] != null) bestSk = meta["syncKey"].ToString();
+
+                    string statePath = Path.Combine(cacheDir, key + ".state");
+                    if (File.Exists(statePath))
                     {
-                        stateSize = sb.Length;
-                        stateB64 = Convert.ToBase64String(sb);
+                        byte[] sb = File.ReadAllBytes(statePath);
+                        long sts = meta.ContainsKey("stateUpdatedAt") && meta["stateUpdatedAt"] != null ? Convert.ToInt64(meta["stateUpdatedAt"]) : topTs;
+                        if (sts <= 0L) sts = ToUnixMs(File.GetLastWriteTimeUtc(statePath));
+                        if (sb.Length > 0 && sts >= bestStateTs)
+                        {
+                            bestStateB64 = Convert.ToBase64String(sb);
+                            bestStateTs = sts;
+                        }
+                    }
+
+                    string sramPath = Path.Combine(cacheDir, key + ".srm");
+                    if (File.Exists(sramPath))
+                    {
+                        byte[] sr = File.ReadAllBytes(sramPath);
+                        long rts = meta.ContainsKey("sramUpdatedAt") && meta["sramUpdatedAt"] != null ? Convert.ToInt64(meta["sramUpdatedAt"]) : topTs;
+                        if (rts <= 0L) rts = ToUnixMs(File.GetLastWriteTimeUtc(sramPath));
+                        if (sr.Length > 0 && rts >= bestSramTs)
+                        {
+                            bestSramB64 = Convert.ToBase64String(sr);
+                            bestSramTs = rts;
+                        }
+                    }
+
+                    Dictionary<string, object> slotTsDict = (meta.ContainsKey("slotUpdatedAt") ? meta["slotUpdatedAt"] as Dictionary<string, object> : null);
+                    for (int s = 0; s <= 3; s++)
+                    {
+                        string sp = Path.Combine(cacheDir, key + ".slot" + s + ".state");
+                        if (!File.Exists(sp)) continue;
+                        byte[] slBytes = File.ReadAllBytes(sp);
+                        if (slBytes.Length == 0) continue;
+                        long sts = (slotTsDict != null && slotTsDict.ContainsKey(s.ToString()) && slotTsDict[s.ToString()] != null)
+                            ? Convert.ToInt64(slotTsDict[s.ToString()])
+                            : topTs;
+                        if (sts <= 0L) sts = ToUnixMs(File.GetLastWriteTimeUtc(sp));
+                        long prevTs = -1L;
+                        if (mergedSlots.ContainsKey(s.ToString()))
+                        {
+                            Dictionary<string, object> prevObj = mergedSlots[s.ToString()] as Dictionary<string, object>;
+                            if (prevObj != null && prevObj.ContainsKey("updatedAt")) prevTs = Convert.ToInt64(prevObj["updatedAt"]);
+                        }
+                        if (sts >= prevTs)
+                        {
+                            mergedSlots[s.ToString()] = new Dictionary<string, object>
+                            {
+                                { "slot", s },
+                                { "stateBase64", Convert.ToBase64String(slBytes) },
+                                { "updatedAt", sts }
+                            };
+                        }
                     }
                 }
-                if (File.Exists(sramPath))
-                {
-                    byte[] sr = File.ReadAllBytes(sramPath);
-                    if (sr.Length > 0)
-                    {
-                        sramSize = sr.Length;
-                        sramB64 = Convert.ToBase64String(sr);
-                    }
-                }
-                if (string.IsNullOrEmpty(stateB64) && string.IsNullOrEmpty(sramB64))
+
+                if (string.IsNullOrEmpty(bestStateB64) && string.IsNullOrEmpty(bestSramB64) && mergedSlots.Count == 0)
                 {
                     return res;
                 }
 
-                Dictionary<string, object> meta = new Dictionary<string, object>();
-                if (File.Exists(metaPath))
+                long maxSlotTs = 0L;
+                foreach (object val in mergedSlots.Values)
                 {
-                    meta = ParseJsonObject(File.ReadAllText(metaPath, Encoding.UTF8));
+                    Dictionary<string, object> sobj = val as Dictionary<string, object>;
+                    if (sobj != null && sobj.ContainsKey("updatedAt"))
+                    {
+                        long vts = Convert.ToInt64(sobj["updatedAt"]);
+                        if (vts > maxSlotTs) maxSlotTs = vts;
+                    }
                 }
 
                 res["exists"] = true;
-                res["title"] = meta.ContainsKey("title") && meta["title"] != null ? meta["title"].ToString() : "";
-                res["system"] = meta.ContainsKey("system") && meta["system"] != null ? meta["system"].ToString() : "";
-                res["coreId"] = meta.ContainsKey("coreId") && meta["coreId"] != null ? meta["coreId"].ToString() : "";
-                res["updatedAt"] = meta.ContainsKey("updatedAt") && meta["updatedAt"] != null ? Convert.ToInt64(meta["updatedAt"]) : 0L;
-                res["stateSize"] = stateSize;
-                res["sramSize"] = sramSize;
-                res["stateBase64"] = stateB64;
-                res["sramBase64"] = sramB64;
+                res["title"] = bestTitle;
+                res["system"] = bestSys;
+                res["coreId"] = bestCore;
+                res["syncKey"] = bestSk;
+                res["updatedAt"] = Math.Max(Math.Max(bestStateTs, bestSramTs), maxSlotTs);
+                res["stateUpdatedAt"] = bestStateTs;
+                res["sramUpdatedAt"] = bestSramTs;
+                res["stateBase64"] = bestStateB64;
+                res["sramBase64"] = bestSramB64;
+                res["slots"] = mergedSlots;
                 return res;
             }
             catch (Exception ex)
             {
-                AppendLog("Failed to read game auto-save cache: " + ex.Message);
+                AppendLog("Failed to read game saves bundle: " + ex.Message);
                 return res;
             }
         }
 
-        private Dictionary<string, object> SaveGameAutoSave(string itemId, Dictionary<string, object> payload)
+        private Dictionary<string, object> SaveGameSavesBundle(string itemId, Dictionary<string, object> payload)
         {
             const int maxBytes = 24 * 1024 * 1024;
             try
             {
-                string stateB64 = payload.ContainsKey("stateBase64") && payload["stateBase64"] != null ? payload["stateBase64"].ToString().Trim() : "";
-                string sramB64 = payload.ContainsKey("sramBase64") && payload["sramBase64"] != null ? payload["sramBase64"].ToString().Trim() : "";
                 string title = payload.ContainsKey("title") && payload["title"] != null ? payload["title"].ToString().Trim() : "";
                 string systemName = payload.ContainsKey("system") && payload["system"] != null ? payload["system"].ToString().Trim() : "";
                 string coreId = payload.ContainsKey("coreId") && payload["coreId"] != null ? payload["coreId"].ToString().Trim() : "";
+                string syncKey = payload.ContainsKey("syncKey") && payload["syncKey"] != null ? payload["syncKey"].ToString().Trim() : "";
 
-                if (string.IsNullOrEmpty(title))
+                if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(systemName) || string.IsNullOrEmpty(syncKey))
                 {
                     lock (_syncLock)
                     {
                         MediaEntry e;
                         if (_catalogById.TryGetValue(itemId, out e) && e != null)
                         {
-                            title = e.Title ?? "";
-                            if (string.IsNullOrEmpty(systemName)) systemName = e.RomSystem ?? "";
+                            if (string.IsNullOrEmpty(title)) title = e.Title ?? "";
+                            if (string.IsNullOrEmpty(systemName)) systemName = e.RomSystem ?? "nes";
+                        }
+                    }
+                    if (string.IsNullOrEmpty(syncKey) && !string.IsNullOrEmpty(title))
+                    {
+                        syncKey = ComputeGameSyncKey(title, string.IsNullOrEmpty(systemName) ? "nes" : systemName);
+                    }
+                }
+
+                long nowMs = ToUnixMs(DateTime.UtcNow);
+                long reqTopTs = payload.ContainsKey("updatedAt") && payload["updatedAt"] != null ? Convert.ToInt64(payload["updatedAt"]) : nowMs;
+                long reqStateTs = payload.ContainsKey("stateUpdatedAt") && payload["stateUpdatedAt"] != null ? Convert.ToInt64(payload["stateUpdatedAt"]) : reqTopTs;
+                long reqSramTs = payload.ContainsKey("sramUpdatedAt") && payload["sramUpdatedAt"] != null ? Convert.ToInt64(payload["sramUpdatedAt"]) : reqTopTs;
+
+                string stateB64 = payload.ContainsKey("stateBase64") && payload["stateBase64"] != null ? payload["stateBase64"].ToString().Trim() : "";
+                string sramB64 = payload.ContainsKey("sramBase64") && payload["sramBase64"] != null ? payload["sramBase64"].ToString().Trim() : "";
+                byte[] stateBytes = !string.IsNullOrEmpty(stateB64) ? Convert.FromBase64String(stateB64) : null;
+                byte[] sramBytes = !string.IsNullOrEmpty(sramB64) ? Convert.FromBase64String(sramB64) : null;
+                if ((stateBytes != null && stateBytes.Length > maxBytes) || (sramBytes != null && sramBytes.Length > maxBytes))
+                {
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Save state exceeds cache size limit." } };
+                }
+
+                Dictionary<int, byte[]> slotBytesMap = new Dictionary<int, byte[]>();
+                Dictionary<int, long> slotTsMap = new Dictionary<int, long>();
+                Dictionary<string, object> rawSlots = payload.ContainsKey("slots") ? payload["slots"] as Dictionary<string, object> : null;
+                if (rawSlots != null)
+                {
+                    for (int s = 0; s <= 3; s++)
+                    {
+                        if (!rawSlots.ContainsKey(s.ToString())) continue;
+                        Dictionary<string, object> sobj = rawSlots[s.ToString()] as Dictionary<string, object>;
+                        if (sobj == null) continue;
+                        string sb64 = sobj.ContainsKey("stateBase64") && sobj["stateBase64"] != null ? sobj["stateBase64"].ToString().Trim() : "";
+                        if (!string.IsNullOrEmpty(sb64))
+                        {
+                            byte[] sb = Convert.FromBase64String(sb64);
+                            if (sb.Length > maxBytes) return new Dictionary<string, object> { { "ok", false }, { "error", "Slot exceeds cache size limit." } };
+                            slotBytesMap[s] = sb;
+                            slotTsMap[s] = sobj.ContainsKey("updatedAt") && sobj["updatedAt"] != null ? Convert.ToInt64(sobj["updatedAt"]) : reqTopTs;
                         }
                     }
                 }
 
-                byte[] stateBytes = null;
-                byte[] sramBytes = null;
-                if (!string.IsNullOrEmpty(stateB64))
-                {
-                    stateBytes = Convert.FromBase64String(stateB64);
-                    if (stateBytes.Length > maxBytes)
-                    {
-                        return new Dictionary<string, object> { { "ok", false }, { "error", "Save state exceeds cache size limit." } };
-                    }
-                }
-                if (!string.IsNullOrEmpty(sramB64))
-                {
-                    sramBytes = Convert.FromBase64String(sramB64);
-                    if (sramBytes.Length > maxBytes)
-                    {
-                        return new Dictionary<string, object> { { "ok", false }, { "error", "SRAM exceeds cache size limit." } };
-                    }
-                }
-
-                if ((stateBytes == null || stateBytes.Length == 0) && (sramBytes == null || sramBytes.Length == 0))
+                if ((stateBytes == null || stateBytes.Length == 0) && (sramBytes == null || sramBytes.Length == 0) && slotBytesMap.Count == 0)
                 {
                     return new Dictionary<string, object> { { "ok", false }, { "error", "No save data provided." } };
                 }
 
                 string cacheDir = GetGameCacheDir();
-                string key = SanitizeGameCacheKey(itemId);
-                string statePath = Path.Combine(cacheDir, key + ".state");
-                string sramPath = Path.Combine(cacheDir, key + ".srm");
-                string metaPath = Path.Combine(cacheDir, key + ".meta.json");
-
-                if (stateBytes != null && stateBytes.Length > 0)
+                List<string> keys = ResolveGameCacheKeys(itemId, syncKey);
+                foreach (string key in keys)
                 {
-                    File.WriteAllBytes(statePath, stateBytes);
+                    string metaPath = Path.Combine(cacheDir, key + ".meta.json");
+                    Dictionary<string, object> exMeta = File.Exists(metaPath)
+                        ? ParseJsonObject(File.ReadAllText(metaPath, Encoding.UTF8))
+                        : new Dictionary<string, object>();
+                    long exTop = exMeta.ContainsKey("updatedAt") && exMeta["updatedAt"] != null ? Convert.ToInt64(exMeta["updatedAt"]) : 0L;
+                    long exStateTs = exMeta.ContainsKey("stateUpdatedAt") && exMeta["stateUpdatedAt"] != null ? Convert.ToInt64(exMeta["stateUpdatedAt"]) : exTop;
+                    long exSramTs = exMeta.ContainsKey("sramUpdatedAt") && exMeta["sramUpdatedAt"] != null ? Convert.ToInt64(exMeta["sramUpdatedAt"]) : exTop;
+                    Dictionary<string, object> exSlotTs = (exMeta.ContainsKey("slotUpdatedAt") ? exMeta["slotUpdatedAt"] as Dictionary<string, object> : null) ?? new Dictionary<string, object>();
+
+                    string statePath = Path.Combine(cacheDir, key + ".state");
+                    string sramPath = Path.Combine(cacheDir, key + ".srm");
+
+                    if (stateBytes != null && stateBytes.Length > 0 && (reqStateTs >= exStateTs || !File.Exists(statePath)))
+                    {
+                        File.WriteAllBytes(statePath, stateBytes);
+                        exStateTs = reqStateTs;
+                    }
+                    if (sramBytes != null && sramBytes.Length > 0 && (reqSramTs >= exSramTs || !File.Exists(sramPath)))
+                    {
+                        File.WriteAllBytes(sramPath, sramBytes);
+                        exSramTs = reqSramTs;
+                    }
+                    foreach (KeyValuePair<int, byte[]> kv in slotBytesMap)
+                    {
+                        string sp = Path.Combine(cacheDir, key + ".slot" + kv.Key + ".state");
+                        long prevSts = exSlotTs.ContainsKey(kv.Key.ToString()) && exSlotTs[kv.Key.ToString()] != null ? Convert.ToInt64(exSlotTs[kv.Key.ToString()]) : 0L;
+                        long newSts = slotTsMap[kv.Key];
+                        if (newSts >= prevSts || !File.Exists(sp))
+                        {
+                            File.WriteAllBytes(sp, kv.Value);
+                            exSlotTs[kv.Key.ToString()] = newSts;
+                        }
+                    }
+
+                    int finalStateSize = File.Exists(statePath) ? (int)(new FileInfo(statePath).Length) : 0;
+                    int finalSramSize = File.Exists(sramPath) ? (int)(new FileInfo(sramPath).Length) : 0;
+                    long maxSlotUpdated = 0L;
+                    foreach (object sv in exSlotTs.Values)
+                    {
+                        if (sv != null)
+                        {
+                            long svl = Convert.ToInt64(sv);
+                            if (svl > maxSlotUpdated) maxSlotUpdated = svl;
+                        }
+                    }
+                    Dictionary<string, object> meta = new Dictionary<string, object>();
+                    meta["itemId"] = itemId;
+                    meta["title"] = title;
+                    meta["system"] = systemName;
+                    meta["coreId"] = coreId;
+                    meta["syncKey"] = syncKey;
+                    meta["updatedAt"] = Math.Max(Math.Max(exStateTs, exSramTs), maxSlotUpdated);
+                    meta["stateUpdatedAt"] = exStateTs;
+                    meta["sramUpdatedAt"] = exSramTs;
+                    meta["slotUpdatedAt"] = exSlotTs;
+                    meta["hasState"] = finalStateSize > 0;
+                    meta["hasSram"] = finalSramSize > 0;
+                    meta["stateSize"] = finalStateSize;
+                    meta["sramSize"] = finalSramSize;
+                    File.WriteAllText(metaPath, _json.Serialize(meta), Encoding.UTF8);
                 }
-                if (sramBytes != null && sramBytes.Length > 0)
-                {
-                    File.WriteAllBytes(sramPath, sramBytes);
-                }
 
-                long nowMs = ToUnixMs(DateTime.UtcNow);
-                int finalStateSize = File.Exists(statePath) ? (int)(new FileInfo(statePath).Length) : 0;
-                int finalSramSize = File.Exists(sramPath) ? (int)(new FileInfo(sramPath).Length) : 0;
-
-                Dictionary<string, object> meta = new Dictionary<string, object>();
-                meta["itemId"] = itemId;
-                meta["title"] = title;
-                meta["system"] = systemName;
-                meta["coreId"] = coreId;
-                meta["updatedAt"] = nowMs;
-                meta["hasState"] = finalStateSize > 0;
-                meta["hasSram"] = finalSramSize > 0;
-                meta["stateSize"] = finalStateSize;
-                meta["sramSize"] = finalSramSize;
-                File.WriteAllText(metaPath, _json.Serialize(meta), Encoding.UTF8);
-
-                AppendLog("Auto-saved game cache for " + (string.IsNullOrEmpty(title) ? itemId : title));
+                AppendLog("Synced game saves for " + (string.IsNullOrEmpty(title) ? itemId : title));
                 return new Dictionary<string, object>
                 {
                     { "ok", true },
                     { "itemId", itemId },
+                    { "syncKey", syncKey },
                     { "updatedAt", nowMs },
-                    { "stateSize", finalStateSize },
-                    { "sramSize", finalSramSize },
                     { "cacheDir", cacheDir }
                 };
             }
@@ -10665,6 +10928,27 @@ namespace LootStreamHost
             {
                 return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
             }
+        }
+
+        private Dictionary<string, object> LoadGameAutoSave(string itemId, string syncKey = "")
+        {
+            Dictionary<string, object> bundle = LoadGameSavesBundle(itemId, syncKey);
+            if (!bundle.ContainsKey("exists") || !Convert.ToBoolean(bundle["exists"]))
+            {
+                return new Dictionary<string, object> { { "ok", true }, { "itemId", itemId }, { "exists", false } };
+            }
+            string st = bundle.ContainsKey("stateBase64") && bundle["stateBase64"] != null ? bundle["stateBase64"].ToString() : "";
+            string sr = bundle.ContainsKey("sramBase64") && bundle["sramBase64"] != null ? bundle["sramBase64"].ToString() : "";
+            if (string.IsNullOrEmpty(st) && string.IsNullOrEmpty(sr))
+            {
+                return new Dictionary<string, object> { { "ok", true }, { "itemId", itemId }, { "exists", false } };
+            }
+            return bundle;
+        }
+
+        private Dictionary<string, object> SaveGameAutoSave(string itemId, Dictionary<string, object> payload)
+        {
+            return SaveGameSavesBundle(itemId, payload);
         }
 
         private string GetSubtitleCacheDir()
@@ -11053,9 +11337,447 @@ namespace LootStreamHost
                     string cand = Path.Combine(d, exeName);
                     if (File.Exists(cand)) return cand;
                 }
+                string userProf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string[] extraDirs = new string[]
+                {
+                    @"C:\ffmpeg\bin",
+                    Path.Combine(progFiles, "ffmpeg", "bin"),
+                    @"C:\ProgramData\chocolatey\bin",
+                    Path.Combine(userProf, "scoop", "shims"),
+                    Path.Combine(localApp, "Microsoft", "WinGet", "Links")
+                };
+                foreach (string ed in extraDirs)
+                {
+                    if (string.IsNullOrEmpty(ed) || !Directory.Exists(ed)) continue;
+                    string cand = Path.Combine(ed, exeName);
+                    if (File.Exists(cand)) return cand;
+                }
             }
             catch { }
             return null;
+        }
+
+        private readonly object _transcodeCacheLock = new object();
+        private Dictionary<string, object> _transcodeCapsCache = null;
+
+        private static string NormalizeTranscodeVendor(string raw)
+        {
+            string val = (raw ?? "").Trim().ToLowerInvariant();
+            if (val == "intel" || val == "qsv") return "intel";
+            if (val == "amd" || val == "amf" || val == "radeon") return "amd";
+            if (val == "sw" || val == "software" || val == "cpu") return "software";
+            if (val == "direct" || val == "none" || val == "off") return "direct";
+            return "auto";
+        }
+
+        private static string NormalizeTranscodeCodec(string raw)
+        {
+            string val = (raw ?? "").Trim().ToLowerInvariant();
+            if (val == "hevc" || val == "h265" || val == "x265") return "hevc";
+            return "h264";
+        }
+
+        private static string NormalizeTranscodeBitrate(string raw)
+        {
+            string val = Regex.Replace((raw ?? "").Trim(), @"\s+", "");
+            if (Regex.IsMatch(val, @"^\d+(\.\d+)?[kKmM]$")) return val;
+            int n;
+            if (int.TryParse(val, out n) && n > 0)
+            {
+                return n <= 60 ? (n + "M") : (n + "k");
+            }
+            return "8M";
+        }
+
+        private static List<Dictionary<string, object>> ScanWindowsGpuDevices()
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            try
+            {
+                const string displayClassPath = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+                using (RegistryKey classKey = Registry.LocalMachine.OpenSubKey(displayClassPath))
+                {
+                    if (classKey != null)
+                    {
+                        foreach (string subName in classKey.GetSubKeyNames())
+                        {
+                            if (!Regex.IsMatch(subName, @"^\d{4}$")) continue;
+                            try
+                            {
+                                using (RegistryKey adapterKey = classKey.OpenSubKey(subName))
+                                {
+                                    if (adapterKey == null) continue;
+                                    object descObj = adapterKey.GetValue("DriverDesc");
+                                    string desc = descObj != null ? descObj.ToString().Trim() : "";
+                                    if (string.IsNullOrEmpty(desc)) continue;
+                                    string low = desc.ToLowerInvariant();
+                                    if (low.Contains("intel"))
+                                    {
+                                        list.Add(new Dictionary<string, object> { { "vendor", "intel" }, { "device", "dxva" }, { "name", desc } });
+                                    }
+                                    else if (low.Contains("amd") || low.Contains("radeon") || low.Contains("ati "))
+                                    {
+                                        list.Add(new Dictionary<string, object> { { "vendor", "amd" }, { "device", "dxva" }, { "name", desc } });
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private static bool ProbeWindowsFfmpegEncoder(string ffmpegExe, string encoderArgs)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = ffmpegExe;
+                psi.Arguments = "-hide_banner -loglevel error -y " + encoderArgs + " -f null NUL";
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    if (!p.WaitForExit(6000))
+                    {
+                        try { p.Kill(); } catch { }
+                        return false;
+                    }
+                    return p.ExitCode == 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private Dictionary<string, object> DetectTranscodeCapabilities(bool forceRefresh)
+        {
+            lock (_transcodeCacheLock)
+            {
+                if (_transcodeCapsCache != null && !forceRefresh)
+                {
+                    return new Dictionary<string, object>(_transcodeCapsCache);
+                }
+            }
+
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe");
+            string ffprobeExe = FindWindowsExe("ffprobe.exe");
+            List<Dictionary<string, object>> gpuDevices = ScanWindowsGpuDevices();
+
+            HashSet<string> listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(ffmpegExe))
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = ffmpegExe;
+                    psi.Arguments = "-hide_banner -encoders";
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    using (Process p = Process.Start(psi))
+                    {
+                        if (p != null)
+                        {
+                            string outText = p.StandardOutput.ReadToEnd();
+                            p.WaitForExit(4000);
+                            foreach (string rawLine in outText.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                string trimmed = rawLine.Trim();
+                                if (!trimmed.StartsWith("V")) continue;
+                                string[] parts = trimmed.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                                if (parts.Length >= 2) listed.Add(parts[1]);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            List<string> intelQsv = new List<string>();
+            List<string> amdAmf = new List<string>();
+            List<string> swEncs = new List<string>();
+
+            if (!string.IsNullOrEmpty(ffmpegExe))
+            {
+                string[] qsvCandidates = new string[] { "h264_qsv", "hevc_qsv" };
+                foreach (string enc in qsvCandidates)
+                {
+                    if (listed.Contains(enc) && ProbeWindowsFfmpegEncoder(ffmpegExe, "-f lavfi -i color=c=black:s=256x144:r=24 -frames:v 1 -vf format=nv12 -c:v " + enc))
+                    {
+                        intelQsv.Add(enc);
+                    }
+                }
+                string[] amfCandidates = new string[] { "h264_amf", "hevc_amf" };
+                foreach (string enc in amfCandidates)
+                {
+                    if (listed.Contains(enc) && ProbeWindowsFfmpegEncoder(ffmpegExe, "-f lavfi -i color=c=black:s=256x144:r=24 -frames:v 1 -vf format=nv12 -c:v " + enc))
+                    {
+                        amdAmf.Add(enc);
+                    }
+                }
+                string[] swCandidates = new string[] { "libx264", "libx265" };
+                foreach (string enc in swCandidates)
+                {
+                    if (listed.Contains(enc)) swEncs.Add(enc);
+                }
+            }
+
+            string backendLabel;
+            if (intelQsv.Count > 0) backendLabel = "Intel QSV (" + intelQsv[0] + ")";
+            else if (amdAmf.Count > 0) backendLabel = "AMD AMF (" + amdAmf[0] + ")";
+            else if (swEncs.Count > 0) backendLabel = "Software CPU (" + swEncs[0] + ")";
+            else backendLabel = "Unavailable (install ffmpeg.exe)";
+
+            Dictionary<string, object> snap = new Dictionary<string, object>();
+            snap["ffmpegAvailable"] = !string.IsNullOrEmpty(ffmpegExe);
+            snap["ffprobeAvailable"] = !string.IsNullOrEmpty(ffprobeExe);
+            snap["ffmpegPath"] = ffmpegExe ?? "";
+            snap["intelAvailable"] = intelQsv.Count > 0;
+            snap["amdAvailable"] = amdAmf.Count > 0;
+            snap["intelQsvEncoders"] = intelQsv;
+            snap["intelVaapiEncoders"] = new List<string>();
+            snap["intelEncoders"] = new List<string>(intelQsv);
+            snap["amdAmfEncoders"] = amdAmf;
+            snap["amdVaapiEncoders"] = new List<string>();
+            snap["amdEncoders"] = new List<string>(amdAmf);
+            snap["softwareEncoders"] = swEncs;
+            snap["gpuDevices"] = gpuDevices;
+            snap["activeBackendLabel"] = backendLabel;
+
+            lock (_transcodeCacheLock)
+            {
+                _transcodeCapsCache = new Dictionary<string, object>(snap);
+            }
+            return snap;
+        }
+
+        private Dictionary<string, object> GetTranscodePayload(bool refresh)
+        {
+            Dictionary<string, object> caps = DetectTranscodeCapabilities(refresh);
+            lock (_syncLock)
+            {
+                caps["preferredVendor"] = !string.IsNullOrEmpty(_state.TranscodeVendor) ? NormalizeTranscodeVendor(_state.TranscodeVendor) : "auto";
+                caps["preferredCodec"] = !string.IsNullOrEmpty(_state.TranscodeCodec) ? NormalizeTranscodeCodec(_state.TranscodeCodec) : "h264";
+                caps["defaultMaxHeight"] = _state.TranscodeMaxHeight.HasValue ? _state.TranscodeMaxHeight.Value : 1080;
+                caps["defaultBitrate"] = !string.IsNullOrEmpty(_state.TranscodeBitrate) ? NormalizeTranscodeBitrate(_state.TranscodeBitrate) : "8M";
+                caps["hwDecode"] = (!_state.TranscodeHwDecode.HasValue || _state.TranscodeHwDecode.Value);
+            }
+            return caps;
+        }
+
+        private static string QuoteCmdArg(string arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return "\"\"";
+            return "\"" + arg.Replace("\"", "\\\"") + "\"";
+        }
+
+        private bool ServeTranscodedStream(HttpListenerRequest req, HttpListenerResponse res, MediaEntry entry, bool headOnly)
+        {
+            Dictionary<string, object> caps = DetectTranscodeCapabilities(false);
+            string ffmpegExe = caps.ContainsKey("ffmpegPath") ? (caps["ffmpegPath"] as string ?? "") : "";
+            if (string.IsNullOrEmpty(ffmpegExe) || !File.Exists(ffmpegExe))
+            {
+                return false;
+            }
+
+            string prefVendor;
+            string defCodec;
+            int defHeight;
+            string defBitrate;
+            bool hwDecode;
+            lock (_syncLock)
+            {
+                prefVendor = NormalizeTranscodeVendor(_state.TranscodeVendor);
+                defCodec = NormalizeTranscodeCodec(_state.TranscodeCodec);
+                defHeight = _state.TranscodeMaxHeight.HasValue ? _state.TranscodeMaxHeight.Value : 1080;
+                defBitrate = NormalizeTranscodeBitrate(_state.TranscodeBitrate);
+                hwDecode = (!_state.TranscodeHwDecode.HasValue || _state.TranscodeHwDecode.Value);
+            }
+
+            string reqMode = (req.QueryString["mode"] ?? "").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(reqMode) || reqMode == "direct" || reqMode == "none" || reqMode == "off") reqMode = prefVendor;
+            if (reqMode == "direct" || reqMode == "none" || reqMode == "off") reqMode = "auto";
+
+            string reqCodec = NormalizeTranscodeCodec(req.QueryString["codec"] ?? defCodec);
+            int reqHeight = defHeight;
+            int parsedH;
+            if (!string.IsNullOrEmpty(req.QueryString["maxHeight"]) && int.TryParse(req.QueryString["maxHeight"], out parsedH))
+            {
+                reqHeight = parsedH;
+            }
+            string reqBitrate = NormalizeTranscodeBitrate(req.QueryString["bitrate"] ?? defBitrate);
+            double startSec = 0.0;
+            double parsedStart;
+            if (!string.IsNullOrEmpty(req.QueryString["start"]) && double.TryParse(req.QueryString["start"], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out parsedStart))
+            {
+                if (parsedStart > 0.0) startSec = parsedStart;
+            }
+            string reqFmt = (req.QueryString["fmt"] ?? "mp4").Trim().ToLowerInvariant();
+            if (reqFmt != "mp4" && reqFmt != "ts") reqFmt = "mp4";
+            string outMime = reqFmt == "ts" ? "video/mp2t" : "video/mp4";
+
+            List<string> intelQsv = caps["intelQsvEncoders"] as List<string> ?? new List<string>();
+            List<string> amdAmf = caps["amdAmfEncoders"] as List<string> ?? new List<string>();
+            List<string> swEncs = caps["softwareEncoders"] as List<string> ?? new List<string>();
+
+            string qsvEnc = (reqCodec == "hevc" && intelQsv.Contains("hevc_qsv")) ? "hevc_qsv" : (intelQsv.Contains("h264_qsv") ? "h264_qsv" : (intelQsv.Count > 0 ? intelQsv[0] : ""));
+            string amfEnc = (reqCodec == "hevc" && amdAmf.Contains("hevc_amf")) ? "hevc_amf" : (amdAmf.Contains("h264_amf") ? "h264_amf" : (amdAmf.Count > 0 ? amdAmf[0] : ""));
+            string swEnc = (reqCodec == "hevc" && swEncs.Contains("libx265")) ? "libx265" : "libx264";
+
+            List<string> order = new List<string>();
+            if (reqMode == "intel" || reqMode == "qsv")
+            {
+                order.Add("qsv"); order.Add("sw");
+            }
+            else if (reqMode == "amd" || reqMode == "amf")
+            {
+                order.Add("amf"); order.Add("sw");
+            }
+            else if (reqMode == "software" || reqMode == "sw" || reqMode == "cpu")
+            {
+                order.Add("sw");
+            }
+            else if (prefVendor == "amd")
+            {
+                order.Add("amf"); order.Add("qsv"); order.Add("sw");
+            }
+            else if (prefVendor == "software")
+            {
+                order.Add("sw");
+            }
+            else
+            {
+                order.Add("qsv"); order.Add("amf"); order.Add("sw");
+            }
+
+            string scaleExpr = reqHeight >= 240
+                ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "scale=-2:min({0}\\,ih)", reqHeight)
+                : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+            string seekArg = startSec > 0.1
+                ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "-ss {0:F3} ", startSec)
+                : "";
+            string muxArgs = reqFmt == "ts"
+                ? "-f mpegts pipe:1"
+                : "-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof pipe:1";
+            string audioArgs = "-map 0:v:0 -map 0:a:0? -sn -c:a aac -ac 2 -b:a 192k ";
+
+            List<KeyValuePair<string, string>> candidates = new List<KeyValuePair<string, string>>();
+            foreach (string backend in order)
+            {
+                if (backend == "qsv" && !string.IsNullOrEmpty(qsvEnc))
+                {
+                    string hwDec = hwDecode ? "-hwaccel auto " : "";
+                    string cmd = string.Format(
+                        "{0}{1}-i {2} -vf \"{3},format=nv12\" -c:v {4} -preset veryfast -b:v {5} -maxrate {5} -bufsize {5} -g 48 {6}{7}",
+                        hwDec, seekArg, QuoteCmdArg(entry.FilePath), scaleExpr, qsvEnc, reqBitrate, audioArgs, muxArgs
+                    );
+                    candidates.Add(new KeyValuePair<string, string>("Intel QSV (" + qsvEnc + ")", cmd));
+                }
+                else if (backend == "amf" && !string.IsNullOrEmpty(amfEnc))
+                {
+                    string hwDec = hwDecode ? "-hwaccel auto " : "";
+                    string cmd = string.Format(
+                        "{0}{1}-i {2} -vf \"{3},format=nv12\" -c:v {4} -usage transcoding -quality balanced -b:v {5} -maxrate {5} -g 48 {6}{7}",
+                        hwDec, seekArg, QuoteCmdArg(entry.FilePath), scaleExpr, amfEnc, reqBitrate, audioArgs, muxArgs
+                    );
+                    candidates.Add(new KeyValuePair<string, string>("AMD AMF (" + amfEnc + ")", cmd));
+                }
+                else if (backend == "sw")
+                {
+                    string cmd = string.Format(
+                        "{0}-i {1} -vf \"{2},format=yuv420p\" -c:v {3} -preset veryfast -b:v {4} -maxrate {4} -bufsize {4} -g 48 {5}{6}",
+                        seekArg, QuoteCmdArg(entry.FilePath), scaleExpr, swEnc, reqBitrate, audioArgs, muxArgs
+                    );
+                    candidates.Add(new KeyValuePair<string, string>("Software (" + swEnc + ")", cmd));
+                }
+            }
+
+            if (headOnly && candidates.Count > 0)
+            {
+                res.StatusCode = 200;
+                res.ContentType = outMime;
+                res.AddHeader("Access-Control-Allow-Origin", "*");
+                res.AddHeader("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend");
+                res.AddHeader("X-LootStream-Transcoded", "1");
+                res.AddHeader("X-LootStream-Transcode-Backend", candidates[0].Key);
+                res.AddHeader("Cache-Control", "no-store");
+                res.SendChunked = true;
+                res.Close();
+                return true;
+            }
+
+            foreach (KeyValuePair<string, string> cand in candidates)
+            {
+                Process proc = null;
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = ffmpegExe;
+                    psi.Arguments = "-hide_banner -loglevel error -y " + cand.Value;
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    proc = Process.Start(psi);
+                    if (proc == null) continue;
+
+                    byte[] firstBuf = new byte[65536];
+                    int firstRead = proc.StandardOutput.BaseStream.Read(firstBuf, 0, firstBuf.Length);
+                    if (firstRead <= 0)
+                    {
+                        try { if (!proc.HasExited) proc.WaitForExit(1500); } catch { }
+                        continue;
+                    }
+
+                    AppendLog("Hardware/FFmpeg transcode started: " + entry.Title + " via " + cand.Key);
+                    res.StatusCode = 200;
+                    res.ContentType = outMime;
+                    res.AddHeader("Access-Control-Allow-Origin", "*");
+                    res.AddHeader("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend");
+                    res.AddHeader("X-LootStream-Transcoded", "1");
+                    res.AddHeader("X-LootStream-Transcode-Backend", cand.Key);
+                    res.AddHeader("Cache-Control", "no-store");
+                    res.SendChunked = true;
+                    res.OutputStream.Write(firstBuf, 0, firstRead);
+
+                    byte[] buf = new byte[65536];
+                    int readCount;
+                    while ((readCount = proc.StandardOutput.BaseStream.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        res.OutputStream.Write(buf, 0, readCount);
+                    }
+                    res.OutputStream.Flush();
+                    res.Close();
+                    return true;
+                }
+                catch
+                {
+                    try { res.Close(); } catch { }
+                    return true;
+                }
+                finally
+                {
+                    if (proc != null)
+                    {
+                        try { if (!proc.HasExited) proc.Kill(); } catch { }
+                        try { proc.Dispose(); } catch { }
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static string FormatVttMs(double secVal)

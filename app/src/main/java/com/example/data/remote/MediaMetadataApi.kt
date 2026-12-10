@@ -47,7 +47,8 @@ interface LootStreamMetadataProxyApi {
         @Query("type") type: String = "movie",
         @Query("dataSaver") dataSaver: Int = 0,
         @Query("season") season: Int? = null,
-        @Query("episode") episode: Int? = null
+        @Query("episode") episode: Int? = null,
+        @Query("imdbId") imdbId: String? = null
     ): Response<HostMetadataLookupResponse>
 }
 

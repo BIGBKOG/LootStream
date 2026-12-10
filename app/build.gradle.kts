@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.lootstream.qzvkxm"
     minSdk = 30
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.5.0"
+    versionCode = 6
+    versionName = "2.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -154,4 +154,136 @@ class ShowHierarchyAndParserTest {
         assertEquals(1, series.size)
         assertEquals("Days Gone Bye", series.first().title)
     }
+
+    @Test
+    fun messyFilenameParser_handlesDomainsRepacksCamelCaseAndNumericTitles() {
+        val siteRepackMovie = MediaItem(
+            id = "m_site",
+            title = "www.TorrentSite.to - [1080p] The.Dark.Knight.2008.REPACK.BluRay.x264-YIFY.mkv",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/1"
+        )
+        val p1 = MediaTitleParser.parse(siteRepackMovie)
+        assertFalse(p1.isGame)
+        assertFalse(p1.isSeries)
+        assertEquals("The Dark Knight", p1.cleanTitle)
+        assertEquals(2008, p1.year)
+
+        val camelCase = MediaItem(
+            id = "m_camel",
+            title = "TheMatrix1999_1080p_HEVC_x265-RARBG.mp4",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/2"
+        )
+        val p2 = MediaTitleParser.parse(camelCase)
+        assertEquals("The Matrix", p2.cleanTitle)
+        assertEquals(1999, p2.year)
+
+        val numericTitle = MediaItem(
+            id = "m_num",
+            title = "1917.2019.2160p.UHD.BluRay.x265-TERMINAL.mkv",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/3"
+        )
+        val p3 = MediaTitleParser.parse(numericTitle)
+        assertEquals("1917", p3.cleanTitle)
+        assertEquals(2019, p3.year)
+    }
+
+    @Test
+    fun messyFilenameParser_extractsImdbIdJunkTitleFallbackAndAnimeEpisodes() {
+        val inlineIdAndJunk = MediaItem(
+            id = "m_junk",
+            title = "videoplayback",
+            overview = "Imported from device: Inception.2010.{imdb-tt1375666}.1080p.WEB-DL.mkv",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/4"
+        )
+        val pJunk = MediaTitleParser.parse(inlineIdAndJunk)
+        assertTrue(MediaTitleParser.isJunkEmbeddedTitle("videoplayback"))
+        assertEquals("tt1375666", pJunk.imdbId)
+        assertEquals("Inception", pJunk.cleanTitle)
+        assertEquals(2010, pJunk.year)
+
+        val gluedSeries = MediaItem(
+            id = "ep_glued",
+            title = "BreakingBadS01E03_720p_WEB-DL_[ABCD1234].mkv",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/5"
+        )
+        val pGlued = MediaTitleParser.parse(gluedSeries)
+        assertTrue(pGlued.isSeries)
+        assertEquals("Breaking Bad", pGlued.extractedSeriesName)
+        assertEquals(1, pGlued.seasonNumber)
+        assertEquals(3, pGlued.episodeNumber)
+
+        val animeEp = MediaItem(
+            id = "ep_anime",
+            title = "[SubsPlease] Frieren - 04 (1080p) [DEADBEEF].mkv",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/6"
+        )
+        val pAnime = MediaTitleParser.parse(animeEp)
+        assertTrue(pAnime.isSeries)
+        assertEquals("Frieren", pAnime.extractedSeriesName)
+        assertEquals(4, pAnime.episodeNumber)
+    }
+
+    @Test
+    fun imdbFuzzyScoringAndApplyToItem_matchTypoAndRenameMessyMovie() {
+        val parsed = MediaTitleParser.parse(
+            MediaItem(
+                id = "m_typo",
+                title = "Interstelar.2014.1080p.BluRay.x264-SPARKS.mkv",
+                mediaType = MediaType.VIDEO,
+                streamUrl = "content://media/external/video/7"
+            )
+        )
+        assertTrue(parsed.queryCandidates.isNotEmpty())
+        val rightScore = MediaTitleParser.scoreImdbMatch(
+            candidateLabel = "Interstellar",
+            candidateQid = "movie",
+            candidateYear = 2014,
+            hasPoster = true,
+            rankIndex = 0,
+            searchQuery = "Interstelar",
+            parsedQuery = parsed
+        )
+        val wrongScore = MediaTitleParser.scoreImdbMatch(
+            candidateLabel = "Unrelated Documentary",
+            candidateQid = "tvSeries",
+            candidateYear = 2001,
+            hasPoster = true,
+            rankIndex = 1,
+            searchQuery = "Interstelar",
+            parsedQuery = parsed
+        )
+        assertTrue(rightScore > wrongScore && rightScore > 40.0)
+
+        val rawVideo = MediaItem(
+            id = "m_raw",
+            title = "VID_20231015_The.Matrix.1999.1080p.BluRay.x264-YIFY.mkv",
+            mediaType = MediaType.VIDEO,
+            streamUrl = "content://media/external/video/8"
+        )
+        val fetched = EnrichedMetadata(
+            title = "The Matrix",
+            posterUrl = "https://m.media-amazon.com/images/matrix.jpg",
+            overview = "A computer hacker learns about the true nature of his reality.",
+            releaseYear = 1999,
+            imdbId = "tt0133093",
+            providerName = "IMDb",
+            resolvedMediaType = MediaType.MOVIE
+        )
+        val applied = MediaMetadataEnricher.applyToItem(rawVideo, fetched, overwriteExisting = false)
+        assertEquals("The Matrix", applied.title)
+        assertEquals(MediaType.MOVIE, applied.mediaType)
+        assertEquals(1999, applied.releaseYear)
+        assertEquals("tt0133093", applied.imdbId)
+
+        assertTrue(MediaMetadataEnricher.isGenericOrRawTitle("TheDarkKnight"))
+        assertTrue(MediaMetadataEnricher.isGenericOrRawTitle("Movie.2022.{imdb-tt1234567}.mkv"))
+        assertFalse(MediaMetadataEnricher.isGenericOrRawTitle("The Dark Knight"))
+    }
 }
+
