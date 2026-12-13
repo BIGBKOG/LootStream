@@ -34,10 +34,13 @@ import com.example.data.remote.MediaMetadataEnricher
 import com.example.data.remote.MediaTitleParser
 import com.example.data.remote.OfflineDownloadManager
 import com.example.data.remote.isOfflineHostError
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,11 +87,48 @@ class MediaRepository(private val context: Context) {
         subtitleFetcher = { item -> readSubtitlesForItem(item) }
     )
 
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val _serverOnlineStatus = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val serverOnlineStatus: StateFlow<Map<String, Boolean>> = _serverOnlineStatus.asStateFlow()
 
     private val _hostTranscodeCapabilities = MutableStateFlow<Map<String, HostTranscodeCapabilities>>(emptyMap())
     val hostTranscodeCapabilities: StateFlow<Map<String, HostTranscodeCapabilities>> = _hostTranscodeCapabilities.asStateFlow()
+
+    init {
+        LootStreamHostClient.onServerRouteHealed = { serverId, newLocalUrl, newRemoteUrl ->
+            repoScope.launch {
+                applyHealedServerRoute(serverId, newLocalUrl, newRemoteUrl)
+            }
+        }
+    }
+
+    private suspend fun applyHealedServerRoute(
+        serverId: String,
+        newLocalUrl: String?,
+        newRemoteUrl: String?
+    ) {
+        val existing = serverDao.getById(serverId) ?: return
+        val cleanLocal = newLocalUrl?.trim()?.takeIf { it.isNotBlank() }
+        val cleanRemote = newRemoteUrl?.trim()?.takeIf { it.isNotBlank() }
+        val updatedLocal = cleanLocal ?: existing.serverUrl
+        val updatedRemote = cleanRemote ?: existing.remoteUrl
+        if (updatedLocal != existing.serverUrl || updatedRemote != existing.remoteUrl) {
+            serverDao.upsert(
+                existing.copy(
+                    serverUrl = updatedLocal,
+                    remoteUrl = updatedRemote
+                )
+            )
+            if (cleanLocal != null && !LootStreamHostClient.isTailscaleAddress(cleanLocal)) {
+                preferences.localHostUrl = cleanLocal
+            }
+            if (cleanRemote != null) {
+                preferences.remoteTailscaleUrl = cleanRemote
+            }
+            ApiClient.registerHostCredentials(updatedLocal, updatedRemote, existing.accessToken)
+        }
+    }
 
     val activeDownloads: StateFlow<Map<String, DownloadTaskProgress>>
         get() = offlineDownloadManager.activeDownloads

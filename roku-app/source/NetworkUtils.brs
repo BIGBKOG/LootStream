@@ -224,19 +224,30 @@ function LsCreateHttpTransfer(url as string, token = "" as string) as object
     return xfer
 end function
 
+function LsSwapHttpScheme(url as string) as string
+    u = url.Trim()
+    low = LCase(u)
+    if Left(low, 8) = "https://" then
+        return "http://" + Mid(u, 9)
+    else if Left(low, 7) = "http://" then
+        return "https://" + Mid(u, 8)
+    end if
+    return ""
+end function
+
 function LsHttpGetJson(url as string, token = "" as string, timeoutMs = 4500 as integer) as object
     xfer = LsCreateHttpTransfer(url, token)
-    if xfer = invalid then return { ok: false, statusCode: 0, data: invalid, error: "Network unavailable" }
+    if xfer = invalid then return { ok: false, statusCode: 0, timedOut: false, data: invalid, error: "Network unavailable" }
     port = CreateObject("roMessagePort")
     xfer.SetMessagePort(port)
     if not xfer.AsyncGetToString() then
-        return { ok: false, statusCode: 0, data: invalid, error: "Failed to start GET request" }
+        return { ok: false, statusCode: 0, timedOut: false, data: invalid, error: "Failed to start GET request" }
     end if
 
     msg = wait(timeoutMs, port)
     if msg = invalid then
         xfer.AsyncCancel()
-        return { ok: false, statusCode: 0, data: invalid, error: "Connection timed out" }
+        return { ok: false, statusCode: 0, timedOut: true, data: invalid, error: "Connection timed out" }
     end if
 
     if type(msg) = "roUrlEvent" then
@@ -247,7 +258,7 @@ function LsHttpGetJson(url as string, token = "" as string, timeoutMs = 4500 as 
             parsed = ParseJson(body)
         end if
         if code >= 200 and code < 300 then
-            return { ok: true, statusCode: code, data: parsed, raw: body, error: "" }
+            return { ok: true, statusCode: code, timedOut: false, data: parsed, raw: body, error: "" }
         end if
         errMsg = "HTTP " + code.ToStr()
         if parsed <> invalid and type(parsed) = "roAssociativeArray" and parsed.DoesExist("error") then
@@ -255,26 +266,62 @@ function LsHttpGetJson(url as string, token = "" as string, timeoutMs = 4500 as 
         else if msg.GetFailureReason() <> invalid and msg.GetFailureReason() <> "" then
             errMsg = msg.GetFailureReason()
         end if
-        return { ok: false, statusCode: code, data: parsed, error: errMsg }
+        return { ok: false, statusCode: code, timedOut: false, data: parsed, error: errMsg }
     end if
-    return { ok: false, statusCode: 0, data: invalid, error: "Unexpected response" }
+    return { ok: false, statusCode: 0, timedOut: false, data: invalid, error: "Unexpected response" }
+end function
+
+function LsHttpGetJsonResilient(baseUrl as string, path as string, token = "" as string, timeoutMs = 4500 as integer) as object
+    primaryResp = LsHttpGetJson(baseUrl + path, token, timeoutMs)
+    if primaryResp.ok then
+        primaryResp.effectiveUrl = baseUrl
+        return primaryResp
+    end if
+    if primaryResp.statusCode >= 400 and primaryResp.statusCode < 500 then
+        primaryResp.effectiveUrl = baseUrl
+        return primaryResp
+    end if
+
+    if primaryResp.statusCode <= 0 then
+        altUrl = LsSwapHttpScheme(baseUrl)
+        if not primaryResp.timedOut and altUrl <> "" then
+            altResp = LsHttpGetJson(altUrl + path, token, timeoutMs)
+            if altResp.ok then
+                altResp.effectiveUrl = altUrl
+                return altResp
+            end if
+            if altResp.statusCode >= 400 and altResp.statusCode < 500 then
+                altResp.effectiveUrl = altUrl
+                return altResp
+            end if
+        end if
+
+        retryResp = LsHttpGetJson(baseUrl + path, token, timeoutMs)
+        if retryResp.ok then
+            retryResp.effectiveUrl = baseUrl
+            return retryResp
+        end if
+    end if
+
+    primaryResp.effectiveUrl = baseUrl
+    return primaryResp
 end function
 
 function LsHttpPostJson(url as string, payloadObj as object, token = "" as string, timeoutMs = 6000 as integer) as object
     xfer = LsCreateHttpTransfer(url, token)
-    if xfer = invalid then return { ok: false, statusCode: 0, data: invalid, error: "Network unavailable" }
+    if xfer = invalid then return { ok: false, statusCode: 0, timedOut: false, data: invalid, error: "Network unavailable" }
     xfer.AddHeader("Content-Type", "application/json")
     port = CreateObject("roMessagePort")
     xfer.SetMessagePort(port)
     jsonBody = FormatJson(payloadObj)
     if not xfer.AsyncPostFromString(jsonBody) then
-        return { ok: false, statusCode: 0, data: invalid, error: "Failed to send POST request" }
+        return { ok: false, statusCode: 0, timedOut: false, data: invalid, error: "Failed to send POST request" }
     end if
 
     msg = wait(timeoutMs, port)
     if msg = invalid then
         xfer.AsyncCancel()
-        return { ok: false, statusCode: 0, data: invalid, error: "Request timed out" }
+        return { ok: false, statusCode: 0, timedOut: true, data: invalid, error: "Request timed out" }
     end if
 
     if type(msg) = "roUrlEvent" then
@@ -285,7 +332,7 @@ function LsHttpPostJson(url as string, payloadObj as object, token = "" as strin
             parsed = ParseJson(body)
         end if
         if code >= 200 and code < 300 then
-            return { ok: true, statusCode: code, data: parsed, raw: body, error: "" }
+            return { ok: true, statusCode: code, timedOut: false, data: parsed, raw: body, error: "" }
         end if
         errMsg = "HTTP " + code.ToStr()
         if parsed <> invalid and type(parsed) = "roAssociativeArray" and parsed.DoesExist("error") then
@@ -293,9 +340,117 @@ function LsHttpPostJson(url as string, payloadObj as object, token = "" as strin
         else if msg.GetFailureReason() <> invalid and msg.GetFailureReason() <> "" then
             errMsg = msg.GetFailureReason()
         end if
-        return { ok: false, statusCode: code, data: parsed, error: errMsg }
+        return { ok: false, statusCode: code, timedOut: false, data: parsed, error: errMsg }
     end if
-    return { ok: false, statusCode: 0, data: invalid, error: "Unexpected response" }
+    return { ok: false, statusCode: 0, timedOut: false, data: invalid, error: "Unexpected response" }
+end function
+
+function LsHttpPostJsonResilient(baseUrl as string, path as string, payloadObj as object, token = "" as string, timeoutMs = 6000 as integer) as object
+    primaryResp = LsHttpPostJson(baseUrl + path, payloadObj, token, timeoutMs)
+    if primaryResp.ok then
+        primaryResp.effectiveUrl = baseUrl
+        return primaryResp
+    end if
+    if primaryResp.statusCode >= 400 and primaryResp.statusCode < 500 then
+        primaryResp.effectiveUrl = baseUrl
+        return primaryResp
+    end if
+
+    if primaryResp.statusCode <= 0 then
+        altUrl = LsSwapHttpScheme(baseUrl)
+        if not primaryResp.timedOut and altUrl <> "" then
+            altResp = LsHttpPostJson(altUrl + path, payloadObj, token, timeoutMs)
+            if altResp.ok then
+                altResp.effectiveUrl = altUrl
+                return altResp
+            end if
+            if altResp.statusCode >= 400 and altResp.statusCode < 500 then
+                altResp.effectiveUrl = altUrl
+                return altResp
+            end if
+        end if
+
+        retryResp = LsHttpPostJson(baseUrl + path, payloadObj, token, timeoutMs)
+        if retryResp.ok then
+            retryResp.effectiveUrl = baseUrl
+            return retryResp
+        end if
+    end if
+
+    primaryResp.effectiveUrl = baseUrl
+    return primaryResp
+end function
+
+function LsUdpDiscoverHostsRaw(timeoutMs = 1800 as integer) as object
+    results = []
+    udp = CreateObject("roDatagramSocket")
+    if udp = invalid then return results
+
+    port = CreateObject("roMessagePort")
+    udp.SetMessagePort(port)
+
+    bindAddr = CreateObject("roSocketAddress")
+    bindAddr.SetAddress("0.0.0.0")
+    bindAddr.SetPort(0)
+    udp.SetAddress(bindAddr)
+    udp.SetBroadcast(true)
+    udp.NotifyReadable(true)
+
+    targets = []
+    bcastAddr = CreateObject("roSocketAddress")
+    bcastAddr.SetAddress("255.255.255.255")
+    bcastAddr.SetPort(8766)
+    targets.Push(bcastAddr)
+
+    subnetPrefix = LsGetLocalSubnetPrefix()
+    if subnetPrefix <> "" then
+        dirAddr = CreateObject("roSocketAddress")
+        dirAddr.SetAddress(subnetPrefix + "255")
+        dirAddr.SetPort(8766)
+        targets.Push(dirAddr)
+    end if
+
+    mcastAddr = CreateObject("roSocketAddress")
+    mcastAddr.SetAddress("239.255.87.66")
+    mcastAddr.SetPort(8766)
+    targets.Push(mcastAddr)
+
+    for each tgt in targets
+        udp.SetSendToAddress(tgt)
+        udp.SendStr("LOOTSTREAM_DISCOVER")
+    end for
+
+    timer = CreateObject("roTimespan")
+    timer.Mark()
+    secondBurstSent = false
+
+    while timer.TotalMilliseconds() < timeoutMs
+        if not secondBurstSent and timer.TotalMilliseconds() > 550 then
+            for each tgt in targets
+                udp.SetSendToAddress(tgt)
+                udp.SendStr("LOOTSTREAM_DISCOVER")
+            end for
+            secondBurstSent = true
+        end if
+
+        msg = wait(220, port)
+        if msg <> invalid and type(msg) = "roSocketEvent" then
+            if udp.IsReadable() then
+                raw = udp.ReceiveStr(4096)
+                if raw <> invalid and raw <> "" then
+                    parsed = ParseJson(raw)
+                    if parsed <> invalid and type(parsed) = "roAssociativeArray" then
+                        if LsAsString(parsed.Lookup("service")) = "lootstream-host" then
+                            results.Push(parsed)
+                        end if
+                    end if
+                end if
+            end if
+        end if
+    end while
+
+    udp.Close()
+    return results
 end function
 
 function LsGetDeviceDisplayName() as string

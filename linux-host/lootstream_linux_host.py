@@ -12,6 +12,7 @@ Serves:
 
 import argparse
 import difflib
+import errno
 import hashlib
 import http.server
 import json
@@ -381,31 +382,96 @@ def get_tailscale_ipv4_address() -> str:
     return ""
 
 
+_VIRTUAL_IFACE_PREFIXES = (
+    "lo",
+    "docker",
+    "veth",
+    "br-",
+    "virbr",
+    "vmnet",
+    "vboxnet",
+    "tun",
+    "tap",
+    "wg",
+    "zt",
+    "tailscale",
+    "cni",
+    "flannel",
+    "podman",
+    "lxc",
+    "lxd",
+)
+
+
+def _is_virtual_interface_name(ifname: str) -> bool:
+    low = (ifname or "").strip().lower()
+    if not low:
+        return False
+    return any(low.startswith(prefix) for prefix in _VIRTUAL_IFACE_PREFIXES)
+
+
 def get_lan_ipv4_addresses() -> List[str]:
     ips: List[str] = []
+    fallback_ips: List[str] = []
+    default_ifaces: List[str] = []
+
+    try:
+        route_out = subprocess.check_output(["ip", "-4", "route", "show", "default"], text=True, timeout=1.0)
+        for line in route_out.splitlines():
+            m_dev = re.search(r"\bdev\s+(\S+)", line)
+            if m_dev:
+                dev = m_dev.group(1)
+                if dev not in default_ifaces and not _is_virtual_interface_name(dev):
+                    default_ifaces.append(dev)
+    except Exception:
+        pass
+
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(0.3)
         sock.connect(("10.255.255.255", 1))
         primary = sock.getsockname()[0]
         sock.close()
-        if primary and not primary.startswith("127.") and not is_tailscale_ipv4(primary):
+        if (
+            primary
+            and not primary.startswith("127.")
+            and not primary.startswith("169.254.")
+            and not is_tailscale_ipv4(primary)
+        ):
             ips.append(primary)
     except Exception:
         pass
 
     try:
-        out = subprocess.check_output(["ip", "-4", "-o", "addr", "show"], text=True, timeout=1.5)
+        out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "up"], text=True, timeout=1.5)
+        default_candidates: List[str] = []
+        physical_candidates: List[str] = []
         for line in out.splitlines():
-            if " tailscale" in line.lower():
+            m = re.match(r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", line.strip())
+            if not m:
                 continue
-            m = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", line)
-            if m:
-                ip = m.group(1)
-                if not ip.startswith("127.") and not is_tailscale_ipv4(ip) and ip not in ips:
-                    ips.append(ip)
+            ifname = m.group(1).split("@", 1)[0]
+            ip = m.group(2)
+            if ip.startswith("127.") or ip.startswith("169.254.") or is_tailscale_ipv4(ip):
+                continue
+            if _is_virtual_interface_name(ifname):
+                if ip not in fallback_ips:
+                    fallback_ips.append(ip)
+                continue
+            if ifname in default_ifaces:
+                if ip not in default_candidates:
+                    default_candidates.append(ip)
+            else:
+                if ip not in physical_candidates:
+                    physical_candidates.append(ip)
+        for ip in default_candidates + physical_candidates:
+            if ip not in ips:
+                ips.append(ip)
     except Exception:
         pass
+
+    if not ips and fallback_ips:
+        ips.extend(fallback_ips)
 
     return ips or ["127.0.0.1"]
 
@@ -6237,6 +6303,8 @@ def pick_native_linux_folder() -> Optional[str]:
 
 class ThreadingHttpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
 
     def handle_error(self, request, client_address) -> None:
         exc = sys.exc_info()[1]
@@ -6253,14 +6321,28 @@ def start_udp_discovery_responder(
     try:
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            try:
+                udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            except Exception:
+                pass
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         udp_sock.bind(("0.0.0.0", discovery_port))
         udp_sock.settimeout(0.6)
+        group_bytes = socket.inet_aton(DISCOVERY_MULTICAST_GROUP)
         try:
-            mreq = struct.pack("4sl", socket.inet_aton(DISCOVERY_MULTICAST_GROUP), socket.INADDR_ANY)
+            mreq = struct.pack("4sl", group_bytes, socket.INADDR_ANY)
             udp_sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
         except Exception:
             pass
+        for lan_ip in get_lan_ipv4_addresses():
+            if lan_ip == "127.0.0.1":
+                continue
+            try:
+                if_mreq = group_bytes + socket.inet_aton(lan_ip)
+                udp_sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, if_mreq)
+            except Exception:
+                pass
     except Exception:
         return None
 
@@ -6278,22 +6360,25 @@ def start_udp_discovery_responder(
                 msg = data.decode("utf-8", errors="ignore").strip()
                 if not msg.startswith("LOOTSTREAM_DISCOVER"):
                     continue
-                lan_ips = get_lan_ipv4_addresses()
+                lan_ips = [ip for ip in get_lan_ipv4_addresses() if ip != "127.0.0.1"] or ["127.0.0.1"]
                 scheme = store.active_scheme()
+                ts_ip = get_tailscale_ipv4_address() if store.remote_access_tailscale_enabled else ""
                 with store.lock:
-                    resp = json.dumps(
-                        {
-                            "service": "lootstream-host",
-                            "serverId": store.server_id,
-                            "serverName": store.server_name,
-                            "hostPlatform": "Linux",
-                            "port": store.port,
-                            "https": store.https_active,
-                            "urls": [f"{scheme}://{ip}:{store.port}" for ip in lan_ips],
-                            "requiresPin": bool(store.pin),
-                            "quickCodeActive": True,
-                        }
-                    ).encode("utf-8")
+                    payload = {
+                        "service": "lootstream-host",
+                        "serverId": store.server_id,
+                        "serverName": store.server_name,
+                        "hostPlatform": "Linux",
+                        "port": store.port,
+                        "https": store.https_active,
+                        "urls": [f"{scheme}://{ip}:{store.port}" for ip in lan_ips],
+                        "requiresPin": bool(store.pin),
+                        "quickCodeActive": True,
+                    }
+                    if ts_ip:
+                        payload["tailscaleIp"] = ts_ip
+                        payload["tailscaleUrl"] = f"{scheme}://{ts_ip}:{store.port}"
+                    resp = json.dumps(payload).encode("utf-8")
                 udp_sock.sendto(resp, addr)
             except Exception:
                 pass
@@ -6325,7 +6410,17 @@ def start_linux_host(
         store.port = int(port)
     bind_port = store.port
 
-    httpd = ThreadingHttpServer((host, bind_port), LootStreamLinuxHandler)
+    httpd: Optional[ThreadingHttpServer] = None
+    for attempt in range(6):
+        try:
+            httpd = ThreadingHttpServer((host, bind_port), LootStreamLinuxHandler)
+            break
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE and attempt < 5:
+                time.sleep(0.3)
+                continue
+            raise
+    assert httpd is not None
     actual_port = httpd.server_address[1]
     store.port = actual_port
 

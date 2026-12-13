@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.content.Context
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Base64
 import com.example.data.model.ContentRatingLimit
@@ -35,15 +36,19 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.NoRouteToHostException
 import java.net.PortUnreachableException
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 
 data class HostPairResult(
     val serverId: String,
@@ -133,7 +138,10 @@ fun Throwable.isOfflineHostError(): Boolean {
             cursor is UnknownHostException ||
             cursor is NoRouteToHostException ||
             cursor is PortUnreachableException ||
-            cursor is EOFException
+            cursor is EOFException ||
+            cursor is SSLHandshakeException ||
+            cursor is SSLException ||
+            cursor is ProtocolException
         ) {
             return true
         }
@@ -149,7 +157,34 @@ fun Throwable.isOfflineHostError(): Boolean {
             "enetunreach" in msg ||
             "ehostunreach" in msg ||
             "broken pipe" in msg ||
+            "unexpected end of stream" in msg ||
+            "connection reset" in msg ||
+            "software caused connection abort" in msg ||
+            "ssl" in msg ||
+            "handshake" in msg ||
             "host computer is offline" in msg
+        ) {
+            return true
+        }
+        cursor = cursor.cause
+        depth++
+    }
+    return false
+}
+
+internal fun Throwable.isTransientSocketError(): Boolean {
+    var cursor: Throwable? = this
+    var depth = 0
+    while (cursor != null && depth < 6) {
+        if (cursor is EOFException || cursor is ProtocolException || cursor is SocketTimeoutException) {
+            return true
+        }
+        val msg = cursor.message.orEmpty().lowercase()
+        if ("unexpected end of stream" in msg ||
+            "connection reset" in msg ||
+            "broken pipe" in msg ||
+            "software caused connection abort" in msg ||
+            "stream was reset" in msg
         ) {
             return true
         }
@@ -171,7 +206,7 @@ object LootStreamHostClient {
 
     const val DISCOVERY_PORT = 8766
     const val DEFAULT_HTTP_PORT = 8765
-    private const val LOCAL_CONNECT_TIMEOUT_MS = 2000L
+    private const val LOCAL_CONNECT_TIMEOUT_MS = 2200L
     private const val REMOTE_CONNECT_TIMEOUT_MS = 12_000L
     private const val REMOTE_READ_TIMEOUT_MS = 30_000L
     private const val REMOTE_WRITE_TIMEOUT_MS = 25_000L
@@ -180,6 +215,14 @@ object LootStreamHostClient {
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val activeBaseUrlByServerId = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    var onServerRouteHealed: ((serverId: String, newLocalUrl: String?, newRemoteUrl: String?) -> Unit)? = null
+
+    fun clearCachedRoutes() {
+        activeBaseUrlByServerId.clear()
+        ApiClient.clearActiveRouteOverrides()
+    }
 
     fun getActiveBaseUrl(server: HostServerConfig): String {
         val active = activeBaseUrlByServerId[server.id]
@@ -358,7 +401,15 @@ object LootStreamHostClient {
         return null
     }
 
-    private fun resolveCandidateBaseUrls(context: Context, server: HostServerConfig): List<String> {
+    private fun swapHttpScheme(url: String): String? {
+        return when {
+            url.startsWith("http://", ignoreCase = true) -> "https://" + url.substring(7)
+            url.startsWith("https://", ignoreCase = true) -> "http://" + url.substring(8)
+            else -> null
+        }
+    }
+
+    internal fun resolveCandidateBaseUrls(context: Context, server: HostServerConfig): List<String> {
         val prefs = AppPreferences(context.applicationContext)
         val serverLocal = server.serverUrl.trim().takeIf { it.isNotEmpty() }?.let {
             runCatching { normalizeServerUrl(it) }.getOrNull()
@@ -382,17 +433,35 @@ object LootStreamHostClient {
             token = server.accessToken.ifBlank { prefs.pairingToken }
         )
 
-        val candidates = linkedSetOf<String>()
-        if (!serverLocal.isNullOrBlank()) {
-            candidates.add(serverLocal)
+        val localIps = getLocalIpv4Addresses()
+        val hasPrivateLan = localIps.any { isPrivateIpv4(it) }
+        val activeCached = activeBaseUrlByServerId[server.id]?.takeIf { it.isNotBlank() }
+
+        val primaryOrder = linkedSetOf<String>()
+        if (!activeCached.isNullOrBlank()) {
+            // Only keep cached route first if it matches current network capability (or is LAN on Wi-Fi)
+            if (!isTailscaleAddress(activeCached) || !hasPrivateLan || serverLocal.isNullOrBlank()) {
+                primaryOrder.add(activeCached)
+            }
         }
-        if (candidates.isEmpty() && !prefLocal.isNullOrBlank()) {
-            candidates.add(prefLocal)
+
+        if (hasPrivateLan) {
+            if (!serverLocal.isNullOrBlank()) primaryOrder.add(serverLocal)
+            if (!prefLocal.isNullOrBlank() && matchesSavedPrimary) primaryOrder.add(prefLocal)
+            if (!effectiveRemote.isNullOrBlank()) primaryOrder.add(effectiveRemote)
+        } else {
+            // Away from Wi-Fi (cellular / VPN): prioritize Tailscale first before wasting timeout on LAN IP
+            if (!effectiveRemote.isNullOrBlank()) primaryOrder.add(effectiveRemote)
+            if (!serverLocal.isNullOrBlank()) primaryOrder.add(serverLocal)
+            if (!prefLocal.isNullOrBlank() && matchesSavedPrimary) primaryOrder.add(prefLocal)
         }
-        if (!effectiveRemote.isNullOrBlank()) {
-            candidates.add(effectiveRemote)
+
+        val expanded = linkedSetOf<String>()
+        expanded.addAll(primaryOrder)
+        for (url in primaryOrder) {
+            swapHttpScheme(url)?.let { expanded.add(it) }
         }
-        return candidates.toList()
+        return expanded.toList()
     }
 
     private fun buildClientForAttempt(
@@ -402,12 +471,13 @@ object LootStreamHostClient {
         customWriteTimeoutMs: Long? = null
     ): OkHttpClient {
         val connectMs = if (isLocalPrimaryWithFallback) LOCAL_CONNECT_TIMEOUT_MS else REMOTE_CONNECT_TIMEOUT_MS
-        val readMs = customReadTimeoutMs ?: if (isLocalPrimaryWithFallback) 6_000L else REMOTE_READ_TIMEOUT_MS
-        val writeMs = customWriteTimeoutMs ?: if (isLocalPrimaryWithFallback) 8_000L else REMOTE_WRITE_TIMEOUT_MS
+        val readMs = customReadTimeoutMs ?: if (isLocalPrimaryWithFallback) 8_000L else REMOTE_READ_TIMEOUT_MS
+        val writeMs = customWriteTimeoutMs ?: if (isLocalPrimaryWithFallback) 10_000L else REMOTE_WRITE_TIMEOUT_MS
         return baseClient.newBuilder()
             .connectTimeout(connectMs, TimeUnit.MILLISECONDS)
             .readTimeout(readMs, TimeUnit.MILLISECONDS)
             .writeTimeout(writeMs, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -434,30 +504,75 @@ object LootStreamHostClient {
             val client = buildClientForAttempt(
                 baseClient = baseClient,
                 isLocalPrimaryWithFallback = isLocalCandidate || hasFallback,
-                customReadTimeoutMs = if (isLocalCandidate || hasFallback) {
-                    customReadTimeoutMs?.coerceAtMost(10_000L)
+                customReadTimeoutMs = if (isLocalCandidate) {
+                    customReadTimeoutMs?.coerceAtMost(14_000L)
                 } else {
                     customReadTimeoutMs
                 },
-                customWriteTimeoutMs = if (isLocalCandidate || hasFallback) {
-                    customWriteTimeoutMs?.coerceAtMost(10_000L)
+                customWriteTimeoutMs = if (isLocalCandidate) {
+                    customWriteTimeoutMs?.coerceAtMost(14_000L)
                 } else {
                     customWriteTimeoutMs
                 }
             )
-            try {
-                val result = block(baseUrl, client)
-                activeBaseUrlByServerId[server.id] = baseUrl
-                ApiClient.markActiveHostRoute(server.serverUrl, effectiveRemote, baseUrl)
-                return result
-            } catch (err: Throwable) {
-                if (err.isOfflineHostError() && hasFallback) {
-                    lastOfflineError = err
-                    continue
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                try {
+                    val result = block(baseUrl, client)
+                    activeBaseUrlByServerId[server.id] = baseUrl
+                    ApiClient.markActiveHostRoute(server.serverUrl, effectiveRemote, baseUrl)
+                    return result
+                } catch (err: Throwable) {
+                    if (attempt == 1 && err.isTransientSocketError()) {
+                        continue
+                    }
+                    if (err.isOfflineHostError()) {
+                        lastOfflineError = err
+                        break
+                    }
+                    throw err
                 }
-                throw err
             }
         }
+
+        // Self-healing fallback: if host PC changed DHCP IP on the same Wi-Fi, run fast UDP probe matching serverId
+        if (server.id.isNotBlank() && getLocalIpv4Addresses().any { isPrivateIpv4(it) }) {
+            val rediscovered = runCatching {
+                discoverUdpHostsBlocking(context, timeoutMs = 850L)
+            }.getOrDefault(emptyList())
+            val matchedHost = rediscovered.firstOrNull { it.serverId == server.id }
+                ?: rediscovered.firstOrNull { it.serverName.equals(server.name, ignoreCase = true) }
+
+            if (matchedHost != null) {
+                val healedCandidates = matchedHost.urls
+                    .mapNotNull { runCatching { normalizeServerUrl(it) }.getOrNull() }
+                    .filter { it !in candidates }
+                for (healedUrl in healedCandidates) {
+                    val client = buildClientForAttempt(
+                        baseClient = baseClient,
+                        isLocalPrimaryWithFallback = true,
+                        customReadTimeoutMs = customReadTimeoutMs,
+                        customWriteTimeoutMs = customWriteTimeoutMs
+                    )
+                    try {
+                        ApiClient.registerHostCredentials(healedUrl, effectiveRemote, server.accessToken)
+                        val result = block(healedUrl, client)
+                        activeBaseUrlByServerId[server.id] = healedUrl
+                        ApiClient.markActiveHostRoute(server.serverUrl, effectiveRemote, healedUrl)
+                        onServerRouteHealed?.invoke(server.id, healedUrl, null)
+                        return result
+                    } catch (err: Throwable) {
+                        if (err.isOfflineHostError()) {
+                            lastOfflineError = err
+                        } else {
+                            throw err
+                        }
+                    }
+                }
+            }
+        }
+
         throw mapHostError(lastOfflineError ?: HostOfflineException("Host computer is offline"))
     }
 
@@ -471,29 +586,51 @@ object LootStreamHostClient {
         return this
     }
 
-    suspend fun discoverLanHosts(context: Context): List<DiscoveredHost> = withContext(Dispatchers.IO) {
+    private fun discoverUdpHostsBlocking(context: Context, timeoutMs: Long = 1050L): List<DiscoveredHost> {
         val localIps = getLocalIpv4Addresses()
         val found = linkedMapOf<String, DiscoveredHost>()
+        var multicastLock: WifiManager.MulticastLock? = null
 
-        // 1. Fast UDP broadcast/multicast discovery on port 8766
-        runCatching {
+        try {
+            runCatching {
+                val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                multicastLock = wifi?.createMulticastLock("LootStreamDiscovery")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+
             val targets = linkedSetOf<InetAddress>()
+            val interfaceBindAddrs = linkedSetOf<InetAddress>()
             targets.add(InetAddress.getByName("255.255.255.255"))
             targets.add(InetAddress.getByName(DISCOVERY_MULTICAST_GROUP))
             targets.add(InetAddress.getByName("10.0.2.2"))
-            for (iface in NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()) {
-                if (!iface.isUp || iface.isLoopback) continue
-                for (ia in iface.interfaceAddresses) {
-                    val bcast = ia.broadcast
-                    if (bcast is Inet4Address) {
-                        targets.add(bcast)
+
+            runCatching {
+                for (iface in NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()) {
+                    if (!iface.isUp || iface.isLoopback) continue
+                    for (ia in iface.interfaceAddresses) {
+                        val bcast = ia.broadcast
+                        if (bcast is Inet4Address) {
+                            targets.add(bcast)
+                        }
+                        val addr = ia.address
+                        if (addr is Inet4Address && !addr.isLoopbackAddress && isPrivateIpv4(addr.hostAddress.orEmpty())) {
+                            interfaceBindAddrs.add(addr)
+                            val prefix = addr.hostAddress?.substringBeforeLast('.')
+                            if (!prefix.isNullOrBlank()) {
+                                runCatching { targets.add(InetAddress.getByName("$prefix.255")) }
+                            }
+                        }
                     }
                 }
             }
 
+            // Use one wildcard receiver socket + best-effort per-interface probe senders so multi-homed
+            // phones (Cellular/VPN + Wi-Fi) reliably send UDP discovery out the Wi-Fi LAN interface.
             DatagramSocket().use { socket ->
                 socket.broadcast = true
-                socket.soTimeout = 300
+                socket.soTimeout = 280
                 val probeBytes = DISCOVERY_PROBE.toByteArray(Charsets.UTF_8)
 
                 repeat(2) {
@@ -502,11 +639,23 @@ object LootStreamHostClient {
                             socket.send(DatagramPacket(probeBytes, probeBytes.size, addr, DISCOVERY_PORT))
                         }
                     }
-                    Thread.sleep(60)
+                    for (localBind in interfaceBindAddrs) {
+                        runCatching {
+                            DatagramSocket(InetSocketAddress(localBind, 0)).use { ifaceSock ->
+                                ifaceSock.broadcast = true
+                                for (addr in targets) {
+                                    runCatching {
+                                        ifaceSock.send(DatagramPacket(probeBytes, probeBytes.size, addr, DISCOVERY_PORT))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (it == 0) Thread.sleep(55)
                 }
 
                 val buf = ByteArray(4096)
-                val deadline = System.currentTimeMillis() + 950L
+                val deadline = System.currentTimeMillis() + timeoutMs
                 while (System.currentTimeMillis() < deadline) {
                     val packet = DatagramPacket(buf, buf.size)
                     try {
@@ -518,17 +667,18 @@ object LootStreamHostClient {
 
                         val senderIp = packet.address?.hostAddress
                         val port = json.optInt("port", DEFAULT_HTTP_PORT)
+                        val usesHttps = json.optBoolean("https", false) || json.optBoolean("useHttps", false)
+                        val scheme = if (usesHttps) "https" else "http"
                         val rawUrls = buildList {
+                            if (!senderIp.isNullOrBlank()) {
+                                add("$scheme://$senderIp:$port")
+                            }
                             val arr = json.optJSONArray("urls")
                             if (arr != null) {
                                 for (i in 0 until arr.length()) {
                                     val u = arr.optString(i).trim()
-                                    if (u.isNotBlank()) add(u)
+                                    if (u.isNotBlank() && !contains(u)) add(u)
                                 }
-                            }
-                            if (!senderIp.isNullOrBlank()) {
-                                val senderUrl = "http://$senderIp:$port"
-                                if (!contains(senderUrl)) add(0, senderUrl)
                             }
                         }
                         val prioritizedUrls = prioritizeUrlsForLocalSubnets(rawUrls, localIps)
@@ -549,13 +699,57 @@ object LootStreamHostClient {
                     }
                 }
             }
+        } catch (_: Throwable) {
+            // Fall back to HTTP probing
+        } finally {
+            runCatching {
+                if (multicastLock?.isHeld == true) {
+                    multicastLock?.release()
+                }
+            }
+        }
+        return found.values.toList()
+    }
+
+    suspend fun discoverLanHosts(context: Context): List<DiscoveredHost> = withContext(Dispatchers.IO) {
+        val localIps = getLocalIpv4Addresses()
+        val found = linkedMapOf<String, DiscoveredHost>()
+        val prefs = AppPreferences(context.applicationContext)
+
+        // 1. Fast UDP broadcast/multicast discovery (:8766) + probe saved URLs in parallel
+        val quickSavedCandidates = buildList {
+            prefs.localHostUrl.trim().takeIf { it.isNotBlank() }?.let { add(it) }
+            prefs.remoteTailscaleUrl.trim().takeIf { it.isNotBlank() }?.let { add(it) }
+        }.flatMap { raw ->
+            val norm = normalizeEndpointUrlOrBlank(raw)
+            if (norm.isBlank()) emptyList() else listOfNotNull(norm, swapHttpScheme(norm))
+        }.distinct()
+
+        val probeClient = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
+            .connectTimeout(550, TimeUnit.MILLISECONDS)
+            .readTimeout(680, TimeUnit.MILLISECONDS)
+            .build()
+
+        coroutineScope {
+            val udpDeferred = async(Dispatchers.IO) { discoverUdpHostsBlocking(context, timeoutMs = 1050L) }
+            val savedDeferred = quickSavedCandidates.map { url ->
+                async(Dispatchers.IO) { probeHostInfo(probeClient, url) }
+            }
+            for (h in udpDeferred.await()) {
+                found[h.serverId] = h
+            }
+            for (h in savedDeferred.awaitAll().filterNotNull()) {
+                if (!found.containsKey(h.serverId)) {
+                    found[h.serverId] = h
+                }
+            }
         }
 
         if (found.isNotEmpty()) {
             return@withContext found.values.toList()
         }
 
-        // 2. HTTP /24 subnet probe fallback if UDP broadcast is blocked on router
+        // 2. HTTP + HTTPS /24 subnet probe fallback if UDP broadcast is blocked on router/firewall
         val subnetPrefixes = localIps
             .filter { isPrivateIpv4(it) }
             .map { ip -> ip.substringBeforeLast('.') }
@@ -573,16 +767,13 @@ object LootStreamHostClient {
         }
 
         if (candidateHosts.isNotEmpty()) {
-            val probeClient = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                .connectTimeout(280, TimeUnit.MILLISECONDS)
-                .readTimeout(350, TimeUnit.MILLISECONDS)
-                .build()
-            val semaphore = Semaphore(48)
+            val semaphore = Semaphore(64)
             val probed = coroutineScope {
                 candidateHosts.map { ip ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
                             probeHostInfo(probeClient, "http://$ip:$DEFAULT_HTTP_PORT")
+                                ?: probeHostInfo(probeClient, "https://$ip:$DEFAULT_HTTP_PORT")
                         }
                     }
                 }.awaitAll().filterNotNull()
@@ -746,97 +937,121 @@ object LootStreamHostClient {
         remoteFallbackUrl: String = "",
         connectTimeoutMs: Long = REMOTE_CONNECT_TIMEOUT_MS
     ): Result<HostPairResult> = withContext(Dispatchers.IO) {
-        val candidates = linkedSetOf<String>()
         val primary = normalizeEndpointUrlOrBlank(rawUrl)
         val remote = normalizeEndpointUrlOrBlank(remoteFallbackUrl)
-        if (primary.isNotBlank()) candidates.add(primary)
-        if (remote.isNotBlank()) candidates.add(remote)
+        val baseCandidates = buildList {
+            if (primary.isNotBlank()) add(primary)
+            if (remote.isNotBlank()) add(remote)
+        }
+        val candidates = linkedSetOf<String>().apply {
+            addAll(baseCandidates)
+            for (url in baseCandidates) {
+                swapHttpScheme(url)?.let { add(it) }
+            }
+        }
         if (candidates.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Host address cannot be empty"))
         }
 
         val cleanQuickCode = quickCode.filter { it.isDigit() }
         var lastError: Throwable? = null
+        val candidateList = candidates.toList()
 
-        for ((idx, baseUrl) in candidates.withIndex()) {
-            val hasNext = idx < candidates.size - 1
+        for ((idx, baseUrl) in candidateList.withIndex()) {
+            val hasNext = idx < candidateList.lastIndex
             val effectiveConnectMs = if (hasNext) LOCAL_CONNECT_TIMEOUT_MS else connectTimeoutMs
             val effectiveReadMs = if (hasNext) 6_000L else REMOTE_READ_TIMEOUT_MS
 
-            val attempt = runCatching {
-                val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
-                    .connectTimeout(effectiveConnectMs, TimeUnit.MILLISECONDS)
-                    .readTimeout(effectiveReadMs, TimeUnit.MILLISECONDS)
-                    .writeTimeout(REMOTE_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    .build()
+            var socketAttempt = 0
+            while (socketAttempt < 2) {
+                socketAttempt++
+                val attempt = runCatching {
+                    val client = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
+                        .connectTimeout(effectiveConnectMs, TimeUnit.MILLISECONDS)
+                        .readTimeout(effectiveReadMs, TimeUnit.MILLISECONDS)
+                        .writeTimeout(REMOTE_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        .retryOnConnectionFailure(true)
+                        .build()
 
-                val payload = JSONObject().apply {
-                    if (cleanQuickCode.isNotEmpty()) {
-                        put("quickCode", cleanQuickCode)
-                    } else {
-                        put("pin", pin.trim())
+                    val payload = JSONObject().apply {
+                        if (cleanQuickCode.isNotEmpty()) {
+                            put("quickCode", cleanQuickCode)
+                        } else {
+                            put("pin", pin.trim())
+                        }
+                        put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" })
                     }
-                    put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" })
-                }
 
-                val pairRequest = Request.Builder()
-                    .url("$baseUrl/api/pair")
-                    .header(ApiClient.HEADER_DIRECT_HOST_PROBE, "1")
-                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+                    val pairRequest = Request.Builder()
+                        .url("$baseUrl/api/pair")
+                        .header(ApiClient.HEADER_DIRECT_HOST_PROBE, "1")
+                        .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                        .build()
 
-                client.newCall(pairRequest).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        val code = response.code
-                        val serverErr = runCatching { JSONObject(body).optString("error") }.getOrDefault("")
-                        error(
-                            when {
-                                serverErr.isNotBlank() -> serverErr
-                                code == 401 && cleanQuickCode.isNotEmpty() -> "Incorrect 6-digit code"
-                                code == 401 -> "Incorrect pairing PIN"
-                                else -> "Host pairing failed (HTTP $code)"
-                            }
+                    client.newCall(pairRequest).execute().use { response ->
+                        val body = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            val code = response.code
+                            val serverErr = runCatching { JSONObject(body).optString("error") }.getOrDefault("")
+                            error(
+                                when {
+                                    serverErr.isNotBlank() -> serverErr
+                                    code == 401 && cleanQuickCode.isNotEmpty() -> "Incorrect 6-digit code"
+                                    code == 401 -> "Incorrect pairing PIN"
+                                    else -> "Host pairing failed (HTTP $code)"
+                                }
+                            )
+                        }
+                        val json = JSONObject(body)
+                        val serverId = json.optString("serverId").ifBlank { "host_${baseUrl.hashCode()}" }
+                        val serverName = json.optString("serverName").ifBlank { "LootStream PC Host" }
+                        val version = json.optString("version", "1.0.0")
+                        val platform = json.optString("hostPlatform", "Windows")
+                        val token = json.optString("token", "")
+                        val serverReportedRemote = json.optString("tailscaleIp").ifBlank {
+                            json.optString("remoteIp")
+                        }.trim().let { normalizeEndpointUrlOrBlank(it) }
+                        val effectiveRemote = when {
+                            isTailscaleAddress(baseUrl) -> baseUrl
+                            remote.isNotBlank() -> remote
+                            else -> serverReportedRemote
+                        }
+                        val effectiveLocal = when {
+                            !isTailscaleAddress(baseUrl) -> baseUrl
+                            primary.isNotBlank() && !isTailscaleAddress(primary) -> primary
+                            else -> ""
+                        }
+
+                        activeBaseUrlByServerId[serverId] = baseUrl
+                        ApiClient.registerHostCredentials(effectiveLocal, effectiveRemote, token)
+                        ApiClient.markActiveHostRoute(effectiveLocal, effectiveRemote, baseUrl)
+
+                        HostPairResult(
+                            serverId = serverId,
+                            serverName = serverName,
+                            serverVersion = version,
+                            hostPlatform = platform,
+                            accessToken = token,
+                            localUrl = effectiveLocal,
+                            remoteUrl = effectiveRemote
                         )
                     }
-                    val json = JSONObject(body)
-                    val serverId = json.optString("serverId").ifBlank { "host_${baseUrl.hashCode()}" }
-                    val serverName = json.optString("serverName").ifBlank { "LootStream PC Host" }
-                    val version = json.optString("version", "1.0.0")
-                    val platform = json.optString("hostPlatform", "Windows")
-                    val token = json.optString("token", "")
-                    val serverReportedRemote = json.optString("tailscaleIp").ifBlank {
-                        json.optString("remoteIp")
-                    }.trim().let { normalizeEndpointUrlOrBlank(it) }
-                    val effectiveRemote = remote.ifBlank { serverReportedRemote }
-                    val effectiveLocal = if (primary.isNotBlank() && !isTailscaleAddress(primary)) primary else baseUrl
-
-                    activeBaseUrlByServerId[serverId] = baseUrl
-                    ApiClient.registerHostCredentials(effectiveLocal, effectiveRemote, token)
-                    ApiClient.markActiveHostRoute(effectiveLocal, effectiveRemote, baseUrl)
-
-                    HostPairResult(
-                        serverId = serverId,
-                        serverName = serverName,
-                        serverVersion = version,
-                        hostPlatform = platform,
-                        accessToken = token,
-                        localUrl = effectiveLocal,
-                        remoteUrl = effectiveRemote
-                    )
                 }
-            }
 
-            if (attempt.isSuccess) {
-                return@withContext attempt
-            }
+                if (attempt.isSuccess) {
+                    return@withContext attempt
+                }
 
-            val err = attempt.exceptionOrNull()!!
-            if (err.isOfflineHostError() && hasNext) {
-                lastError = err
-                continue
+                val err = attempt.exceptionOrNull()!!
+                if (socketAttempt == 1 && err.isTransientSocketError()) {
+                    continue
+                }
+                if (err.isOfflineHostError() && hasNext) {
+                    lastError = err
+                    break
+                }
+                return@withContext Result.failure(mapHostError(err))
             }
-            return@withContext Result.failure(mapHostError(err))
         }
 
         Result.failure(mapHostError(lastError ?: HostOfflineException("Host computer is offline")))

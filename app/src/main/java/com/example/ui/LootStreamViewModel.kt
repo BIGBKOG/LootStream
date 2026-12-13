@@ -608,6 +608,20 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 enrichMissingMetadata(silent = true)
             }
         }
+        viewModelScope.launch {
+            var lastHandledEpoch = ApiClient.networkEpoch.value
+            ApiClient.networkEpoch.collectLatest { epoch ->
+                if (epoch == 0L || epoch == lastHandledEpoch) return@collectLatest
+                lastHandledEpoch = epoch
+                delay(1_200L)
+                if (!preferences.isOfflineModeEnabled) {
+                    LootStreamHostClient.clearCachedRoutes()
+                    if (repository.getAllServersOnce().isNotEmpty()) {
+                        repository.probeServersStatus()
+                    }
+                }
+            }
+        }
         if (preferences.autoCheckUpdates && !preferences.isOfflineModeEnabled) {
             val now = System.currentTimeMillis()
             val twelveHoursMs = 12L * 3600L * 1000L

@@ -17,8 +17,8 @@ sub RunPair()
 
     localUrl = validated.url
 
-    ' Verify reachability and fetch host info on local LAN
-    infoResp = LsHttpGetJson(localUrl + "/api/info", "", 3500)
+    ' Verify reachability and fetch host info on local LAN (with http/https fallback & retry)
+    infoResp = LsHttpGetJsonResilient(localUrl, "/api/info", "", 3500)
     if not infoResp.ok or infoResp.data = invalid or type(infoResp.data) <> "roAssociativeArray" then
         errText = "Could not reach LootStream Host at " + localUrl + ". Ensure your PC host is running on the same Wi-Fi/LAN."
         if infoResp.error <> invalid and infoResp.error <> "" then
@@ -29,6 +29,9 @@ sub RunPair()
             error: errText
         }
         return
+    end if
+    if infoResp.DoesExist("effectiveUrl") and LsAsString(infoResp.effectiveUrl) <> "" then
+        localUrl = LsAsString(infoResp.effectiveUrl)
     end if
 
     infoData = infoResp.data
@@ -70,7 +73,7 @@ sub RunPair()
         payload.pin = pin
     end if
 
-    pairResp = LsHttpPostJson(localUrl + "/api/pair", payload, "", 5500)
+    pairResp = LsHttpPostJsonResilient(localUrl, "/api/pair", payload, "", 5500)
     if not pairResp.ok or pairResp.data = invalid or type(pairResp.data) <> "roAssociativeArray" then
         errMsg = "Pairing failed."
         if pairResp.error <> invalid and pairResp.error <> "" then errMsg = pairResp.error
@@ -80,6 +83,9 @@ sub RunPair()
             error: errMsg
         }
         return
+    end if
+    if pairResp.DoesExist("effectiveUrl") and LsAsString(pairResp.effectiveUrl) <> "" then
+        localUrl = LsAsString(pairResp.effectiveUrl)
     end if
 
     pdata = pairResp.data

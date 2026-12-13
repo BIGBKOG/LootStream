@@ -12,7 +12,6 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -93,11 +92,7 @@ class MediaPlaybackController(
     )
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
-    private val httpDataSourceFactory: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
-        .setUserAgent("LootStream-Android/1.0")
-        .setConnectTimeoutMs(12_000)
-        .setReadTimeoutMs(30_000)
-        .setAllowCrossProtocolRedirects(true)
+    private val httpDataSourceFactory = OkHttpStreamDataSource.Factory(context.applicationContext)
 
     private val resolvingDataSourceFactory = ResolvingDataSource.Factory(
         DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory),

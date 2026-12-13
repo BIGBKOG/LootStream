@@ -277,6 +277,9 @@ sub OnLibraryFetched()
         return
     end if
 
+    if res.hostUrl <> invalid and res.hostUrl <> "" and res.hostUrl <> m.activeHostUrl then
+        m.activeHostUrl = res.hostUrl
+    end if
     m.profiles = res.profiles
     m.activeProfileId = res.activeProfileId
     m.activeProfileName = res.activeProfileName

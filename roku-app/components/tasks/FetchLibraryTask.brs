@@ -19,7 +19,81 @@ sub RunFetch()
     end if
     localUrl = validated.url
 
-    resp = LsHttpGetJson(localUrl + "/api/library", token, 9000)
+    resp = LsHttpGetJsonResilient(localUrl, "/api/library", token, 8000)
+    if resp.ok and resp.DoesExist("effectiveUrl") and LsAsString(resp.effectiveUrl) <> "" then
+        healedSchemeUrl = LsAsString(resp.effectiveUrl)
+        if healedSchemeUrl <> localUrl then
+            localUrl = healedSchemeUrl
+            savedCfg0 = LsLoadSavedHostConfig()
+            if savedCfg0 <> invalid then
+                LsSaveHostConfig(localUrl, token, savedCfg0.serverId, savedCfg0.serverName, savedCfg0.hostPlatform)
+            end if
+        end if
+    end if
+
+    ' Self-healing DHCP IP reconnect: if saved IP is unreachable, scan UDP :8766 for matching host
+    if (not resp.ok or resp.data = invalid or type(resp.data) <> "roAssociativeArray") and resp.statusCode <> 401 then
+        savedCfg = LsLoadSavedHostConfig()
+        savedServerId = ""
+        savedServerName = ""
+        savedPlatform = "PC"
+        if savedCfg <> invalid then
+            savedServerId = savedCfg.serverId
+            savedServerName = savedCfg.serverName
+            if savedCfg.hostPlatform <> "" then savedPlatform = savedCfg.hostPlatform
+        end if
+        if savedServerId <> "" or savedServerName <> "" then
+            subnetPrefix = LsGetLocalSubnetPrefix()
+            udpPayloads = LsUdpDiscoverHostsRaw(1400)
+            for each up in udpPayloads
+                pSid = LsAsString(up.Lookup("serverId"))
+                pSname = LsAsString(up.Lookup("serverName"))
+                pPlat = LsAsString(up.Lookup("hostPlatform"))
+                if pPlat = "" then pPlat = savedPlatform
+                isMatch = false
+                if savedServerId <> "" and pSid = savedServerId then
+                    isMatch = true
+                else if savedServerId = "" and savedServerName <> "" and LCase(pSname) = LCase(savedServerName) then
+                    isMatch = true
+                end if
+                if isMatch then
+                    pUrls = up.Lookup("urls")
+                    if pUrls <> invalid and type(pUrls) = "roArray" then
+                        orderedCandUrls = []
+                        fallbackCandUrls = []
+                        for each ru in pUrls
+                            vu = LsValidateLocalHostUrl(LsAsString(ru), 8765)
+                            if vu.ok then
+                                if subnetPrefix <> "" and Instr(1, vu.url, subnetPrefix) > 0 then
+                                    orderedCandUrls.Push(vu.url)
+                                else
+                                    fallbackCandUrls.Push(vu.url)
+                                end if
+                            end if
+                        end for
+                        for each fu in fallbackCandUrls
+                            orderedCandUrls.Push(fu)
+                        end for
+                        for each cu in orderedCandUrls
+                            if cu <> localUrl and LsSwapHttpScheme(cu) <> localUrl then
+                                healedResp = LsHttpGetJsonResilient(cu, "/api/library", token, 6000)
+                                if healedResp.ok and healedResp.data <> invalid and type(healedResp.data) = "roAssociativeArray" then
+                                    effUrl = LsAsString(healedResp.Lookup("effectiveUrl"))
+                                    if effUrl = "" then effUrl = cu
+                                    localUrl = effUrl
+                                    resp = healedResp
+                                    LsSaveHostConfig(localUrl, token, savedServerId, pSname, pPlat)
+                                    exit for
+                                end if
+                            end if
+                        end for
+                    end if
+                end if
+                if resp.ok then exit for
+            end for
+        end if
+    end if
+
     if not resp.ok or resp.data = invalid or type(resp.data) <> "roAssociativeArray" then
         m.top.result = {
             ok: false,

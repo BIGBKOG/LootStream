@@ -3370,6 +3370,9 @@ namespace LootStreamHost
         private Button _btnInstallUpdateCard;
         private Label _lblSettingsActiveProfile;
         private List<CyberPillButton> _settingsRatingBtns = new List<CyberPillButton>();
+        private volatile bool _listenerBoundWildcard = false;
+        private string _lastBoundLocalIpsCsv = "";
+        private NetworkAddressChangedEventHandler _networkChangedHandler;
         private static readonly string[] ContentRatingLimits = new string[] { "G", "PG", "PG-13", "R", "NC-17" };
         private static readonly string[] ProfileAvatarPalette = new string[] { "#00E5FF", "#A855F7", "#FF6B6B", "#34D399", "#FBBF24", "#38BDF8", "#F472B6" };
 
@@ -3412,6 +3415,11 @@ namespace LootStreamHost
             {
                 RefreshTailscaleStatusAsync(false, false);
             }
+            _networkChangedHandler = delegate
+            {
+                OnHostNetworkAddressChanged();
+            };
+            try { NetworkChange.NetworkAddressChanged += _networkChangedHandler; } catch { }
             TriggerBackgroundUpdateCheck(false, 2000);
             if (!_state.ProfileSetupCompleted)
             {
@@ -3426,6 +3434,55 @@ namespace LootStreamHost
                     }
                 };
             }
+        }
+
+        private void OnHostNetworkAddressChanged()
+        {
+            try
+            {
+                Thread debounce = new Thread((ThreadStart)delegate
+                {
+                    try
+                    {
+                        Thread.Sleep(900);
+                        if (this.IsDisposed) return;
+                        List<string> currentIps = GetAllLocalIpv4Addresses();
+                        string currentCsv = string.Join(",", currentIps.ToArray());
+                        bool ipsChanged = !string.Equals(currentCsv, _lastBoundLocalIpsCsv, StringComparison.Ordinal);
+
+                        if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
+                        {
+                            RefreshTailscaleStatusAsync(false, false);
+                        }
+
+                        if (_isRunning && ipsChanged)
+                        {
+                            if (!_listenerBoundWildcard)
+                            {
+                                AppendLog("Network interface change detected - rebinding server prefixes (" + currentCsv + ")");
+                                RunOnUi(delegate { RestartServerCleanly(); });
+                            }
+                            else
+                            {
+                                _lastBoundLocalIpsCsv = currentCsv;
+                                RunOnUi(delegate
+                                {
+                                    string lanUrl = GetLanUrl();
+                                    if (_lblLanUrl != null) _lblLanUrl.Text = "LAN: " + lanUrl;
+                                    if (_btnLanStatus != null && _isRunning) _btnLanStatus.Text = "ONLINE  " + lanUrl;
+                                    if (_lblHomeLanUrl != null) _lblHomeLanUrl.Text = lanUrl;
+                                    UpdateQrAndAddressLabels();
+                                    RefreshSettingsUi();
+                                });
+                            }
+                        }
+                    }
+                    catch { }
+                });
+                debounce.IsBackground = true;
+                debounce.Start();
+            }
+            catch { }
         }
 
         private static string NormalizeContentRating(string raw)
@@ -4368,6 +4425,11 @@ namespace LootStreamHost
                 }
                 catch { }
                 DisposeCardBitmaps();
+                try
+                {
+                    if (_networkChangedHandler != null) NetworkChange.NetworkAddressChanged -= _networkChangedHandler;
+                }
+                catch { }
                 StopServer();
                 SaveState();
             };
@@ -8708,33 +8770,39 @@ namespace LootStreamHost
             {
                 bool wantHttps = _state.UseHttps;
                 bool startedHttps = false;
+                bool boundWildcard = false;
+                List<string> boundIps = GetAllLocalIpv4Addresses();
                 if (wantHttps)
                 {
                     try
                     {
                         _listener = new HttpListener();
+                        _listener.IgnoreWriteExceptions = true;
                         _listener.Prefixes.Add(string.Format("https://+:{0}/", parsedPort));
                         _listener.Start();
                         startedHttps = true;
+                        boundWildcard = true;
                     }
                     catch
                     {
                         try
                         {
                             _listener = new HttpListener();
+                            _listener.IgnoreWriteExceptions = true;
                             _listener.Prefixes.Add(string.Format("https://localhost:{0}/", parsedPort));
                             _listener.Prefixes.Add(string.Format("https://127.0.0.1:{0}/", parsedPort));
-                            foreach (string ip in GetAllLocalIpv4Addresses())
+                            foreach (string ip in boundIps)
                             {
-                                _listener.Prefixes.Add(string.Format("https://{0}:{1}/", ip, parsedPort));
+                                try { _listener.Prefixes.Add(string.Format("https://{0}:{1}/", ip, parsedPort)); } catch { }
                             }
                             string tsBindHttps = _tailscaleIpv4;
                             if (!string.IsNullOrEmpty(tsBindHttps))
                             {
-                                _listener.Prefixes.Add(string.Format("https://{0}:{1}/", tsBindHttps, parsedPort));
+                                try { _listener.Prefixes.Add(string.Format("https://{0}:{1}/", tsBindHttps, parsedPort)); } catch { }
                             }
                             _listener.Start();
                             startedHttps = true;
+                            boundWildcard = false;
                         }
                         catch (Exception tlsEx)
                         {
@@ -8748,29 +8816,35 @@ namespace LootStreamHost
                 if (!startedHttps)
                 {
                     _listener = new HttpListener();
+                    _listener.IgnoreWriteExceptions = true;
                     try
                     {
                         _listener.Prefixes.Add(string.Format("http://+:{0}/", parsedPort));
                         _listener.Start();
+                        boundWildcard = true;
                     }
                     catch
                     {
                         _listener = new HttpListener();
+                        _listener.IgnoreWriteExceptions = true;
                         _listener.Prefixes.Add(string.Format("http://localhost:{0}/", parsedPort));
                         _listener.Prefixes.Add(string.Format("http://127.0.0.1:{0}/", parsedPort));
-                        foreach (string ip in GetAllLocalIpv4Addresses())
+                        foreach (string ip in boundIps)
                         {
-                            _listener.Prefixes.Add(string.Format("http://{0}:{1}/", ip, parsedPort));
+                            try { _listener.Prefixes.Add(string.Format("http://{0}:{1}/", ip, parsedPort)); } catch { }
                         }
                         string tsBindHttp = _tailscaleIpv4;
                         if (!string.IsNullOrEmpty(tsBindHttp))
                         {
-                            _listener.Prefixes.Add(string.Format("http://{0}:{1}/", tsBindHttp, parsedPort));
+                            try { _listener.Prefixes.Add(string.Format("http://{0}:{1}/", tsBindHttp, parsedPort)); } catch { }
                         }
                         _listener.Start();
+                        boundWildcard = false;
                     }
                 }
 
+                _listenerBoundWildcard = boundWildcard;
+                _lastBoundLocalIpsCsv = string.Join(",", boundIps.ToArray());
                 _isRunning = true;
                 _listenerThread = new Thread(ListenLoop);
                 _listenerThread.IsBackground = true;
@@ -8819,14 +8893,32 @@ namespace LootStreamHost
             try
             {
                 _udpDiscovery = new UdpClient();
+                _udpDiscovery.ExclusiveAddressUse = false;
                 _udpDiscovery.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 _udpDiscovery.Client.Bind(new IPEndPoint(IPAddress.Any, 8766));
                 _udpDiscovery.EnableBroadcast = true;
+                IPAddress mcastGroup = IPAddress.Parse("239.255.87.66");
                 try
                 {
-                    _udpDiscovery.JoinMulticastGroup(IPAddress.Parse("239.255.87.66"));
+                    _udpDiscovery.JoinMulticastGroup(mcastGroup);
                 }
                 catch { }
+                foreach (string lanIp in GetAllLocalIpv4Addresses())
+                {
+                    try
+                    {
+                        IPAddress localAddr;
+                        if (IPAddress.TryParse(lanIp, out localAddr))
+                        {
+                            _udpDiscovery.Client.SetSocketOption(
+                                SocketOptionLevel.IP,
+                                SocketOptionName.AddMembership,
+                                new MulticastOption(mcastGroup, localAddr)
+                            );
+                        }
+                    }
+                    catch { }
+                }
 
                 _udpThread = new Thread((ThreadStart)delegate
                 {
@@ -8849,20 +8941,34 @@ namespace LootStreamHost
                             if (urls.Count == 0) urls.Add(string.Format("{0}://127.0.0.1:{1}", scheme, _state.Port));
 
                             Dictionary<string, object> resp = new Dictionary<string, object>();
+                            string tsIpSnap;
                             lock (_syncLock)
                             {
+                                tsIpSnap = (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
+                                    ? (_tailscaleIpv4 ?? "")
+                                    : "";
                                 resp["service"] = "lootstream-host";
                                 resp["serverId"] = _state.ServerId;
                                 resp["serverName"] = _state.ServerName;
                                 resp["hostPlatform"] = "Windows";
                                 resp["port"] = _state.Port;
+                                resp["https"] = _httpsActive;
                                 resp["useHttps"] = _httpsActive;
                                 resp["urls"] = urls;
                                 resp["requiresPin"] = !string.IsNullOrEmpty(_state.Pin);
                                 resp["quickCodeActive"] = true;
+                                if (!string.IsNullOrEmpty(tsIpSnap))
+                                {
+                                    resp["tailscaleIp"] = tsIpSnap;
+                                    resp["tailscaleUrl"] = string.Format("{0}://{1}:{2}", scheme, tsIpSnap, _state.Port);
+                                }
                             }
                             byte[] bytes = Encoding.UTF8.GetBytes(_json.Serialize(resp));
                             _udpDiscovery.Send(bytes, bytes.Length, remote);
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            break;
                         }
                         catch
                         {
@@ -15733,29 +15839,97 @@ namespace LootStreamHost
             return string.Format("{0}://{1}:{2}", GetActiveScheme(), tsIp, port);
         }
 
+        private static bool IsVirtualAdapterDescription(string niDesc)
+        {
+            if (string.IsNullOrEmpty(niDesc)) return false;
+            string[] tokens = new string[]
+            {
+                "tailscale", "virtual", "hyper-v", "vethernet", "vmware",
+                "virtualbox", "vbox", "wsl", "docker", "npcap", "loopback",
+                "hamachi", "zerotier", "wireguard", "radmin", "tunnel", "teredo", "isatap"
+            };
+            foreach (string t in tokens)
+            {
+                if (niDesc.Contains(t)) return true;
+            }
+            return false;
+        }
+
         private static List<string> GetAllLocalIpv4Addresses()
         {
-            List<string> ips = new List<string>();
+            List<string> gatewayIps = new List<string>();
+            List<string> physicalIps = new List<string>();
+            List<string> virtualFallbackIps = new List<string>();
             try
             {
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                    {
+                        continue;
+                    }
                     string niDesc = ((ni.Name ?? "") + " " + (ni.Description ?? "")).ToLowerInvariant();
                     if (niDesc.Contains("tailscale")) continue;
-                    foreach (UnicastIPAddressInformation ua in ni.GetIPProperties().UnicastAddresses)
+                    bool isVirtual = IsVirtualAdapterDescription(niDesc);
+
+                    IPInterfaceProperties ipProps = ni.GetIPProperties();
+                    bool hasGateway = false;
+                    foreach (GatewayIPAddressInformation gw in ipProps.GatewayAddresses)
                     {
-                        if (ua.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ua.Address))
+                        if (gw.Address != null &&
+                            gw.Address.AddressFamily == AddressFamily.InterNetwork &&
+                            !IPAddress.IsLoopback(gw.Address) &&
+                            !gw.Address.ToString().Equals("0.0.0.0", StringComparison.Ordinal))
                         {
-                            string ipStr = ua.Address.ToString();
-                            if (!IsTailscaleIpv4(ipStr)) ips.Add(ipStr);
+                            hasGateway = true;
+                            break;
+                        }
+                    }
+
+                    foreach (UnicastIPAddressInformation ua in ipProps.UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ua.Address))
+                        {
+                            continue;
+                        }
+                        string ipStr = ua.Address.ToString();
+                        if (ipStr.StartsWith("169.254.", StringComparison.Ordinal) || IsTailscaleIpv4(ipStr))
+                        {
+                            continue;
+                        }
+                        if (isVirtual)
+                        {
+                            if (!virtualFallbackIps.Contains(ipStr)) virtualFallbackIps.Add(ipStr);
+                        }
+                        else if (hasGateway)
+                        {
+                            if (!gatewayIps.Contains(ipStr)) gatewayIps.Add(ipStr);
+                        }
+                        else
+                        {
+                            if (!physicalIps.Contains(ipStr)) physicalIps.Add(ipStr);
                         }
                     }
                 }
             }
             catch { }
-            return ips;
+
+            List<string> result = new List<string>();
+            foreach (string ip in gatewayIps) result.Add(ip);
+            foreach (string ip in physicalIps)
+            {
+                if (!result.Contains(ip)) result.Add(ip);
+            }
+            if (result.Count == 0)
+            {
+                foreach (string ip in virtualFallbackIps)
+                {
+                    if (!result.Contains(ip)) result.Add(ip);
+                }
+            }
+            return result;
         }
 
         private static string FindTailscaleExePath()
