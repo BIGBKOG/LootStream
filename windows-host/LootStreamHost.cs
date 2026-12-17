@@ -3339,6 +3339,7 @@ namespace LootStreamHost
         private readonly Color _tintCoral = Color.FromArgb(36, 20, 32);
         private readonly Color _textPrimary = Color.FromArgb(241, 245, 249);
         private readonly Color _textSecondary = Color.FromArgb(148, 163, 184);
+        private readonly Color _textMuted = Color.FromArgb(100, 116, 139);
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
         private readonly object _syncLock = new object();
