@@ -20787,7 +20787,7 @@ namespace LootStreamHost
 
         private void RunConvertScanFileToM3uUi()
         {
-            using (OpenFileDialog ofd = new OpenFileDialog())
+            using (System.Windows.Forms.OpenFileDialog ofd = new System.Windows.Forms.OpenFileDialog())
             {
                 ofd.Title = "Select DVB channels.conf / w_scan Output File";
                 ofd.Filter = "Tuner Scan (*.conf;*.txt)|*.conf;*.txt|All Files (*.*)|*.*";
@@ -20816,7 +20816,7 @@ namespace LootStreamHost
 
         private void RunImportM3uFileUi()
         {
-            using (OpenFileDialog ofd = new OpenFileDialog())
+            using (System.Windows.Forms.OpenFileDialog ofd = new System.Windows.Forms.OpenFileDialog())
             {
                 ofd.Title = "Import .M3U / .M3U8 Playlist";
                 ofd.Filter = "M3U Playlists (*.m3u;*.m3u8)|*.m3u;*.m3u8|All Files (*.*)|*.*";
@@ -20845,7 +20845,7 @@ namespace LootStreamHost
                 MessageBox.Show(this, "Generate or import a .m3u playlist first.", "Export .M3U", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            using (SaveFileDialog sfd = new SaveFileDialog())
+            using (System.Windows.Forms.SaveFileDialog sfd = new System.Windows.Forms.SaveFileDialog())
             {
                 sfd.FileName = string.IsNullOrEmpty(fname) ? "usb_coax_antenna.m3u" : fname;
                 sfd.Filter = "M3U Playlist (*.m3u)|*.m3u";
