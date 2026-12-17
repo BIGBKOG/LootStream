@@ -29,6 +29,59 @@ sub OnItemChanged()
     m.detailPoster.uri = it.posterUrl
     m.detailBackdrop.uri = it.backdropUrl
 
+    if it.mediaType = "LIVE_TV" then
+        chNum = LsAsString(it.Lookup("channelNumber"))
+        if chNum <> "" then
+            m.detailTitle.text = "CH " + chNum + " — " + it.title
+        else
+            m.detailTitle.text = it.title
+        end if
+
+        liveMeta = ["● LIVE TV"]
+        if it.genresText <> invalid and it.genresText <> "" then liveMeta.Push(it.genresText)
+        nowTime = LsAsString(it.Lookup("nowPlayingTime"))
+        if nowTime <> "" then liveMeta.Push(nowTime)
+        m.detailMeta.text = LsJoin(liveMeta, "   •   ")
+
+        nowTitle = LsAsString(it.Lookup("nowPlayingTitle"))
+        if nowTitle <> "" then
+            m.detailGenres.text = "NOW PLAYING: " + nowTitle
+        else
+            m.detailGenres.text = it.genresText
+        end if
+
+        ov = it.overview
+        if ov = invalid or ov = "" then ov = "Live TV channel streamed from your local LootStream host."
+        m.detailOverview.text = ov
+
+        upText = LsAsString(it.Lookup("upcomingText"))
+        if upText <> "" then
+            m.detailCredits.text = "UP NEXT: " + upText
+        else
+            m.detailCredits.text = "Tip: While watching Live TV, press UP or DOWN to switch channels."
+        end if
+
+        liveBadges = ["● LIVE"]
+        if it.isFavorite = true then liveBadges.Push("★ Favorite Channel")
+        if it.isRecording = true then liveBadges.Push("● Recording on Host")
+        m.detailBadges.text = LsJoin(liveBadges, "   •   ")
+
+        btnLabels = ["Watch Live"]
+        m.buttonActions = ["PLAY_START"]
+        if it.isFavorite = true then
+            btnLabels.Push("Remove Favorite Channel")
+        else
+            btnLabels.Push("Favorite Channel")
+        end if
+        m.buttonActions.Push("TOGGLE_FAV")
+        btnLabels.Push("Back")
+        m.buttonActions.Push("CLOSE")
+
+        m.detailButtons.buttons = btnLabels
+        m.detailButtons.setFocus(true)
+        return
+    end if
+
     titleText = it.title
     if it.seriesName <> invalid and it.seriesName <> "" and it.episodeBadge <> "" then
         titleText = it.seriesName + " (" + it.episodeBadge + ") — " + it.title
@@ -68,6 +121,16 @@ sub OnItemChanged()
     ' Build action button labels & codes
     btnLabels = []
     m.buttonActions = []
+
+    if it.mediaType = "DVR_RECORDING" then
+        btnLabels.Push("Play Recording")
+        m.buttonActions.Push("PLAY_START")
+        btnLabels.Push("Back")
+        m.buttonActions.Push("CLOSE")
+        m.detailButtons.buttons = btnLabels
+        m.detailButtons.setFocus(true)
+        return
+    end if
 
     hasResume = (it.playbackPositionMs <> invalid and it.playbackPositionMs > 10000 and it.watchStatus <> "WATCHED")
     if hasResume then

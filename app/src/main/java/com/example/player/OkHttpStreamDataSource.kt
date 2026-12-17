@@ -67,7 +67,7 @@ class OkHttpStreamDataSource(
             requestBuilder.header(key, value)
         }
         if (!hasUserAgent) {
-            requestBuilder.header("User-Agent", "LootStream-Android/2.1.0")
+            requestBuilder.header("User-Agent", "LootStream-Android/2.2.0")
         }
         if (!hasRangeHeader && (dataSpec.position > 0L || dataSpec.length != C.LENGTH_UNSET.toLong())) {
             val rangeValue = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {

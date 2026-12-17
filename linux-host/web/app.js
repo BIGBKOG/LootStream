@@ -43,6 +43,32 @@
     webTranscodePreset: "direct",
     webTranscodeOffsetSec: 0,
     webTranscodeAutoRetried: false,
+    drcMode: "off",
+    idleOptPollTimer: null,
+    dvr: null,
+    dvrTab: "channels",
+    dvrGroupFilter: "ALL",
+    hdhrDevices: [],
+    activeLiveChannel: null,
+    folderPickerMode: "media",
+    iptvUploadedText: "",
+    iptvUploadedFileName: "",
+    iptvUploadedXmltv: "",
+    usbCoax: null,
+    usbCoaxScanning: false,
+    usbCoaxScanFileText: "",
+    usbCoaxPreviewId: "",
+    usbCoaxPreviewText: "",
+    usbCoaxShowConvert: false,
+    usbCoaxForm: {
+      deviceId: "",
+      standard: "ATSC",
+      country: "US",
+      freqMhz: "",
+      channelName: "",
+      fileName: "usb_coax_antenna.m3u",
+      autoImport: true,
+    },
   };
 
   const CONTENT_RATING_OPTIONS = ["G", "PG", "PG-13", "R", "NC-17"];
@@ -87,6 +113,12 @@
   const searchInput = document.getElementById("search-input");
   const toastEl = document.getElementById("toast");
   const btnUpdatesTop = document.getElementById("btn-updates-top");
+  const btnDvrHdrPill = document.getElementById("btn-dvr-hdr-pill");
+  const dvrHdrText = document.getElementById("dvr-hdr-text");
+  const btnUnifiedHdrPill = document.getElementById("btn-unified-hdr-pill");
+  const unifiedHdrText = document.getElementById("unified-hdr-text");
+  const btnOptHdrPill = document.getElementById("btn-opt-hdr-pill");
+  const optHdrText = document.getElementById("opt-hdr-text");
   const hostProtoBadge = document.getElementById("host-proto-badge");
   const updateBanner = document.getElementById("update-banner");
   const updateBannerTitle = document.getElementById("update-banner-title");
@@ -100,14 +132,34 @@
   const videoEl = document.getElementById("video-player");
   const theaterTitle = document.getElementById("theater-title");
   const theaterSubtitle = document.getElementById("theater-subtitle");
+  const theaterRecBtn = document.getElementById("theater-rec-btn");
+  const theaterStageRecPill = document.getElementById("theater-stage-rec-pill");
+  const theaterStageRecText = document.getElementById("theater-stage-rec-text");
   const theaterFavBtn = document.getElementById("theater-fav-btn");
   const theaterWatchedBtn = document.getElementById("theater-watched-btn");
   const theaterQuality = document.getElementById("theater-quality");
   const theaterSpeed = document.getElementById("theater-speed");
+  const theaterDrc = document.getElementById("theater-drc");
   const theaterCcBtn = document.getElementById("theater-cc-btn");
   const theaterEditSubsBtn = document.getElementById("theater-edit-subs-btn");
   const theaterFitBtn = document.getElementById("theater-fit-btn");
+  const theaterNextBtn = document.getElementById("theater-next-btn");
   const theaterSyncStatus = document.getElementById("theater-sync-status");
+
+  // IPTV & DVR modals
+  const iptvImportModal = document.getElementById("iptv-import-modal");
+  const iptvSrcName = document.getElementById("iptv-src-name");
+  const iptvM3uUrl = document.getElementById("iptv-m3u-url");
+  const iptvXmltvUrl = document.getElementById("iptv-xmltv-url");
+  const iptvFileInput = document.getElementById("iptv-file-input");
+  const iptvFileLabel = document.getElementById("iptv-file-label");
+  const iptvEpgFileInput = document.getElementById("iptv-epg-file-input");
+  const iptvRawContent = document.getElementById("iptv-raw-content");
+  const dvrScheduleModal = document.getElementById("dvr-schedule-modal");
+  const dvrSchedChannel = document.getElementById("dvr-sched-channel");
+  const dvrSchedTitle = document.getElementById("dvr-sched-title");
+  const dvrSchedStart = document.getElementById("dvr-sched-start");
+  const dvrSchedDuration = document.getElementById("dvr-sched-duration");
 
   // Arcade emulator elements
   const arcadeModal = document.getElementById("arcade-modal");
@@ -147,6 +199,7 @@
   const musicTimeCur = document.getElementById("music-time-cur");
   const musicTimeDur = document.getElementById("music-time-dur");
   const musicVolume = document.getElementById("music-volume");
+  const musicDrcBtn = document.getElementById("music-drc-btn");
 
   // Modals
   const qrModal = document.getElementById("qr-modal");
@@ -171,6 +224,7 @@
   const detailFixMatchBtn = document.getElementById("detail-fix-match-btn");
   const detailAutoPickBtn = document.getElementById("detail-auto-pick-btn");
   const detailCreateSubsBtn = document.getElementById("detail-create-subs-btn");
+  const detailHostSources = document.getElementById("detail-host-sources");
   const detailGenres = document.getElementById("detail-genres");
 
   // Create / Edit Subtitles modal
@@ -697,8 +751,207 @@
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const errBody = await res.json();
+        if (errBody && (errBody.error || errBody.message)) {
+          msg = errBody.error || errBody.message;
+        }
+      } catch (_) {}
+      throw new Error(msg);
+    }
     return res.json();
+  }
+
+  function stopIdleOptPolling() {
+    if (state.idleOptPollTimer) {
+      clearInterval(state.idleOptPollTimer);
+      state.idleOptPollTimer = null;
+    }
+  }
+
+  function formatOptStateInfo(opt) {
+    const st = String((opt && opt.state) || "disabled");
+    switch (st) {
+      case "transcoding":
+        return { label: "Transcoding (Idle)", cls: "ready" };
+      case "streaming_paused":
+        return { label: "Paused (Stream Active)", cls: "warn" };
+      case "cooldown": {
+        const rem = Number(opt && opt.cooldownRemainingSec) || 0;
+        return { label: rem > 0 ? `Cooldown (${rem}s)` : "Cooldown", cls: "warn" };
+      }
+      case "scanning":
+        return { label: "Scanning Library", cls: "ready" };
+      case "idle_complete":
+        return { label: "Library Optimized", cls: "ready" };
+      case "idle":
+        return { label: "Idle Ready", cls: "ready" };
+      case "unsupported":
+        return { label: "Unsupported", cls: "err" };
+      default:
+        return { label: "Disabled", cls: "" };
+    }
+  }
+
+  function renderIdleOptLiveHtml(tc) {
+    const opt = (tc && tc.idleOptimize) || {};
+    const stInfo = formatOptStateInfo(opt);
+    const encName = opt.resolvedEncoder || "";
+    const encKind = opt.resolvedKind || "";
+    const encCodec = opt.resolvedCodec ? String(opt.resolvedCodec).toUpperCase() : "";
+    const encBadge = encName
+      ? `${encKind ? `${encKind} · ` : ""}${encCodec ? `${encCodec} ` : ""}(${encName})`
+      : "No matching encoder";
+    const pct = Math.max(0, Math.min(100, Number(opt.progressPct) || 0));
+    const savedBytes = Number(opt.savedBytes) || 0;
+    const savedText = savedBytes > 0 ? (formatSize(savedBytes) || `${Math.round(savedBytes / 1024)} KB`) : "0 MB";
+    const converted = Number(opt.convertedCount) || 0;
+    const queued = Number(opt.h264QueuedCount) || 0;
+    const msg = opt.lastError || opt.lastMessage || (opt.disabledReason || "Idle optimization checks for H.264 videos when no streams are active.");
+
+    return `
+      <div class="opt-status-top">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="version-pill ${stInfo.cls}">${escapeHtml(stInfo.label)}</span>
+          <span style="font-size:11.5px;color:var(--text-sec)">Encoder: <strong style="color:var(--text)">${escapeHtml(encBadge)}</strong></span>
+        </div>
+        <span style="font-size:11px;color:var(--text-muted)">${opt.activeStreams > 0 ? `${opt.activeStreams} stream active` : "0 active streams"}</span>
+      </div>
+      ${(opt.state === "transcoding" || opt.currentItemTitle) ? `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px">
+          <span style="color:var(--text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(opt.currentItemTitle || opt.currentFile || "Encoding...")}</span>
+          <span style="color:var(--accent);font-weight:800;flex-shrink:0">${pct.toFixed(1)}%</span>
+        </div>
+        <div class="opt-progress-track">
+          <div class="opt-progress-fill" style="width:${pct}%"></div>
+        </div>
+      ` : ""}
+      <div class="opt-metrics-row">
+        <span>Converted: <strong>${converted}</strong></span>
+        <span>Space Saved: <strong style="color:var(--accent-2)">${escapeHtml(savedText)}</strong></span>
+        <span>H.264 Queue: <strong>${queued}</strong></span>
+      </div>
+      <div style="font-size:11.5px;color:${opt.lastError ? "var(--coral)" : "var(--text-sec)"};line-height:1.4">
+        ${escapeHtml(msg)}
+      </div>
+    `;
+  }
+
+  function isOptimizerCpuEncoder(opt) {
+    if (!opt) return false;
+    const kind = String(opt.resolvedKind || "").toUpperCase();
+    if (kind === "CPU") return true;
+    const enc = String(opt.resolvedEncoder || "").toLowerCase();
+    return enc.startsWith("libx265") || enc.includes("svtav1") || enc.includes("rav1e") || enc.includes("libaom");
+  }
+
+  function updateHeaderOptimizerPill(tc) {
+    if (!btnOptHdrPill || !optHdrText) return;
+    const t = tc || (state.host && state.host.transcode) || {};
+    const opt = t.idleOptimize || {};
+    const effSupported = t.efficiencySupported !== undefined
+      ? !!t.efficiencySupported
+      : !!(t.ffmpegAvailable && (t.supportsHevc || t.supportsAv1));
+    const st = String(opt.state || (opt.configuredEnabled ? "idle" : "disabled"));
+    const isCpu = isOptimizerCpuEncoder(opt);
+    const kindLabel = isCpu ? "CPU" : (opt.resolvedKind ? String(opt.resolvedKind).toUpperCase() : "GPU");
+    const codecLabel = opt.resolvedCodec
+      ? String(opt.resolvedCodec).toUpperCase()
+      : ((opt.targetCodec && opt.targetCodec !== "auto") ? String(opt.targetCodec).toUpperCase() : "AV1/HEVC");
+    const pct = Math.max(0, Math.min(100, Math.round(Number(opt.progressPct) || 0)));
+
+    btnOptHdrPill.classList.remove("idle", "active-cpu", "active-gpu", "paused", "unsupported");
+
+    if (st === "transcoding") {
+      btnOptHdrPill.classList.add(isCpu ? "active-cpu" : "active-gpu");
+      optHdrText.textContent = `${kindLabel} \u2192 ${codecLabel} ${pct}%`;
+      const itemLabel = opt.currentItemTitle || opt.currentFile || "video";
+      btnOptHdrPill.title = `${kindLabel} background transcoding to ${codecLabel} active: ${itemLabel} (${pct}%)`;
+    } else if (st === "streaming_paused") {
+      btnOptHdrPill.classList.add("paused");
+      optHdrText.textContent = "BG Transcode Paused";
+      btnOptHdrPill.title = `Background transcoding paused while ${opt.activeStreams || 1} stream active`;
+    } else if (st === "cooldown") {
+      btnOptHdrPill.classList.add("paused");
+      const rem = Number(opt.cooldownRemainingSec) || 0;
+      optHdrText.textContent = rem > 0 ? `BG Cooldown ${rem}s` : "BG Cooldown";
+      btnOptHdrPill.title = "Waiting for post-stream cooldown before resuming background optimization";
+    } else if (st === "scanning") {
+      btnOptHdrPill.classList.add("idle");
+      optHdrText.textContent = "Scanning H.264...";
+      btnOptHdrPill.title = "Scanning library for H.264 videos to convert";
+    } else if (!effSupported || st === "unsupported") {
+      btnOptHdrPill.classList.add("unsupported");
+      optHdrText.textContent = "AV1/HEVC: N/A";
+      btnOptHdrPill.title = t.efficiencyDisabledReason || opt.disabledReason || "HEVC / AV1 encoders unavailable";
+    } else if (opt.configuredEnabled || opt.enabled) {
+      btnOptHdrPill.classList.add("idle");
+      optHdrText.textContent = `${kindLabel} ${codecLabel}: Idle`;
+      btnOptHdrPill.title = `Background ${kindLabel} optimizer enabled (${opt.resolvedEncoder || codecLabel}) — active only when not streaming`;
+    } else {
+      optHdrText.textContent = "BG AV1/HEVC: Off";
+      btnOptHdrPill.title = "Background AV1 / HEVC transcoding is off — click to configure in Settings";
+    }
+  }
+
+  function updateIdleOptLiveDom(tc) {
+    if (!tc) return;
+    if (state.host) state.host.transcode = tc;
+    updateHeaderOptimizerPill(tc);
+    const box = document.getElementById("idle-opt-live-box");
+    if (box) box.innerHTML = renderIdleOptLiveHtml(tc);
+    const stopBtn = document.getElementById("cfg-opt-stop-btn");
+    const opt = tc.idleOptimize || {};
+    if (stopBtn) {
+      stopBtn.classList.toggle("hidden", opt.state !== "transcoding");
+    }
+  }
+
+  async function loadDvrState(shouldRender = false) {
+    try {
+      const dvrData = await apiJson("/api/dvr/state");
+      state.dvr = dvrData;
+      if (dvrData && dvrData.usbTuner) {
+        state.usbCoax = dvrData.usbTuner;
+        const devs = (dvrData.usbTuner && (dvrData.usbTuner.tuners || dvrData.usbTuner.devices)) || [];
+        if (devs.length && !state.usbCoaxForm.deviceId) {
+          state.usbCoaxForm.deviceId = devs[0].id || "";
+          const defStd = devs[0].defaultStandard || (Array.isArray(devs[0].supportedStandards) && devs[0].supportedStandards[0]) || "";
+          if (defStd) state.usbCoaxForm.standard = defStd;
+        }
+      }
+      if (state.host) {
+        state.host.dvrSummary = {
+          iptvChannelCount: (dvrData.channels || []).length,
+          activeDvrCount: dvrData.activeRecordingCount || 0,
+          scheduledDvrCount: dvrData.scheduledCount || 0,
+          dvrStorage: dvrData.storage || {},
+        };
+      }
+      updateSidebarCounters();
+      updateTheaterRecButtonState();
+      if (shouldRender && state.view === "dvr") {
+        renderDvrView();
+      }
+    } catch (_) {}
+  }
+
+  function startIdleOptPolling() {
+    if (state.idleOptPollTimer) return;
+    state.idleOptPollTimer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const tc = await apiJson("/api/transcode/capabilities");
+        updateIdleOptLiveDom(tc);
+      } catch (_) {}
+      const dvrActive = (state.dvr && state.dvr.activeRecordingCount > 0)
+        || (state.host && state.host.dvrSummary && state.host.dvrSummary.activeDvrCount > 0);
+      if (state.view === "dvr" || dvrActive) {
+        loadDvrState(state.view === "dvr");
+      }
+    }, 3000);
   }
 
   async function refreshNativeRetroArch() {
@@ -718,6 +971,7 @@
       state.host = data;
       state.items = data.items || [];
       await refreshNativeRetroArch();
+      await loadDvrState(false);
       updateSidebarCounters();
       renderUpdateBanner();
       renderCurrentView();
@@ -786,7 +1040,7 @@
         btnUpdatesTop.textContent = "Update Ready";
       } else {
         btnUpdatesTop.classList.remove("has-update");
-        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "2.1.0"}`;
+        btnUpdatesTop.textContent = `Updates v${(state.host && state.host.version) || "2.2.0"}`;
       }
     }
     if (!updateBanner) return;
@@ -963,6 +1217,35 @@
     document.getElementById("count-music").textContent = visibleItems.filter(isAudio).length;
     const gamesEl = document.getElementById("count-games");
     if (gamesEl) gamesEl.textContent = visibleItems.filter(isGame).length;
+    const dvrEl = document.getElementById("count-dvr");
+    const dvrRecDot = document.getElementById("sidebar-dvr-rec-dot");
+    const dvrSum = (state.host && state.host.dvrSummary) || {};
+    const dvrChCount = state.dvr ? (state.dvr.channels || []).length : (dvrSum.iptvChannelCount || 0);
+    const activeRecs = state.dvr && Array.isArray(state.dvr.recordings)
+      ? state.dvr.recordings.filter((r) => String(r.status || "").toUpperCase() === "RECORDING")
+      : [];
+    const dvrRecCount = state.dvr
+      ? Math.max(Number(state.dvr.activeRecordingCount || 0), activeRecs.length)
+      : Number(dvrSum.activeDvrCount || 0);
+    if (dvrEl) dvrEl.textContent = dvrChCount;
+    if (dvrRecDot) {
+      dvrRecDot.classList.toggle("hidden", dvrRecCount <= 0);
+      dvrRecDot.title = dvrRecCount > 0 ? `${dvrRecCount} active DVR recording(s)` : "DVR Recording Active";
+    }
+    if (btnDvrHdrPill && dvrHdrText) {
+      btnDvrHdrPill.classList.toggle("hidden", dvrRecCount <= 0);
+      if (dvrRecCount > 0) {
+        dvrHdrText.textContent = dvrRecCount > 1 ? `REC (${dvrRecCount})` : "REC";
+        const activeNames = activeRecs
+          .map((r) => r.title || r.channelName || "Channel")
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(", ");
+        btnDvrHdrPill.title = activeNames
+          ? `Recording: ${activeNames} — Click to open DVR`
+          : `${dvrRecCount} DVR recording(s) active — Click to open DVR`;
+      }
+    }
     const platformLabel = ((state.host && state.host.hostPlatform) || "PC").toUpperCase();
     const subEl = document.getElementById("brand-platform-sub");
     if (subEl) subEl.textContent = `${platformLabel} MEDIA STUDIO`;
@@ -1000,6 +1283,32 @@
       const r = normalizeContentRating(prof.maxRating) || "NC-17";
       topProfileRating.textContent = r;
       topProfileRating.classList.toggle("restricted", r !== "NC-17");
+    }
+    updateHeaderOptimizerPill(state.host && state.host.transcode);
+    updateHeaderUnifiedPill(state.host);
+  }
+
+  function itemApiActionBase(item) {
+    if (item && item.isFederatedPeer && item.originServerId && item.originItemId) {
+      return `/api/peer/${encodeURIComponent(item.originServerId)}/items/${encodeURIComponent(item.originItemId)}`;
+    }
+    return `/api/items/${encodeURIComponent(item ? item.id : "")}`;
+  }
+
+  function updateHeaderUnifiedPill(host) {
+    if (!btnUnifiedHdrPill || !unifiedHdrText) return;
+    const u = (host && host.unified) || {};
+    const total = Number((u && u.totalHostCount) || (host && host.unifiedHostCount) || 1);
+    const enabled = u.enabled !== false;
+    btnUnifiedHdrPill.classList.remove("active-cluster", "single");
+    if (enabled && total > 1) {
+      btnUnifiedHdrPill.classList.add("active-cluster");
+      unifiedHdrText.textContent = `Unified • ${total} Hosts`;
+      btnUnifiedHdrPill.title = `Unified Library active across ${total} LootStream hosts — Click to manage LAN & Tailscale peers`;
+    } else {
+      btnUnifiedHdrPill.classList.add("single");
+      unifiedHdrText.textContent = total > 1 ? `1 Host (${total} linked)` : "Unified: 1 Host";
+      btnUnifiedHdrPill.title = "Link another LootStream Host over LAN or Tailscale to unify libraries";
     }
   }
 
@@ -1082,6 +1391,12 @@
       ? getEpisodeImageUrl(item)
       : fastImgUrl(item.posterUrl || "", 440);
     const isRom = !!detectRomSystem(item);
+    const hostCount = Number(item.availableHostCount || 1);
+    const hostBadgeHtml = hostCount > 1
+      ? `<span class="poster-host-pill multi" title="Available on ${hostCount} LootStream hosts">${hostCount} Hosts</span>`
+      : (item.isFederatedPeer && item.originServerName
+        ? `<span class="poster-host-pill peer" title="Streamed from ${escapeHtml(item.originServerName)} (${escapeHtml(item.peerRouteType || "LAN")})">${escapeHtml(item.originServerName)}</span>`
+        : "");
     card.innerHTML = `
       <div class="poster-frame">
         ${cardImg ? `<img decoding="async" src="${escapeHtml(cardImg)}" alt="${escapeHtml(item.title)}" />` : posterFallbackHtml(item.title, kind)}
@@ -1089,6 +1404,7 @@
         ${item.communityRating
           ? `<span class="poster-corner-pill star">${svgIcon("star", 10)} ${Number(item.communityRating).toFixed(1)}</span>`
           : (item.codecBadge ? `<span class="poster-corner-pill">${escapeHtml(item.codecBadge)}</span>` : "")}
+        ${hostBadgeHtml}
         <div class="poster-hover-scrim">
           <button class="poster-play-circle" title="${prog > 2 && item.watchStatus !== "WATCHED" ? "Resume" : "Play"}">${svgIcon("play", 20)}</button>
         </div>
@@ -1604,6 +1920,7 @@
         <button class="filter-chip ${state.gamesSystemFilter === "VIDEO" ? "active" : ""}" data-gsys="VIDEO">Gameplay Videos (${vidCount})</button>
       </div>
       <div class="games-chip-group">
+        <button class="btn-primary btn-pill btn-sm" id="games-join-2p-btn">Join 2P Room</button>
         <button class="btn-glass btn-pill btn-sm" id="games-open-keybinds-btn">Keyboard Binds &amp; Controllers</button>
       </div>
     `;
@@ -1613,6 +1930,7 @@
         renderGamesView();
       });
     });
+    toolbar.querySelector("#games-join-2p-btn").addEventListener("click", () => openNetplayJoinModal(""));
     toolbar.querySelector("#games-open-keybinds-btn").addEventListener("click", openKeybindsModal);
     viewEl.appendChild(toolbar);
 
@@ -1885,6 +2203,8 @@
     });
     grid.appendChild(foldersCard);
 
+    grid.appendChild(renderUnifiedPeersCard());
+
     // Activity Log Card
     const logCard = document.createElement("div");
     logCard.className = "panel-card";
@@ -1895,6 +2215,232 @@
     grid.appendChild(logCard);
 
     viewEl.appendChild(grid);
+  }
+
+  function routeBadgeHtml(routeType) {
+    const rt = String(routeType || "LAN").toUpperCase();
+    if (rt.includes("&")) return `<span class="route-badge dual">LAN + Tailscale</span>`;
+    if (rt.includes("TAILSCALE")) return `<span class="route-badge tailscale">Tailscale</span>`;
+    if (rt === "LOCAL") return `<span class="route-badge local">This Host</span>`;
+    return `<span class="route-badge lan">Wi-Fi LAN</span>`;
+  }
+
+  function renderUnifiedPeersCard() {
+    const host = state.host || {};
+    const u = host.unified || {};
+    const peers = Array.isArray(u.peers) ? u.peers : [];
+    const discovered = Array.isArray(u.discovered) ? u.discovered : [];
+    const enabled = u.enabled !== false;
+    const dedupeEnabled = u.dedupeEnabled !== false;
+    const totalHostCount = Number(u.totalHostCount || (enabled ? 1 + peers.filter((p) => p.enabled && p.status === "online").length : 1));
+
+    const card = document.createElement("div");
+    card.className = "panel-card unified-peers-card";
+    card.id = "unified-peers-card";
+    card.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>Unified Multi-Host Library</h3>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="version-pill ${totalHostCount > 1 ? "ready" : ""}">${totalHostCount} ${totalHostCount === 1 ? "Host" : "Hosts Combined"}</span>
+          <button class="btn-primary btn-pill btn-sm unified-scan-btn" type="button">Scan LAN &amp; Tailscale</button>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-sec);line-height:1.45">
+        Combine libraries from multiple LootStream Host machines over local Wi-Fi or Tailscale (<code>100.x.y.z</code>) into one unified catalog.
+      </div>
+      <div class="switch-row">
+        <label>Enable Unified Multi-Host Library</label>
+        <input type="checkbox" class="unified-enabled-toggle" ${enabled ? "checked" : ""} />
+      </div>
+      <div class="switch-row">
+        <label>Combine duplicate movies, episodes &amp; games across hosts</label>
+        <input type="checkbox" class="unified-dedupe-toggle" ${dedupeEnabled ? "checked" : ""} />
+      </div>
+      <div class="field-group" style="margin-top:4px">
+        <label>Link Another LootStream Host (LAN IP or Tailscale Address)</label>
+        <div class="unified-link-grid">
+          <input type="text" class="unified-manual-url" placeholder="e.g. 192.168.1.42:8765 or 100.88.12.5:8765" />
+          <input type="text" class="unified-manual-code" placeholder="6-digit code or PIN" />
+          <button class="btn-glass btn-pill btn-sm unified-manual-link-btn" type="button">Link Host</button>
+        </div>
+      </div>
+      <div class="unified-discovered-wrap ${discovered.length ? "" : "hidden"}">
+        <div style="font-size:11.5px;font-weight:700;color:var(--accent);letter-spacing:0.4px;margin-bottom:6px">DISCOVERED ON LAN / TAILSCALE</div>
+        <div class="track-list unified-discovered-list">
+          ${discovered.map((d) => `
+            <div class="unified-peer-row">
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <strong>${escapeHtml(d.serverName || d.serverId)}</strong>
+                  ${routeBadgeHtml(d.routeType)}
+                  <span style="font-size:11px;color:var(--text-muted)">${escapeHtml(d.platform || "Host")} • ${Number(d.itemCount || 0)} items</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--text-sec);margin-top:2px">${escapeHtml(d.primaryUrl || d.remoteUrl || "")}</div>
+              </div>
+              <div class="unified-peer-actions">
+                ${d.alreadyLinked
+                  ? `<span class="version-pill ready">Linked</span>`
+                  : `<input type="text" class="unified-disc-code" data-sid="${escapeHtml(d.serverId)}" placeholder="${d.requiresPin ? "Code or PIN" : "6-digit code"}" />
+                     <button class="btn-primary btn-pill btn-sm unified-disc-link-btn" type="button" data-url="${escapeHtml(d.primaryUrl || d.remoteUrl || "")}" data-remote="${escapeHtml(d.remoteUrl || "")}" data-sid="${escapeHtml(d.serverId)}">Link</button>`}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+      <div class="field-group" style="margin-top:4px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <label style="margin:0">Linked Peer Hosts (${peers.length})</label>
+          ${peers.length ? `<button class="btn-ghost btn-pill btn-sm unified-sync-all-btn" type="button">Sync All Peers</button>` : ""}
+        </div>
+        <div class="track-list">
+          ${peers.length === 0
+            ? `<div class="empty-card" style="padding:18px">No remote LootStream machines linked yet. Click <strong>Scan LAN &amp; Tailscale</strong> or enter an IP above.</div>`
+            : peers.map((p) => `
+              <div class="unified-peer-row">
+                <div style="min-width:0;flex:1">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="status-dot ${p.status === "online" ? "ok" : "warn"}"></span>
+                    <strong>${escapeHtml(p.serverName || p.serverId)}</strong>
+                    ${routeBadgeHtml(p.routeType)}
+                    <span style="font-size:11px;color:var(--text-muted)">${Number(p.itemCount || 0)} items</span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-sec);margin-top:2px">
+                    ${escapeHtml(p.primaryUrl || p.remoteUrl || "")}
+                    ${p.status !== "online" && p.lastError ? ` • <span style="color:var(--gold)">${escapeHtml(p.lastError)}</span>` : ""}
+                  </div>
+                </div>
+                <div class="unified-peer-actions">
+                  <input type="checkbox" class="unified-peer-enable-chk" data-sid="${escapeHtml(p.serverId)}" title="Include this machine in unified library" ${p.enabled ? "checked" : ""} />
+                  <button class="btn-ghost btn-pill btn-sm unified-peer-sync-btn" type="button" data-sid="${escapeHtml(p.serverId)}">Sync</button>
+                  <button class="btn-danger btn-pill btn-sm unified-peer-unlink-btn" type="button" data-sid="${escapeHtml(p.serverId)}">Unlink</button>
+                </div>
+              </div>
+            `).join("")}
+        </div>
+      </div>
+    `;
+
+    card.querySelector(".unified-enabled-toggle").addEventListener("change", async (e) => {
+      await apiJson("/api/peers/config", { method: "POST", body: JSON.stringify({ enabled: !!e.target.checked }) });
+      showToast(e.target.checked ? "Enabled Unified Multi-Host Library" : "Paused Unified Multi-Host Library");
+      refreshState();
+    });
+    card.querySelector(".unified-dedupe-toggle").addEventListener("change", async (e) => {
+      await apiJson("/api/peers/config", { method: "POST", body: JSON.stringify({ dedupeEnabled: !!e.target.checked }) });
+      showToast(e.target.checked ? "Duplicate titles across hosts will combine" : "Showing separate cards per host");
+      refreshState();
+    });
+
+    const scanBtn = card.querySelector(".unified-scan-btn");
+    scanBtn.addEventListener("click", async () => {
+      scanBtn.disabled = true;
+      scanBtn.textContent = "Scanning...";
+      try {
+        const res = await apiJson("/api/peers/discover", { method: "POST", body: JSON.stringify({}) });
+        if (state.host && res && res.state) state.host.unified = res.state;
+        const foundCount = Array.isArray(res && res.peers) ? res.peers.length : 0;
+        showToast(foundCount ? `Found ${foundCount} LootStream host(s) on LAN/Tailscale` : "No other LootStream hosts responded on LAN/Tailscale");
+        renderCurrentView();
+      } catch (err) {
+        showToast((err && err.message) || "Scan failed");
+      } finally {
+        scanBtn.disabled = false;
+        scanBtn.textContent = "Scan LAN & Tailscale";
+      }
+    });
+
+    const doLink = async (url, remoteUrl, codeOrPin) => {
+      const clean = String(codeOrPin || "").trim();
+      const isSixDigits = /^\d{6}$/.test(clean);
+      const payload = {
+        url,
+        remoteUrl: remoteUrl || "",
+        quickCode: isSixDigits ? clean : "",
+        pin: isSixDigits ? "" : clean,
+      };
+      const res = await apiJson("/api/peers/link", { method: "POST", body: JSON.stringify(payload) });
+      if (state.host && res && res.state) state.host.unified = res.state;
+      showToast("Linked peer host into unified library!");
+      refreshState();
+    };
+
+    card.querySelector(".unified-manual-link-btn").addEventListener("click", async () => {
+      const u = card.querySelector(".unified-manual-url").value.trim();
+      const c = card.querySelector(".unified-manual-code").value.trim();
+      if (!u) {
+        showToast("Enter the peer host LAN IP or Tailscale IP");
+        return;
+      }
+      try {
+        await doLink(u, "", c);
+      } catch (err) {
+        showToast((err && err.message) || "Failed to link host");
+      }
+    });
+
+    card.querySelectorAll(".unified-disc-link-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const sid = b.dataset.sid;
+        const inp = card.querySelector(`.unified-disc-code[data-sid="${CSS.escape(sid)}"]`);
+        const codeVal = inp ? inp.value.trim() : "";
+        b.disabled = true;
+        try {
+          await doLink(b.dataset.url, b.dataset.remote, codeVal);
+        } catch (err) {
+          b.disabled = false;
+          showToast((err && err.message) || "Failed to link host");
+        }
+      });
+    });
+
+    const syncAllBtn = card.querySelector(".unified-sync-all-btn");
+    if (syncAllBtn) {
+      syncAllBtn.addEventListener("click", async () => {
+        syncAllBtn.disabled = true;
+        try {
+          await apiJson("/api/peers/sync", { method: "POST", body: JSON.stringify({}) });
+          showToast("Synced all linked peer libraries");
+          refreshState();
+        } catch (err) {
+          showToast((err && err.message) || "Sync failed");
+        } finally {
+          syncAllBtn.disabled = false;
+        }
+      });
+    }
+
+    card.querySelectorAll(".unified-peer-enable-chk").forEach((chk) => {
+      chk.addEventListener("change", async () => {
+        await apiJson("/api/peers/config", {
+          method: "POST",
+          body: JSON.stringify({ peerId: chk.dataset.sid, peerEnabled: !!chk.checked }),
+        });
+        refreshState();
+      });
+    });
+    card.querySelectorAll(".unified-peer-sync-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          await apiJson("/api/peers/sync", { method: "POST", body: JSON.stringify({ serverId: b.dataset.sid }) });
+          showToast("Synced peer library");
+          refreshState();
+        } catch (err) {
+          showToast((err && err.message) || "Sync failed");
+        } finally {
+          b.disabled = false;
+        }
+      });
+    });
+    card.querySelectorAll(".unified-peer-unlink-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await apiJson("/api/peers/unlink", { method: "POST", body: JSON.stringify({ serverId: b.dataset.sid }) });
+        showToast("Unlinked peer host");
+        refreshState();
+      });
+    });
+
+    return card;
   }
 
   function renderSettingsView() {
@@ -1908,7 +2454,7 @@
         <h2 class="section-title">Desktop App &amp; Host Settings</h2>
         <div class="version-pill-row">
           <span class="version-pill ${host.httpsActive ? "ready" : ""}">${host.httpsActive ? "HTTPS TLS Active" : "HTTP Active"}</span>
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "2.1.0")}</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "2.2.0")}</span>
         </div>
       </div>
     `;
@@ -2130,25 +2676,38 @@
     });
     grid.appendChild(playCard);
 
-    // 3.5 Hardware Transcoding (Intel QSV / VA-API & AMD AMF / VA-API) Card
+    // 3.5 Hardware Transcoding & Idle Library Optimizer Card
     const tc = host.transcode || {};
     const gpuDevs = Array.isArray(tc.gpuDevices) ? tc.gpuDevices : [];
     const intelEncs = Array.isArray(tc.intelEncoders) ? tc.intelEncoders : [];
     const amdEncs = Array.isArray(tc.amdEncoders) ? tc.amdEncoders : [];
+    const hevcEncs = Array.isArray(tc.hevcEncoders) ? tc.hevcEncoders : [];
+    const av1Encs = Array.isArray(tc.av1Encoders) ? tc.av1Encoders : [];
+    const opt = tc.idleOptimize || {};
+    const effSupported = tc.efficiencySupported !== undefined
+      ? !!tc.efficiencySupported
+      : !!(tc.ffmpegAvailable && (tc.supportsHevc || tc.supportsAv1));
+    const cpuLabel = tc.cpuModel
+      ? `${tc.cpuModel}${tc.cpuCores ? ` (${tc.cpuCores} threads)` : ""}`
+      : (tc.cpuCores ? `${tc.cpuCores} CPU threads` : "Detected CPU");
+
     const tcCard = document.createElement("div");
     tcCard.className = "panel-card";
     tcCard.innerHTML = `
       <div class="section-header" style="margin-bottom:0">
-        <h3>Hardware Transcoding (Intel &amp; AMD)</h3>
+        <h3>Hardware Transcoding &amp; Library Optimizer</h3>
         <span class="version-pill ${(tc.intelAvailable || tc.amdAvailable) ? "ready" : ""}">${escapeHtml(tc.activeBackendLabel || (tc.ffmpegAvailable ? "CPU Only" : "FFmpeg Not Found"))}</span>
       </div>
       <div style="font-size:12px;color:var(--text-sec);line-height:1.45">
-        Accelerate real-time video transcoding on Intel Quick Sync / VA-API and AMD AMF / Radeon VA-API GPUs when devices cannot direct-play containers like MKV or HEVC.
+        Accelerate real-time streaming transcoding on Intel QSV / VA-API and AMD AMF / VA-API GPUs, and optionally re-encode H.264 files to HEVC or AV1 while nobody is streaming.
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">
-        <span class="version-pill ${tc.ffmpegAvailable ? "ready" : ""}">FFmpeg: ${tc.ffmpegAvailable ? "Installed" : "Missing"}</span>
+        <span class="version-pill ${tc.ffmpegAvailable ? "ready" : "err"}">FFmpeg: ${tc.ffmpegAvailable ? "Installed" : "Missing"}</span>
+        <span class="version-pill ${tc.cpuCores ? "ready" : ""}">CPU: ${escapeHtml(cpuLabel)}</span>
         <span class="version-pill ${tc.intelAvailable ? "ready" : ""}">Intel GPU: ${tc.intelAvailable ? escapeHtml(intelEncs.join(", ")) : "Unavailable"}</span>
         <span class="version-pill ${tc.amdAvailable ? "ready" : ""}">AMD GPU: ${tc.amdAvailable ? escapeHtml(amdEncs.join(", ")) : "Unavailable"}</span>
+        <span class="version-pill ${tc.supportsHevc ? "ready" : ""}">HEVC: ${tc.supportsHevc ? escapeHtml(hevcEncs.join(", ") || "Supported") : "Unavailable"}</span>
+        <span class="version-pill ${tc.supportsAv1 ? "ready" : ""}">AV1: ${tc.supportsAv1 ? escapeHtml(av1Encs.join(", ") || "Supported") : "Unavailable"}</span>
       </div>
       ${gpuDevs.length ? `<div style="font-size:12px;color:var(--text-sec)">Detected GPUs: ${gpuDevs.map((g) => `${escapeHtml(g.name || g.vendor)}${g.device ? ` (<code>${escapeHtml(g.device)}</code>)` : ""}`).join(" · ")}</div>` : ""}
       <div class="meta-search-grid" style="margin-top:4px">
@@ -2158,14 +2717,15 @@
             <option value="auto" ${tc.preferredVendor === "auto" ? "selected" : ""}>Auto (Intel / AMD GPU)</option>
             <option value="intel" ${tc.preferredVendor === "intel" ? "selected" : ""}>Intel (QSV / VA-API)</option>
             <option value="amd" ${tc.preferredVendor === "amd" ? "selected" : ""}>AMD (AMF / VA-API)</option>
-            <option value="software" ${tc.preferredVendor === "software" ? "selected" : ""}>CPU Software (libx264/x265)</option>
+            <option value="software" ${tc.preferredVendor === "software" ? "selected" : ""}>CPU Software (x264/x265/SVT-AV1)</option>
           </select>
         </div>
-        <div class="field-group" style="width:130px">
-          <label>Output Codec</label>
+        <div class="field-group" style="width:140px">
+          <label>Stream Codec</label>
           <select id="cfg-tc-codec">
             <option value="h264" ${(tc.preferredCodec || "h264") === "h264" ? "selected" : ""}>H.264 (AVC)</option>
-            <option value="hevc" ${tc.preferredCodec === "hevc" ? "selected" : ""}>HEVC (H.265)</option>
+            <option value="hevc" ${tc.preferredCodec === "hevc" ? "selected" : ""} ${tc.supportsHevc === false ? "disabled" : ""}>HEVC (H.265)${tc.supportsHevc === false ? " (Unsupported)" : ""}</option>
+            <option value="av1" ${tc.preferredCodec === "av1" ? "selected" : ""} ${!tc.supportsAv1 ? "disabled" : ""}>AV1${!tc.supportsAv1 ? " (Unsupported)" : ""}</option>
           </select>
         </div>
         <div class="field-group" style="width:130px">
@@ -2191,9 +2751,48 @@
         <label for="cfg-tc-hwdec">Use hardware-accelerated decode when available</label>
         <input type="checkbox" id="cfg-tc-hwdec" ${tc.hwDecode !== false ? "checked" : ""} />
       </div>
+
+      <div class="opt-divider">
+        <div class="section-header" style="margin-bottom:0">
+          <span style="font-size:13.5px;font-weight:800;color:#fff">Idle Library Optimizer (H.264 &rarr; AV1 / HEVC)</span>
+          <span class="version-pill ${effSupported ? "ready" : "err"}">${effSupported ? "Codecs Supported" : "Unsupported"}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-sec);line-height:1.45">
+          Automatically converts H.264 library videos to smaller AV1 or HEVC files when idle, verifies duration &amp; size reduction, and pauses immediately whenever any device starts streaming.
+        </div>
+        ${!effSupported ? `
+          <div style="font-size:12px;color:var(--coral);line-height:1.45">
+            ${escapeHtml(tc.efficiencyDisabledReason || "Install FFmpeg + FFprobe with HEVC (libx265 / QSV / AMF) or AV1 (libsvtav1 / QSV / AMF) support to enable.")}
+          </div>
+        ` : ""}
+        <div class="switch-row">
+          <label for="cfg-opt-enabled">Convert H.264 library videos while not streaming</label>
+          <input type="checkbox" id="cfg-opt-enabled" ${opt.configuredEnabled ? "checked" : ""} ${!effSupported ? "disabled" : ""} />
+        </div>
+        <div class="meta-search-grid">
+          <div class="field-group" style="flex:1;min-width:170px">
+            <label>Target Efficiency Codec</label>
+            <select id="cfg-opt-codec" ${!effSupported ? "disabled" : ""}>
+              <option value="auto" ${(opt.targetCodec || "auto") === "auto" ? "selected" : ""}>Auto (Best Supported)</option>
+              <option value="av1" ${opt.targetCodec === "av1" ? "selected" : ""} ${!tc.supportsAv1 ? "disabled" : ""}>AV1 (Highest Efficiency)${!tc.supportsAv1 ? " (Unavailable)" : ""}</option>
+              <option value="hevc" ${opt.targetCodec === "hevc" ? "selected" : ""} ${!tc.supportsHevc ? "disabled" : ""}>HEVC / H.265${!tc.supportsHevc ? " (Unavailable)" : ""}</option>
+            </select>
+          </div>
+        </div>
+        <div class="switch-row">
+          <label for="cfg-opt-allow-cpu">Allow CPU software encoding (libsvtav1 / libx265) if GPU encoder unavailable</label>
+          <input type="checkbox" id="cfg-opt-allow-cpu" ${opt.allowCpu !== false ? "checked" : ""} ${!effSupported ? "disabled" : ""} />
+        </div>
+        <div class="opt-status-box" id="idle-opt-live-box">
+          ${renderIdleOptLiveHtml(tc)}
+        </div>
+      </div>
+
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn-primary btn-pill btn-sm" id="cfg-save-tc-btn">Save Transcode Defaults</button>
-        <button class="btn-glass btn-pill btn-sm" id="cfg-probe-tc-btn">Re-Probe GPUs</button>
+        <button class="btn-primary btn-pill btn-sm" id="cfg-save-tc-btn">Save Transcode &amp; Optimizer</button>
+        <button class="btn-glass btn-pill btn-sm" id="cfg-probe-tc-btn">Re-Probe CPU &amp; GPUs</button>
+        <button class="btn-ghost btn-pill btn-sm" id="cfg-opt-scan-btn" ${!effSupported ? "disabled" : ""}>Scan H.264 Queue</button>
+        <button class="btn-danger btn-pill btn-sm ${opt.state === "transcoding" ? "" : "hidden"}" id="cfg-opt-stop-btn">Pause Current Job</button>
       </div>
     `;
     tcCard.querySelector("#cfg-save-tc-btn").addEventListener("click", async () => {
@@ -2202,19 +2801,64 @@
       const defaultMaxHeight = Number(tcCard.querySelector("#cfg-tc-height").value);
       const defaultBitrate = tcCard.querySelector("#cfg-tc-bitrate").value;
       const hwDecode = !!tcCard.querySelector("#cfg-tc-hwdec").checked;
-      await apiJson("/api/host/transcode/settings", {
-        method: "POST",
-        body: JSON.stringify({ preferredVendor, preferredCodec, defaultMaxHeight, defaultBitrate, hwDecode }),
-      });
-      showToast("Saved hardware transcoding defaults");
-      refreshState();
+      const idleOptimizeEnabled = !!tcCard.querySelector("#cfg-opt-enabled").checked;
+      const idleOptimizeCodec = tcCard.querySelector("#cfg-opt-codec").value;
+      const idleOptimizeAllowCpu = !!tcCard.querySelector("#cfg-opt-allow-cpu").checked;
+      try {
+        await apiJson("/api/host/transcode/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            preferredVendor,
+            preferredCodec,
+            defaultMaxHeight,
+            defaultBitrate,
+            hwDecode,
+            idleOptimizeEnabled,
+            idleOptimizeCodec,
+            idleOptimizeAllowCpu,
+          }),
+        });
+        showToast(idleOptimizeEnabled ? "Saved settings — Idle Optimizer active" : "Saved transcoding & optimizer settings");
+        refreshState();
+      } catch (err) {
+        showToast(err && err.message ? err.message : "Could not save transcode settings");
+      }
     });
     tcCard.querySelector("#cfg-probe-tc-btn").addEventListener("click", async () => {
-      showToast("Probing Intel & AMD GPU encoders...");
-      await apiJson("/api/transcode/capabilities?refresh=1");
-      refreshState();
+      showToast("Probing CPU & Intel/AMD GPU encoders...");
+      try {
+        await apiJson("/api/transcode/capabilities?refresh=1");
+        refreshState();
+      } catch (err) {
+        showToast(err && err.message ? err.message : "Probe failed");
+      }
+    });
+    tcCard.querySelector("#cfg-opt-scan-btn").addEventListener("click", async () => {
+      try {
+        const res = await apiJson("/api/host/transcode/optimize", {
+          method: "POST",
+          body: JSON.stringify({ action: "rescan" }),
+        });
+        updateIdleOptLiveDom(res);
+        showToast("Scanned library for H.264 candidates");
+      } catch (err) {
+        showToast(err && err.message ? err.message : "Scan failed");
+      }
+    });
+    tcCard.querySelector("#cfg-opt-stop-btn").addEventListener("click", async () => {
+      try {
+        const res = await apiJson("/api/host/transcode/optimize", {
+          method: "POST",
+          body: JSON.stringify({ action: "stop" }),
+        });
+        updateIdleOptLiveDom(res);
+        showToast("Paused active optimization job");
+      } catch (err) {
+        showToast(err && err.message ? err.message : "Failed to pause job");
+      }
     });
     grid.appendChild(tcCard);
+    startIdleOptPolling();
 
     // 4. Private TMDb / OMDb Metadata Provider Keys Card
     const metaKeyCard = document.createElement("div");
@@ -2273,7 +2917,7 @@
       <div class="section-header" style="margin-bottom:0">
         <h3>App Version &amp; GitHub Auto-Updater</h3>
         <div class="version-pill-row">
-          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "2.1.0")} (${escapeHtml(upd.installKind || "run")})</span>
+          <span class="version-pill">v${escapeHtml(host.version || upd.currentVersion || "2.2.0")} (${escapeHtml(upd.installKind || "run")})</span>
           ${upd.updateAvailable ? `<span class="version-pill ready">Update Ready</span>` : ""}
         </div>
       </div>
@@ -2349,6 +2993,7 @@
       await updateHostProfileRating(activeProf.id, "PG-13");
     });
     grid.appendChild(profCard);
+    grid.appendChild(renderUnifiedPeersCard());
 
     viewEl.appendChild(grid);
   }
@@ -2394,12 +3039,60 @@
     if (item.metadataProvider) {
       badges.push(`<span class="detail-badge">${escapeHtml(item.isMetadataManual ? `${item.metadataProvider} (Fixed)` : item.metadataProvider)}</span>`);
     }
+    if (item.originServerName) {
+      const originRoute = item.isFederatedPeer ? ` (${item.peerRouteType || "LAN"})` : " (Local)";
+      badges.push(`<span class="detail-badge">${escapeHtml(item.originServerName + originRoute)}</span>`);
+    }
     if (isSubtitlable(item)) {
       badges.push(item.hasSubtitles
         ? `<span class="detail-badge cc-ready">CC Ready</span>`
         : `<span class="detail-badge cc-missing">No Subtitles</span>`);
     }
     detailBadges.innerHTML = badges.join("");
+
+    if (detailHostSources) {
+      const altSources = Array.isArray(item.alternateSources) ? item.alternateSources : [];
+      if (altSources.length > 1) {
+        detailHostSources.classList.remove("hidden");
+        detailHostSources.innerHTML = `
+          <h4>Available on ${altSources.length} Hosts — Choose Playback Source</h4>
+          <div class="detail-chips">
+            ${altSources.map((s, idx) => `
+              <button type="button" class="host-source-chip ${idx === 0 ? "primary" : ""}" data-src-idx="${idx}" title="Play from ${escapeHtml(s.serverName)}">
+                <span>${escapeHtml(s.serverName)}</span>
+                <span class="host-source-meta">${escapeHtml(s.routeType || (s.isLocal ? "LOCAL" : "LAN"))}${s.codecBadge ? ` • ${escapeHtml(s.codecBadge)}` : ""}${s.fileSizeBytes ? ` • ${escapeHtml(formatSize(s.fileSizeBytes))}` : ""}</span>
+              </button>
+            `).join("")}
+          </div>
+        `;
+        detailHostSources.querySelectorAll(".host-source-chip").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            const idx = Number(chip.dataset.srcIdx || 0);
+            const src = altSources[idx];
+            if (!src) return;
+            const variantItem = {
+              ...item,
+              id: src.itemId || item.id,
+              originItemId: src.originItemId || item.originItemId || item.id,
+              originServerId: src.serverId || item.originServerId || "",
+              originServerName: src.serverName || item.originServerName || "",
+              isFederatedPeer: !src.isLocal,
+              peerRouteType: src.routeType || "LAN",
+              codecBadge: src.codecBadge || item.codecBadge,
+              fileSizeBytes: src.fileSizeBytes || item.fileSizeBytes,
+              streamUrl: src.streamUrl || item.streamUrl,
+              subtitleUrl: src.subtitleUrl || "",
+              hasSubtitles: !!src.hasSubtitles,
+            };
+            closeDetailModal();
+            playMedia(variantItem, state.detailQueue || state.items);
+          });
+        });
+      } else {
+        detailHostSources.classList.add("hidden");
+        detailHostSources.innerHTML = "";
+      }
+    }
 
     detailTitle.textContent = item.title || "Untitled";
     detailMetaLine.textContent = [
@@ -2557,6 +3250,7 @@
     if (state.view === "home") renderHomeView();
     else if (state.view === "movies") renderMoviesView();
     else if (state.view === "shows") renderShowsView();
+    else if (state.view === "dvr") renderDvrView();
     else if (state.view === "games") renderGamesView();
     else if (state.view === "music") renderMusicView();
     else if (state.view === "stats") renderWatchStatsView();
@@ -3057,6 +3751,970 @@
     }
   }
 
+  function formatDvrDateTime(ms) {
+    if (!ms || ms <= 0) return "";
+    const d = new Date(ms);
+    return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function formatDvrTimeOnly(ms) {
+    if (!ms || ms <= 0) return "";
+    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function formatBytesDetailed(bytes) {
+    const b = Number(bytes) || 0;
+    if (b <= 0) return "0 MB";
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(b / 1024))} KB`;
+  }
+
+  function openIptvImportModal() {
+    if (!iptvImportModal) return;
+    state.iptvUploadedText = "";
+    state.iptvUploadedFileName = "";
+    state.iptvUploadedXmltv = "";
+    if (iptvSrcName) iptvSrcName.value = "";
+    if (iptvM3uUrl) iptvM3uUrl.value = "";
+    if (iptvXmltvUrl) iptvXmltvUrl.value = "";
+    if (iptvRawContent) iptvRawContent.value = "";
+    if (iptvFileLabel) iptvFileLabel.textContent = "No local file selected";
+    iptvImportModal.classList.remove("hidden");
+  }
+
+  function closeIptvImportModal() {
+    if (iptvImportModal) iptvImportModal.classList.add("hidden");
+  }
+
+  function toDatetimeLocalValue(ms) {
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function openDvrScheduleModal(preChannelId = "", preTitle = "", preStartMs = null, preDurationMin = 60) {
+    if (!dvrScheduleModal) return;
+    const channels = (state.dvr && state.dvr.channels) || [];
+    if (!channels.length) {
+      showToast("Add an M3U, M3U8, XML, or HDHomeRun source first");
+      openIptvImportModal();
+      return;
+    }
+    if (dvrSchedChannel) {
+      dvrSchedChannel.innerHTML = channels
+        .map((c) => `<option value="${escapeHtml(c.id)}">${c.number ? `${escapeHtml(c.number)} · ` : ""}${escapeHtml(c.name)}</option>`)
+        .join("");
+      if (preChannelId) dvrSchedChannel.value = preChannelId;
+    }
+    const selCh = channels.find((c) => c.id === (preChannelId || (dvrSchedChannel && dvrSchedChannel.value))) || channels[0];
+    if (dvrSchedTitle) {
+      dvrSchedTitle.value = preTitle || (selCh && selCh.nowPlaying && selCh.nowPlaying.title) || `${selCh ? selCh.name : "Live TV"} Recording`;
+    }
+    const startTarget = preStartMs || (Date.now() + 5 * 60 * 1000);
+    if (dvrSchedStart) dvrSchedStart.value = toDatetimeLocalValue(startTarget);
+    if (dvrSchedDuration) dvrSchedDuration.value = String(preDurationMin || 60);
+    dvrScheduleModal.classList.remove("hidden");
+  }
+
+  function closeDvrScheduleModal() {
+    if (dvrScheduleModal) dvrScheduleModal.classList.add("hidden");
+  }
+
+  async function startInstantDvrForChannel(ch, customTitle = "") {
+    if (!ch) return;
+    try {
+      const title = customTitle || (ch.nowPlaying && ch.nowPlaying.title) || `${ch.name} Live`;
+      const subtitle = (ch.nowPlaying && ch.nowPlaying.subtitle) || "";
+      const res = await apiJson("/api/dvr/record", {
+        method: "POST",
+        body: JSON.stringify({
+          channelId: ch.id,
+          title,
+          subtitle,
+          durationMinutes: 60,
+        }),
+      });
+      showToast(`Recording started: ${(res.recording && res.recording.title) || ch.name}`);
+      await loadDvrState(state.view === "dvr");
+    } catch (err) {
+      showToast(err.message || "Failed to start DVR recording");
+    }
+  }
+
+  async function stopDvrById(recordingId) {
+    try {
+      await apiJson("/api/dvr/stop", { method: "POST", body: JSON.stringify({ recordingId }) });
+      showToast("Stopping & finalizing DVR recording...");
+      setTimeout(() => loadDvrState(state.view === "dvr"), 700);
+    } catch (err) {
+      showToast(err.message || "Could not stop recording");
+    }
+  }
+
+  async function discoverHdHomeRunNow(manualHost = "") {
+    try {
+      showToast("Scanning LAN for HDHomeRun tuners...");
+      const res = await apiJson("/api/dvr/iptv/discover", {
+        method: "POST",
+        body: JSON.stringify({ manualHost }),
+      });
+      state.hdhrDevices = res.devices || [];
+      if (state.hdhrDevices.length === 0) {
+        showToast("No HDHomeRun devices found on LAN");
+      } else {
+        showToast(`Found ${state.hdhrDevices.length} HDHomeRun tuner(s)`);
+        state.dvrTab = "sources";
+      }
+      if (state.view === "dvr") renderDvrView();
+    } catch (err) {
+      showToast(err.message || "HDHomeRun discovery failed");
+    }
+  }
+
+  async function detectUsbCoaxTunersNow(silent = false) {
+    try {
+      if (!silent) showToast("Scanning USB & capture buses for coax antenna tuners...");
+      const res = await apiJson("/api/dvr/usb-tuner/detect", { method: "POST", body: "{}" });
+      const prevPl = (state.usbCoax && state.usbCoax.playlists) || [];
+      const merged = { ...(state.usbCoax || {}), ...(res || {}) };
+      if (!merged.playlists || !merged.playlists.length) merged.playlists = prevPl;
+      state.usbCoax = merged;
+      const devs = (merged && (merged.tuners || merged.devices)) || [];
+      if (devs.length && !devs.some((d) => d.id === state.usbCoaxForm.deviceId)) {
+        state.usbCoaxForm.deviceId = devs[0].id || "";
+        const defStd = devs[0].defaultStandard || (Array.isArray(devs[0].supportedStandards) && devs[0].supportedStandards[0]) || "";
+        if (defStd) state.usbCoaxForm.standard = defStd;
+      }
+      if (!silent) {
+        showToast(devs.length ? `Detected ${devs.length} USB coax/capture device(s)` : "No USB coax hardware detected yet");
+      }
+      if (state.view === "dvr") renderDvrView();
+    } catch (err) {
+      if (!silent) showToast(err.message || "USB coax detection failed");
+    }
+  }
+
+  async function scanUsbCoaxToM3uNow() {
+    if (state.usbCoaxScanning) return;
+    state.usbCoaxScanning = true;
+    if (state.view === "dvr") renderDvrView();
+    try {
+      const f = state.usbCoaxForm || {};
+      const res = await apiJson("/api/dvr/usb-tuner/scan", {
+        method: "POST",
+        body: JSON.stringify({
+          deviceId: f.deviceId || "",
+          standard: f.standard || "ATSC",
+          country: (f.country || "US").trim() || "US",
+          freqMhz: (f.freqMhz || "").trim(),
+          channelName: (f.channelName || "").trim(),
+          fileName: (f.fileName || "usb_coax_antenna.m3u").trim() || "usb_coax_antenna.m3u",
+          autoImport: f.autoImport !== false,
+        }),
+      });
+      if (res && res.usbTuner) state.usbCoax = res.usbTuner;
+      if (res && res.playlist && res.playlist.id) {
+        state.usbCoaxPreviewId = res.playlist.id;
+        state.usbCoaxPreviewText = res.m3uContent || res.m3uText || "";
+      }
+      if (res && res.ok) {
+        const chCount = (res.playlist && res.playlist.channelCount) || res.channelCount || 0;
+        showToast(`Created .m3u (${chCount} channel${chCount === 1 ? "" : "s"})${res.importedSource || res.imported ? " & added to Live TV" : ""}`);
+      } else {
+        showToast((res && (res.error || res.message)) || "Scan completed with no playable lock");
+      }
+      await loadDvrState(state.view === "dvr");
+    } catch (err) {
+      showToast(err.message || "USB coax scan failed");
+    } finally {
+      state.usbCoaxScanning = false;
+      if (state.view === "dvr") renderDvrView();
+    }
+  }
+
+  async function convertScanFileToM3uNow() {
+    const raw = (state.usbCoaxScanFileText || "").trim();
+    if (!raw) {
+      showToast("Upload or paste a channels.conf / dvbv5 / scan output first");
+      return;
+    }
+    state.usbCoaxScanning = true;
+    if (state.view === "dvr") renderDvrView();
+    try {
+      const f = state.usbCoaxForm || {};
+      const res = await apiJson("/api/dvr/usb-tuner/convert", {
+        method: "POST",
+        body: JSON.stringify({
+          deviceId: f.deviceId || "",
+          standard: f.standard || "ATSC",
+          fileName: (f.fileName || "usb_coax_antenna.m3u").trim() || "usb_coax_antenna.m3u",
+          scanOutput: raw,
+          autoImport: f.autoImport !== false,
+        }),
+      });
+      if (res && res.usbTuner) state.usbCoax = res.usbTuner;
+      if (res && res.playlist && res.playlist.id) {
+        state.usbCoaxPreviewId = res.playlist.id;
+        state.usbCoaxPreviewText = res.m3uContent || res.m3uText || "";
+      }
+      showToast(res && res.ok
+        ? `Converted scan to .m3u (${(res.playlist && res.playlist.channelCount) || res.channelCount || 0} channels)`
+        : ((res && (res.error || res.message)) || "Could not parse scan output"));
+      await loadDvrState(state.view === "dvr");
+    } catch (err) {
+      showToast(err.message || "Conversion to .m3u failed");
+    } finally {
+      state.usbCoaxScanning = false;
+      if (state.view === "dvr") renderDvrView();
+    }
+  }
+
+  async function previewUsbCoaxM3u(playlistId) {
+    try {
+      const res = await fetch(`/api/dvr/usb-tuner/playlist.m3u?id=${encodeURIComponent(playlistId || "")}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      state.usbCoaxPreviewId = playlistId;
+      state.usbCoaxPreviewText = await res.text();
+      if (state.view === "dvr") renderDvrView();
+    } catch (err) {
+      showToast(err.message || "Could not load .m3u preview");
+    }
+  }
+
+  function renderDvrView() {
+    const dvr = state.dvr || {
+      sources: [],
+      channels: [],
+      recordings: [],
+      storage: {},
+      activeRecordingCount: 0,
+      scheduledCount: 0,
+      ffmpegAvailable: true,
+    };
+    const channels = dvr.channels || [];
+    const recs = dvr.recordings || [];
+    const sources = dvr.sources || [];
+    const storage = dvr.storage || {};
+    const activeCount = dvr.activeRecordingCount || 0;
+    const schedCount = dvr.scheduledCount || 0;
+    const compCount = storage.completedCount || recs.filter((r) => r.status === "COMPLETED").length;
+
+    const q = (state.search || "").trim().toLowerCase();
+    const filteredChannels = channels.filter((ch) => {
+      if (state.dvrGroupFilter === "FAV" && !ch.isFavorite) return false;
+      if (state.dvrGroupFilter !== "ALL" && state.dvrGroupFilter !== "FAV" && ch.groupTitle !== state.dvrGroupFilter) return false;
+      if (!q) return true;
+      const hay = `${ch.name} ${ch.number || ""} ${ch.groupTitle || ""} ${ch.sourceName || ""} ${(ch.nowPlaying && ch.nowPlaying.title) || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    const filteredRecs = recs.filter((r) => {
+      if (!q) return true;
+      return `${r.title} ${r.channelName} ${r.status}`.toLowerCase().includes(q);
+    });
+
+    const quotaGb = Number(storage.maxStorageGb || 0);
+    const quotaText = quotaGb > 0 ? `${quotaGb} GB cap` : "Unlimited cap";
+    const dvrUsedText = formatBytesDetailed(storage.dvrUsedBytes || 0);
+    const diskFreeText = formatBytesDetailed(storage.diskFreeBytes || 0);
+
+    viewEl.innerHTML = `
+      <div class="section-header" style="flex-wrap:wrap;gap:10px">
+        <div>
+          <h2 class="section-title">Live TV, IPTV &amp; DVR</h2>
+          <div style="font-size:12.5px;color:var(--text-sec);margin-top:2px">
+            Stream &amp; record M3U, M3U8, XMLTV &amp; HDHomeRun broadcasts with scheduled timers and local disk quotas
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn-primary btn-pill btn-sm" id="dvr-add-iptv-btn">+ Add M3U / M3U8 / XML</button>
+          <button class="btn-glass btn-pill btn-sm" id="dvr-usb-coax-btn">USB Coax &rarr; .M3U</button>
+          <button class="btn-glass btn-pill btn-sm" id="dvr-find-hdhr-btn">Find HDHomeRun</button>
+          <button class="btn-glass btn-pill btn-sm" id="dvr-open-sched-btn">+ Schedule DVR</button>
+        </div>
+      </div>
+
+      <div class="dvr-hero-strip">
+        <div class="dvr-metric-card">
+          <span class="dvr-metric-label">Live Channels</span>
+          <span class="dvr-metric-value">${channels.length}</span>
+          <span class="dvr-metric-sub">${sources.length} source(s) configured</span>
+        </div>
+        <div class="dvr-metric-card">
+          <span class="dvr-metric-label">Active &amp; Scheduled</span>
+          <span class="dvr-metric-value" style="color:${activeCount > 0 ? "#ff6b81" : "#fff"}">${activeCount > 0 ? `<span class="sidebar-dvr-dot" style="margin-right:8px;vertical-align:middle"></span>` : ""}${activeCount} REC · ${schedCount} Queued</span>
+          <span class="dvr-metric-sub">${dvr.ffmpegAvailable ? "FFmpeg stream-copy ready" : "Python HLS/TS fallback active"}</span>
+        </div>
+        <div class="dvr-metric-card">
+          <span class="dvr-metric-label">Saved DVR Library</span>
+          <span class="dvr-metric-value" style="color:var(--accent-2)">${compCount}</span>
+          <span class="dvr-metric-sub">${storage.dvrFileCount || 0} local recording file(s)</span>
+        </div>
+        <div class="dvr-metric-card">
+          <span class="dvr-metric-label">Local DVR Storage</span>
+          <span class="dvr-metric-value">${escapeHtml(dvrUsedText)}</span>
+          <span class="dvr-metric-sub">${escapeHtml(diskFreeText)} disk free · ${escapeHtml(quotaText)}</span>
+        </div>
+      </div>
+
+      <div class="pill-tabs" style="margin-bottom:16px">
+        <button class="pill-tab ${state.dvrTab === "channels" ? "active" : ""}" data-dvr-tab="channels">Live Channels &amp; EPG (${channels.length})</button>
+        <button class="pill-tab ${state.dvrTab === "recordings" ? "active" : ""}" data-dvr-tab="recordings">DVR &amp; Scheduled (${recs.length})</button>
+        <button class="pill-tab ${state.dvrTab === "storage" ? "active" : ""}" data-dvr-tab="storage">Local Storage Management</button>
+        <button class="pill-tab ${state.dvrTab === "sources" ? "active" : ""}" data-dvr-tab="sources">Sources &amp; Tuners (${sources.length})</button>
+      </div>
+      <div id="dvr-tab-body"></div>
+    `;
+
+    viewEl.querySelector("#dvr-add-iptv-btn").addEventListener("click", openIptvImportModal);
+    viewEl.querySelector("#dvr-usb-coax-btn").addEventListener("click", () => {
+      state.dvrTab = "sources";
+      renderDvrView();
+      detectUsbCoaxTunersNow(true);
+      setTimeout(() => {
+        const card = document.getElementById("usb-coax-card");
+        if (card && typeof card.scrollIntoView === "function") {
+          card.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 60);
+    });
+    viewEl.querySelector("#dvr-find-hdhr-btn").addEventListener("click", () => discoverHdHomeRunNow(""));
+    viewEl.querySelector("#dvr-open-sched-btn").addEventListener("click", () => openDvrScheduleModal());
+    viewEl.querySelectorAll("[data-dvr-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.dvrTab = btn.dataset.dvrTab;
+        renderDvrView();
+      });
+    });
+
+    const bodyEl = viewEl.querySelector("#dvr-tab-body");
+    if (state.dvrTab === "channels") {
+      const groups = ["ALL", "FAV", ...Array.from(new Set(channels.map((c) => c.groupTitle).filter(Boolean)))];
+      const filterRow = document.createElement("div");
+      filterRow.className = "filter-pills";
+      filterRow.style.marginBottom = "14px";
+      groups.forEach((g) => {
+        const b = document.createElement("button");
+        b.className = `filter-pill ${state.dvrGroupFilter === g ? "active" : ""}`;
+        b.textContent = g === "ALL" ? "All Channels" : g === "FAV" ? "Favorites" : g;
+        b.addEventListener("click", () => {
+          state.dvrGroupFilter = g;
+          renderDvrView();
+        });
+        filterRow.appendChild(b);
+      });
+      bodyEl.appendChild(filterRow);
+
+      if (filteredChannels.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-card";
+        empty.innerHTML = channels.length === 0
+          ? `No IPTV or M3U8 channels loaded yet. Click <strong>+ Add M3U / M3U8 / XML</strong> or <strong>Find HDHomeRun</strong> above to start watching and recording live TV.`
+          : `No channels match your current filter.`;
+        bodyEl.appendChild(empty);
+        return;
+      }
+
+      const list = document.createElement("div");
+      list.className = "dvr-channel-list";
+      filteredChannels.forEach((ch) => {
+        const row = document.createElement("div");
+        row.className = "dvr-channel-row";
+        const nowP = ch.nowPlaying;
+        const upP = ch.upcomingPrograms || [];
+        const initials = (ch.name || "TV").trim().slice(0, 3).toUpperCase();
+        row.innerHTML = `
+          <div class="dvr-ch-left">
+            <div class="dvr-ch-logo">
+              ${ch.logoUrl ? `<img src="${escapeHtml(ch.logoUrl)}" alt="" loading="lazy" />` : escapeHtml(initials)}
+            </div>
+            <div class="dvr-ch-meta">
+              <div class="dvr-ch-title-row">
+                ${ch.number ? `<span class="dvr-ch-num">${escapeHtml(ch.number)}</span>` : ""}
+                <span class="dvr-ch-name">${escapeHtml(ch.name)}</span>
+                <span class="badge-pill">${escapeHtml(ch.groupTitle || "Live TV")}</span>
+                ${ch.isRecording ? `<span class="dvr-status-pill recording"><span class="sidebar-dvr-dot"></span>RECORDING</span>` : ""}
+              </div>
+              <div class="dvr-ch-epg">
+                ${nowP
+                  ? `<strong style="color:var(--accent-2)">NOW:</strong> ${escapeHtml(nowP.title)} (${formatDvrTimeOnly(nowP.startMs)} – ${formatDvrTimeOnly(nowP.endMs)})`
+                  : `${escapeHtml(ch.sourceName || "IPTV")} · Ready for live stream &amp; DVR`}
+              </div>
+              ${upP.length ? `
+              <div class="dvr-ch-upcoming">
+                ${upP.slice(0, 3).map((p, idx) => `<button class="dvr-epg-chip" data-up-idx="${idx}" title="Click to schedule DVR for this broadcast">${formatDvrTimeOnly(p.startMs)} ${escapeHtml(p.title)}</button>`).join("")}
+              </div>` : ""}
+            </div>
+          </div>
+          <div class="dvr-ch-actions">
+            <button class="btn-primary btn-pill btn-sm ch-watch-btn">&#9654; Watch</button>
+            ${ch.isRecording
+              ? `<button class="btn-danger btn-pill btn-sm ch-stop-rec-btn">&#9632; Stop REC</button>`
+              : `<button class="btn-glass btn-pill btn-sm ch-rec-btn" style="color:#ff6b81;border-color:rgba(255,71,87,0.4)">&#9679; Record</button>`}
+            <button class="btn-ghost btn-pill btn-sm ch-sched-btn">Schedule</button>
+            <button class="btn-ghost btn-pill btn-sm ch-fav-btn">${ch.isFavorite ? "&#9829;" : "&#9734;"}</button>
+          </div>
+        `;
+        row.querySelector(".ch-watch-btn").addEventListener("click", () => playLiveChannel(ch));
+        if (ch.isRecording) {
+          row.querySelector(".ch-stop-rec-btn").addEventListener("click", () => stopDvrById(ch.activeRecordingId));
+        } else {
+          row.querySelector(".ch-rec-btn").addEventListener("click", () => startInstantDvrForChannel(ch));
+        }
+        row.querySelector(".ch-sched-btn").addEventListener("click", () => openDvrScheduleModal(ch.id));
+        row.querySelector(".ch-fav-btn").addEventListener("click", async () => {
+          await apiJson("/api/dvr/iptv/channel/favorite", {
+            method: "POST",
+            body: JSON.stringify({ channelId: ch.id }),
+          });
+          await loadDvrState(true);
+        });
+        row.querySelectorAll("[data-up-idx]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            const p = upP[Number(chip.dataset.upIdx)];
+            if (!p) return;
+            const durMin = Math.max(15, Math.round((p.endMs - p.startMs) / 60000));
+            openDvrScheduleModal(ch.id, p.title, p.startMs, durMin);
+          });
+        });
+        list.appendChild(row);
+      });
+      bodyEl.appendChild(list);
+      return;
+    }
+
+    if (state.dvrTab === "recordings") {
+      if (filteredRecs.length === 0) {
+        bodyEl.innerHTML = `<div class="empty-card">No DVR recordings or scheduled timers yet. Start a recording from <strong>Live Channels &amp; EPG</strong> or click <strong>+ Schedule DVR</strong>.</div>`;
+        return;
+      }
+      const list = document.createElement("div");
+      list.className = "dvr-channel-list";
+      filteredRecs.forEach((rec) => {
+        const st = String(rec.status || "").toUpperCase();
+        const stCls = st.toLowerCase();
+        const row = document.createElement("div");
+        row.className = "dvr-channel-row";
+        const timeRange = st === "SCHEDULED"
+          ? `Starts ${formatDvrDateTime(rec.scheduledStartMs)} → ${formatDvrTimeOnly(rec.scheduledEndMs)}`
+          : st === "RECORDING"
+            ? `Recording since ${formatDvrTimeOnly(rec.actualStartMs || rec.scheduledStartMs)} · Ends ${formatDvrTimeOnly(rec.scheduledEndMs)}`
+            : `Recorded ${formatDvrDateTime(rec.actualStartMs || rec.createdAt)}`;
+        row.innerHTML = `
+          <div class="dvr-ch-left">
+            <div class="dvr-ch-meta">
+              <div class="dvr-ch-title-row">
+                <span class="dvr-status-pill ${escapeHtml(stCls)}">${st === "RECORDING" ? '<span class="sidebar-dvr-dot"></span>' : ""}${escapeHtml(st)}</span>
+                <span class="dvr-ch-name">${escapeHtml(rec.title)}</span>
+                <span class="badge-pill">${escapeHtml(rec.channelName || "Channel")}</span>
+                ${rec.fileSizeBytes > 0 ? `<span class="badge-pill">${escapeHtml(formatBytesDetailed(rec.fileSizeBytes))}</span>` : ""}
+              </div>
+              <div class="dvr-ch-epg">
+                ${escapeHtml(timeRange)}${rec.errorMessage ? ` · <span style="color:var(--gold)">${escapeHtml(rec.errorMessage)}</span>` : ""}
+              </div>
+              ${rec.filePath ? `<div style="font-size:11px;color:var(--text-muted);font-family:monospace">${escapeHtml(rec.filePath)}</div>` : ""}
+            </div>
+          </div>
+          <div class="dvr-ch-actions">
+            ${st === "RECORDING" ? `<button class="btn-danger btn-pill btn-sm rec-stop-btn">&#9632; Stop &amp; Save</button>` : ""}
+            ${st === "SCHEDULED" ? `<button class="btn-ghost btn-pill btn-sm rec-cancel-btn">Cancel Timer</button>` : ""}
+            ${(st === "COMPLETED" && rec.filePath) ? `<button class="btn-primary btn-pill btn-sm rec-play-btn">&#9654; Watch</button>` : ""}
+            ${st !== "RECORDING" ? `<button class="btn-danger btn-pill btn-sm rec-del-btn">Delete</button>` : ""}
+          </div>
+        `;
+        const stopBtn = row.querySelector(".rec-stop-btn");
+        if (stopBtn) stopBtn.addEventListener("click", () => stopDvrById(rec.id));
+        const cancelBtn = row.querySelector(".rec-cancel-btn");
+        if (cancelBtn) {
+          cancelBtn.addEventListener("click", async () => {
+            await apiJson("/api/dvr/cancel", { method: "POST", body: JSON.stringify({ recordingId: rec.id }) });
+            showToast("Cancelled scheduled DVR timer");
+            await loadDvrState(true);
+          });
+        }
+        const playBtn = row.querySelector(".rec-play-btn");
+        if (playBtn) playBtn.addEventListener("click", () => playDvrRecording(rec));
+        const delBtn = row.querySelector(".rec-del-btn");
+        if (delBtn) {
+          delBtn.addEventListener("click", async () => {
+            const res = await apiJson("/api/dvr/delete", { method: "POST", body: JSON.stringify({ recordingId: rec.id }) });
+            showToast(res.freedBytes > 0 ? `Deleted file (${formatBytesDetailed(res.freedBytes)} freed)` : "Removed DVR entry");
+            await loadDvrState(true);
+            refreshState();
+          });
+        }
+        list.appendChild(row);
+      });
+      bodyEl.appendChild(list);
+      return;
+    }
+
+    if (state.dvrTab === "storage") {
+      const diskTotal = Number(storage.diskTotalBytes || 0);
+      const dvrUsed = Number(storage.dvrUsedBytes || 0);
+      const diskOtherUsed = Math.max(0, Number(storage.diskUsedBytes || 0) - dvrUsed);
+      const maxCapBytes = Number(storage.maxStorageBytes || 0);
+      const dvrPct = maxCapBytes > 0
+        ? Math.min(100, (dvrUsed / maxCapBytes) * 100)
+        : (diskTotal > 0 ? Math.min(100, (dvrUsed / diskTotal) * 100) : 0);
+      const otherPct = maxCapBytes > 0 ? 0 : (diskTotal > 0 ? Math.min(100 - dvrPct, (diskOtherUsed / diskTotal) * 100) : 0);
+
+      const panel = document.createElement("div");
+      panel.className = "panel-grid";
+      panel.innerHTML = `
+        <div class="dvr-storage-bar-wrap" style="grid-column:1 / -1">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div>
+              <h3 style="margin:0">Local Disk &amp; Quota Usage</h3>
+              <div style="font-size:12px;color:var(--text-sec);margin-top:3px">
+                DVR Recordings: <strong>${escapeHtml(formatBytesDetailed(dvrUsed))}</strong> (${storage.dvrFileCount || 0} files) ·
+                Disk Free: <strong style="color:var(--accent-2)">${escapeHtml(formatBytesDetailed(storage.diskFreeBytes || 0))}</strong> of ${escapeHtml(formatBytesDetailed(diskTotal))}
+                ${maxCapBytes > 0 ? ` · Quota: <strong>${escapeHtml(String(quotaGb))} GB (${storage.usagePctOfQuota || 0}%)</strong>` : " · Unlimited Quota"}
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn-glass btn-pill btn-sm" id="dvr-prune-one-btn">Prune Oldest</button>
+              <button class="btn-ghost btn-pill btn-sm" id="dvr-clean-orphans-btn">Clean Orphan Files (${storage.orphanFileCount || 0})</button>
+            </div>
+          </div>
+          <div class="dvr-storage-track">
+            <div class="dvr-storage-fill-dvr" style="width:${dvrPct.toFixed(2)}%"></div>
+            ${otherPct > 0 ? `<div class="dvr-storage-fill-other" style="width:${otherPct.toFixed(2)}%"></div>` : ""}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <h3>DVR Folder &amp; Storage Policy</h3>
+          <div class="field-group">
+            <label>Local Recordings Directory</label>
+            <div style="display:flex;gap:8px">
+              <input type="text" id="dvr-cfg-dir" value="${escapeHtml(storage.dvrDir || "")}" style="flex:1" />
+              <button class="btn-glass btn-pill btn-sm" id="dvr-browse-dir-btn" type="button">Browse</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label>Maximum Local DVR Storage Quota</label>
+            <select id="dvr-cfg-cap">
+              <option value="0" ${quotaGb === 0 ? "selected" : ""}>Unlimited</option>
+              <option value="10" ${quotaGb === 10 ? "selected" : ""}>10 GB</option>
+              <option value="25" ${quotaGb === 25 ? "selected" : ""}>25 GB</option>
+              <option value="50" ${quotaGb === 50 ? "selected" : ""}>50 GB</option>
+              <option value="100" ${quotaGb === 100 ? "selected" : ""}>100 GB</option>
+              <option value="250" ${quotaGb === 250 ? "selected" : ""}>250 GB</option>
+              <option value="500" ${quotaGb === 500 ? "selected" : ""}>500 GB</option>
+            </select>
+          </div>
+          <div class="switch-row">
+            <label for="dvr-cfg-autoprune">Auto-prune oldest completed recordings when cap or low disk (&lt;512 MB) reached</label>
+            <input type="checkbox" id="dvr-cfg-autoprune" ${storage.autoPrune !== false ? "checked" : ""} />
+          </div>
+          <div class="switch-row">
+            <label for="dvr-cfg-autoindex">Auto-index completed DVR recordings into host Media Library</label>
+            <input type="checkbox" id="dvr-cfg-autoindex" ${storage.autoIndex !== false ? "checked" : ""} />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+            <button class="btn-primary btn-pill btn-sm" id="dvr-save-storage-btn">Save Storage Settings</button>
+            <button class="btn-ghost btn-pill btn-sm" id="dvr-add-folder-lib-btn">Add DVR Folder to Library</button>
+          </div>
+        </div>
+      `;
+
+      panel.querySelector("#dvr-browse-dir-btn").addEventListener("click", () => {
+        state.folderPickerMode = "dvr";
+        const modalTitle = document.getElementById("folder-modal-title");
+        if (modalTitle) modalTitle.textContent = "Select Local DVR Storage Folder";
+        state.browseCurrentPath = panel.querySelector("#dvr-cfg-dir").value.trim() || state.browseCurrentPath;
+        openFolderModal();
+      });
+      panel.querySelector("#dvr-save-storage-btn").addEventListener("click", async () => {
+        try {
+          await apiJson("/api/dvr/storage", {
+            method: "POST",
+            body: JSON.stringify({
+              action: "save",
+              dvrDir: panel.querySelector("#dvr-cfg-dir").value.trim(),
+              maxStorageGb: Number(panel.querySelector("#dvr-cfg-cap").value || 0),
+              autoPrune: !!panel.querySelector("#dvr-cfg-autoprune").checked,
+              autoIndex: !!panel.querySelector("#dvr-cfg-autoindex").checked,
+            }),
+          });
+          showToast("Saved DVR local storage settings");
+          await loadDvrState(true);
+        } catch (err) {
+          showToast(err.message || "Could not update DVR storage");
+        }
+      });
+      panel.querySelector("#dvr-add-folder-lib-btn").addEventListener("click", async () => {
+        try {
+          const res = await apiJson("/api/dvr/storage", {
+            method: "POST",
+            body: JSON.stringify({ action: "addToLibrary" }),
+          });
+          showToast(res.message || "Added DVR directory to Media Library");
+          refreshState();
+        } catch (err) {
+          showToast(err.message || "Could not add DVR folder");
+        }
+      });
+      panel.querySelector("#dvr-prune-one-btn").addEventListener("click", async () => {
+        const res = await apiJson("/api/dvr/storage", {
+          method: "POST",
+          body: JSON.stringify({ action: "prune", count: 1 }),
+        });
+        showToast(res.prunedCount > 0 ? `Pruned ${res.prunedCount} recording (${formatBytesDetailed(res.freedBytes)} freed)` : "No completed recordings to prune");
+        await loadDvrState(true);
+      });
+      panel.querySelector("#dvr-clean-orphans-btn").addEventListener("click", async () => {
+        const res = await apiJson("/api/dvr/storage", {
+          method: "POST",
+          body: JSON.stringify({ action: "cleanup" }),
+        });
+        showToast(`Cleaned ${res.removedCount || 0} orphan file(s) (${formatBytesDetailed(res.freedBytes || 0)} freed)`);
+        await loadDvrState(true);
+      });
+      bodyEl.appendChild(panel);
+      return;
+    }
+
+    // Sources & HDHomeRun Tab
+    const srcGrid = document.createElement("div");
+    srcGrid.className = "panel-grid";
+
+    const sourcesCard = document.createElement("div");
+    sourcesCard.className = "panel-card";
+    sourcesCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>Configured IPTV / M3U8 / XML Sources</h3>
+        <button class="btn-primary btn-pill btn-sm" id="src-add-btn">+ Add Playlist</button>
+      </div>
+      <div class="track-list" style="margin-top:8px">
+        ${sources.length === 0 ? `<div class="empty-card">No IPTV playlists or tuners imported yet.</div>` : sources.map((s) => `
+          <div class="folder-item" style="justify-content:space-between;gap:10px">
+            <div style="min-width:0">
+              <div style="font-weight:700;color:#fff">${escapeHtml(s.name)} <span class="badge-pill">${escapeHtml(s.kind)}</span></div>
+              <div style="font-size:11.5px;color:var(--text-sec)">${s.channelCount || 0} channels${s.epgChannelsCount ? ` · ${s.epgChannelsCount} EPG guides` : ""}${s.url ? ` · ${escapeHtml(s.url)}` : ""}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              ${(s.url && s.kind !== "HDHOMERUN") ? `<button class="btn-ghost btn-pill btn-sm src-refresh-btn" data-src-id="${escapeHtml(s.id)}">Refresh</button>` : ""}
+              <button class="btn-danger btn-pill btn-sm src-del-btn" data-src-id="${escapeHtml(s.id)}">Remove</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+    sourcesCard.querySelector("#src-add-btn").addEventListener("click", openIptvImportModal);
+    sourcesCard.querySelectorAll(".src-refresh-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const s = sources.find((x) => x.id === b.dataset.srcId);
+        if (!s) return;
+        try {
+          await apiJson("/api/dvr/iptv/import", {
+            method: "POST",
+            body: JSON.stringify({ name: s.name, m3uUrl: s.url, xmltvUrl: s.xmltvUrl || "" }),
+          });
+          showToast(`Refreshed ${s.name}`);
+          await loadDvrState(true);
+        } catch (err) {
+          showToast(err.message || "Refresh failed");
+        }
+      });
+    });
+    sourcesCard.querySelectorAll(".src-del-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await apiJson("/api/dvr/iptv/source/delete", {
+          method: "POST",
+          body: JSON.stringify({ sourceId: b.dataset.srcId }),
+        });
+        showToast("Removed IPTV source");
+        await loadDvrState(true);
+      });
+    });
+    srcGrid.appendChild(sourcesCard);
+
+    const hdhrCard = document.createElement("div");
+    hdhrCard.className = "panel-card";
+    hdhrCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:0">
+        <h3>HDHomeRun Auto-Discovery</h3>
+        <button class="btn-glass btn-pill btn-sm" id="hdhr-scan-btn">Scan LAN</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input type="text" id="hdhr-manual-ip" placeholder="Optional HDHomeRun IP (e.g. 192.168.1.50)" style="flex:1" />
+        <button class="btn-ghost btn-pill btn-sm" id="hdhr-probe-btn">Probe IP</button>
+      </div>
+      <div class="track-list" style="margin-top:8px">
+        ${(state.hdhrDevices || []).length === 0
+          ? `<div class="empty-card">Click <strong>Scan LAN</strong> or enter an HDHomeRun IP to auto-discover network TV tuners.</div>`
+          : state.hdhrDevices.map((dev, i) => `
+            <div class="folder-item" style="justify-content:space-between;gap:10px">
+              <div>
+                <div style="font-weight:700;color:#fff">${escapeHtml(dev.friendlyName)} (${escapeHtml(dev.modelNumber)})</div>
+                <div style="font-size:11.5px;color:var(--text-sec)">${dev.tunerCount} tuners · ${dev.channelCount} channels · ${escapeHtml(dev.baseUrl)}</div>
+              </div>
+              <button class="btn-primary btn-pill btn-sm hdhr-add-btn" data-dev-idx="${i}">Add Tuner</button>
+            </div>
+          `).join("")}
+      </div>
+    `;
+    hdhrCard.querySelector("#hdhr-scan-btn").addEventListener("click", () => discoverHdHomeRunNow(""));
+    hdhrCard.querySelector("#hdhr-probe-btn").addEventListener("click", () => {
+      const ip = hdhrCard.querySelector("#hdhr-manual-ip").value.trim();
+      discoverHdHomeRunNow(ip);
+    });
+    hdhrCard.querySelectorAll(".hdhr-add-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const dev = state.hdhrDevices[Number(b.dataset.devIdx)];
+        if (!dev) return;
+        try {
+          const res = await apiJson("/api/dvr/iptv/hdhr/add", {
+            method: "POST",
+            body: JSON.stringify({ device: dev }),
+          });
+          showToast(`Imported ${res.channelCount || 0} channels from ${dev.friendlyName}`);
+          await loadDvrState(true);
+        } catch (err) {
+          showToast(err.message || "Failed to add HDHomeRun tuner");
+        }
+      });
+    });
+    srcGrid.appendChild(hdhrCard);
+
+    // USB Coaxial Antenna -> .M3U Card (spans full width)
+    const usbData = state.usbCoax || (dvr && dvr.usbTuner) || {};
+    const usbDevices = usbData.tuners || usbData.devices || [];
+    const usbPlaylists = usbData.playlists || [];
+    const usbTools = usbData.tools || {};
+    const uf = state.usbCoaxForm || {};
+    const selectedUsbDev = usbDevices.find((d) => d.id === uf.deviceId) || usbDevices[0] || null;
+    const isAnalogOrFm = uf.standard === "ANALOG_RF" || uf.standard === "FM_RADIO";
+
+    const usbCard = document.createElement("div");
+    usbCard.className = "panel-card usb-coax-card";
+    usbCard.id = "usb-coax-card";
+    usbCard.style.gridColumn = "1 / -1";
+    usbCard.innerHTML = `
+      <div class="section-header" style="margin-bottom:4px;flex-wrap:wrap;gap:10px">
+        <div>
+          <h3 style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>USB Coaxial Antenna &rarr; .M3U Generator</span>
+            <span class="badge-pill" style="background:rgba(16,245,158,0.14);color:var(--accent-2);border-color:rgba(16,245,158,0.4)">Linux &amp; Windows</span>
+          </h3>
+          <div style="font-size:12px;color:var(--text-sec);margin-top:3px">
+            Turn antenna RF static, ATSC/DVB/ClearQAM USB tuners, or composite coax capture sticks into a portable <code>.m3u</code> playlist for both Linux and Windows hosts.
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn-glass btn-pill btn-sm" id="usb-coax-detect-btn">Detect USB Tuners</button>
+          <button class="btn-ghost btn-pill btn-sm" id="usb-coax-toggle-convert-btn">${state.usbCoaxShowConvert ? "Hide File Converter" : "Convert channels.conf / Scan"}</button>
+        </div>
+      </div>
+
+      <div class="usb-coax-tools-bar">
+        <span class="badge-pill">Platform: ${escapeHtml(usbTools.platform || (state.host && state.host.platform) || "Host")}</span>
+        <span class="badge-pill">${usbTools.ffmpeg ? "FFmpeg Ready" : "FFmpeg Missing"}</span>
+        <span class="badge-pill">${usbTools.w_scan2 || usbTools.w_scan ? "w_scan RF Lock Ready" : (usbTools.dvbv5Scan || usbTools.dvbv5_scan) ? "dvbv5-scan Ready" : (usbTools.platform === "win32" || usbTools.platform === "Windows" ? "DirectShow / BDA" : "V4L2 / Static Capture")}</span>
+        <span class="badge-pill">${usbDevices.length} tuner(s) detected</span>
+      </div>
+
+      ${usbDevices.length === 0 ? `
+        <div class="empty-card" style="padding:18px;margin-top:10px">
+          Plug in a USB TV tuner / coax capture stick and click <strong>Detect USB Tuners</strong>, or convert an existing <code>channels.conf</code> / scan file into a portable <code>.m3u</code> below.
+        </div>
+      ` : `
+        <div class="usb-coax-device-grid" style="margin-top:10px">
+          ${usbDevices.map((dev) => `
+            <button type="button" class="usb-coax-dev-chip ${selectedUsbDev && selectedUsbDev.id === dev.id ? "active" : ""}" data-usb-dev-id="${escapeHtml(dev.id)}">
+              <div style="font-weight:700;color:#fff">${escapeHtml(dev.name || dev.id)}</div>
+              <div style="font-size:11px;color:var(--text-sec)">${escapeHtml(dev.kind || "USB")} · ${escapeHtml(dev.detail || dev.driver || dev.deviceNode || "")}</div>
+            </button>
+          `).join("")}
+        </div>
+      `}
+
+      <div class="usb-coax-form-grid" style="margin-top:12px">
+        <div class="field-group">
+          <label>Signal / Tuner Standard</label>
+          <select id="usb-coax-standard">
+            <option value="ATSC" ${uf.standard === "ATSC" ? "selected" : ""}>ATSC (US/CA Over-the-Air Antenna)</option>
+            <option value="QAM" ${uf.standard === "QAM" ? "selected" : ""}>ClearQAM (Coaxial Cable)</option>
+            <option value="DVBT" ${uf.standard === "DVBT" ? "selected" : ""}>DVB-T / T2 (Antenna)</option>
+            <option value="DVBC" ${uf.standard === "DVBC" ? "selected" : ""}>DVB-C (Cable)</option>
+            <option value="ISDBT" ${uf.standard === "ISDBT" ? "selected" : ""}>ISDB-T</option>
+            <option value="ANALOG_RF" ${uf.standard === "ANALOG_RF" ? "selected" : ""}>Analog RF / Composite Static Feed</option>
+            <option value="FM_RADIO" ${uf.standard === "FM_RADIO" ? "selected" : ""}>RTL-SDR / FM Coax Radio</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label>Country / Region</label>
+          <input type="text" id="usb-coax-country" value="${escapeHtml(uf.country || "US")}" placeholder="US" maxlength="6" />
+        </div>
+        <div class="field-group">
+          <label>Output .M3U Filename</label>
+          <input type="text" id="usb-coax-filename" value="${escapeHtml(uf.fileName || "usb_coax_antenna.m3u")}" placeholder="usb_coax_antenna.m3u" />
+        </div>
+        ${isAnalogOrFm ? `
+          <div class="field-group">
+            <label>${uf.standard === "FM_RADIO" ? "Frequency (MHz)" : "RF Channel / Freq (optional)"}</label>
+            <input type="text" id="usb-coax-freq" value="${escapeHtml(uf.freqMhz || "")}" placeholder="${uf.standard === "FM_RADIO" ? "101.1M" : "CH 3 / 61.25"}" />
+          </div>
+          <div class="field-group">
+            <label>Channel Display Name</label>
+            <input type="text" id="usb-coax-chname" value="${escapeHtml(uf.channelName || "")}" placeholder="USB Coax Channel 1" />
+          </div>
+        ` : ""}
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:10px">
+        <label class="switch-row" style="margin:0;gap:8px;cursor:pointer">
+          <input type="checkbox" id="usb-coax-autoimport" ${uf.autoImport !== false ? "checked" : ""} />
+          <span>Auto-import generated .m3u into Host Live TV &amp; DVR</span>
+        </label>
+        <button class="btn-primary btn-pill" id="usb-coax-scan-btn" ${state.usbCoaxScanning ? "disabled" : ""}>
+          ${state.usbCoaxScanning ? "Scanning Static..." : "Scan Antenna Static &rarr; Create .M3U"}
+        </button>
+      </div>
+
+      ${(usbData.lastError || usbData.lastMessage) ? `<div class="meta-status-text" style="margin-top:8px">${escapeHtml(usbData.lastError || usbData.lastMessage)}</div>` : ""}
+
+      ${state.usbCoaxShowConvert ? `
+        <div class="usb-coax-convert-box" style="margin-top:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <strong>Convert Existing Scan Output (<code>channels.conf</code> / <code>dvbv5</code> / <code>.xspf</code>) &rarr; .M3U</strong>
+            <label class="btn-glass btn-pill btn-sm" style="cursor:pointer">
+              Upload Scan File
+              <input type="file" id="usb-coax-scanfile-input" accept=".conf,.ini,.xspf,.txt,.tsv" class="hidden" />
+            </label>
+          </div>
+          <textarea id="usb-coax-scan-textarea" rows="4" placeholder="Paste channels.conf lines (e.g. PBS HD:503028615:8VSB:49:52:3) or dvbv5 INI blocks...">${escapeHtml(state.usbCoaxScanFileText || "")}</textarea>
+          <div style="display:flex;justify-content:flex-end;margin-top:8px">
+            <button class="btn-primary btn-pill btn-sm" id="usb-coax-convert-submit" ${state.usbCoaxScanning ? "disabled" : ""}>Convert Scan Text &rarr; .M3U</button>
+          </div>
+        </div>
+      ` : ""}
+
+      ${usbPlaylists.length ? `
+        <div style="margin-top:16px">
+          <h4 style="margin:0 0 8px 0;font-size:12.5px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-sec)">Generated Portable .M3U Playlists</h4>
+          <div class="track-list">
+            ${usbPlaylists.map((pl) => `
+              <div class="folder-item" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div style="min-width:0">
+                  <div style="font-weight:700;color:#fff">${escapeHtml(pl.fileName)} <span class="badge-pill">${pl.channelCount || 0} ch · ${escapeHtml(pl.standard || "COAX")}</span></div>
+                  <div style="font-size:11px;color:var(--text-sec);font-family:monospace;word-break:break-all">${escapeHtml(pl.m3uPath || pl.filePath || "")}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <a class="btn-primary btn-pill btn-sm" href="${escapeHtml(pl.downloadUrl || `/api/dvr/usb-tuner/playlist.m3u?id=${encodeURIComponent(pl.id)}`)}" download="${escapeHtml(pl.fileName)}">Download .m3u</a>
+                  <button class="btn-glass btn-pill btn-sm usb-pl-preview-btn" data-pl-id="${escapeHtml(pl.id)}">Preview .m3u</button>
+                  <button class="btn-ghost btn-pill btn-sm usb-pl-import-btn" data-pl-id="${escapeHtml(pl.id)}">Import to Live TV</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      ${state.usbCoaxPreviewText ? `
+        <div class="usb-coax-preview-box" style="margin-top:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span style="font-size:12px;font-weight:700;color:var(--accent-2)">Generated .M3U Content (ready for Windows &amp; Linux host import)</span>
+            <button class="btn-ghost btn-pill btn-sm" id="usb-coax-copy-m3u-btn">Copy .M3U</button>
+          </div>
+          <pre class="usb-coax-m3u-pre">${escapeHtml(state.usbCoaxPreviewText)}</pre>
+        </div>
+      ` : ""}
+    `;
+
+    usbCard.querySelector("#usb-coax-detect-btn").addEventListener("click", () => detectUsbCoaxTunersNow(false));
+    usbCard.querySelector("#usb-coax-toggle-convert-btn").addEventListener("click", () => {
+      state.usbCoaxShowConvert = !state.usbCoaxShowConvert;
+      renderDvrView();
+    });
+    usbCard.querySelectorAll("[data-usb-dev-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.usbDevId;
+        state.usbCoaxForm.deviceId = id;
+        const dev = usbDevices.find((d) => d.id === id);
+        const defStd = dev && (dev.defaultStandard || (Array.isArray(dev.supportedStandards) && dev.supportedStandards[0]));
+        if (defStd) state.usbCoaxForm.standard = defStd;
+        renderDvrView();
+      });
+    });
+    const stdSel = usbCard.querySelector("#usb-coax-standard");
+    if (stdSel) {
+      stdSel.addEventListener("change", () => {
+        state.usbCoaxForm.standard = stdSel.value;
+        renderDvrView();
+      });
+    }
+    const ctryInp = usbCard.querySelector("#usb-coax-country");
+    if (ctryInp) ctryInp.addEventListener("input", () => { state.usbCoaxForm.country = ctryInp.value; });
+    const fnInp = usbCard.querySelector("#usb-coax-filename");
+    if (fnInp) fnInp.addEventListener("input", () => { state.usbCoaxForm.fileName = fnInp.value; });
+    const freqInp = usbCard.querySelector("#usb-coax-freq");
+    if (freqInp) freqInp.addEventListener("input", () => { state.usbCoaxForm.freqMhz = freqInp.value; });
+    const chNameInp = usbCard.querySelector("#usb-coax-chname");
+    if (chNameInp) chNameInp.addEventListener("input", () => { state.usbCoaxForm.channelName = chNameInp.value; });
+    const autoImpCb = usbCard.querySelector("#usb-coax-autoimport");
+    if (autoImpCb) autoImpCb.addEventListener("change", () => { state.usbCoaxForm.autoImport = !!autoImpCb.checked; });
+    usbCard.querySelector("#usb-coax-scan-btn").addEventListener("click", scanUsbCoaxToM3uNow);
+
+    const scanFileInp = usbCard.querySelector("#usb-coax-scanfile-input");
+    if (scanFileInp) {
+      scanFileInp.addEventListener("change", async () => {
+        const f = scanFileInp.files && scanFileInp.files[0];
+        if (!f) return;
+        state.usbCoaxScanFileText = await f.text();
+        showToast(`Loaded ${f.name}`);
+        renderDvrView();
+      });
+    }
+    const scanTextEl = usbCard.querySelector("#usb-coax-scan-textarea");
+    if (scanTextEl) scanTextEl.addEventListener("input", () => { state.usbCoaxScanFileText = scanTextEl.value; });
+    const convBtn = usbCard.querySelector("#usb-coax-convert-submit");
+    if (convBtn) convBtn.addEventListener("click", convertScanFileToM3uNow);
+
+    usbCard.querySelectorAll(".usb-pl-preview-btn").forEach((b) => {
+      b.addEventListener("click", () => previewUsbCoaxM3u(b.dataset.plId));
+    });
+    usbCard.querySelectorAll(".usb-pl-import-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const pl = usbPlaylists.find((p) => p.id === b.dataset.plId);
+        if (!pl) return;
+        try {
+          const res = await fetch(`/api/dvr/usb-tuner/playlist.m3u?id=${encodeURIComponent(pl.id)}`);
+          const m3uText = await res.text();
+          await apiJson("/api/dvr/iptv/import", {
+            method: "POST",
+            body: JSON.stringify({
+              name: pl.fileName.replace(/\.m3u8?$/i, "") || "USB Coax Antenna",
+              rawContent: m3uText,
+              kindOverride: "USB_COAX",
+            }),
+          });
+          showToast(`Imported ${pl.fileName} into Live TV`);
+          await loadDvrState(true);
+        } catch (err) {
+          showToast(err.message || "Could not import .m3u");
+        }
+      });
+    });
+    const copyBtn = usbCard.querySelector("#usb-coax-copy-m3u-btn");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(state.usbCoaxPreviewText || "");
+          showToast("Copied .m3u playlist to clipboard");
+        } catch (_) {
+          showToast("Select and copy the .m3u text below");
+        }
+      });
+    }
+
+    srcGrid.appendChild(usbCard);
+    bodyEl.appendChild(srcGrid);
+  }
+
   function switchView(view) {
     if (view !== state.view) {
       state.selectedShowKey = null;
@@ -3066,6 +4724,9 @@
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === view);
     });
+    if (view === "dvr" && !state.dvr) {
+      loadDvrState(true);
+    }
     renderCurrentView();
   }
 
@@ -3109,6 +4770,7 @@
     videoEl.src = url;
     attachVideoSubtitles(item, state.ccEnabled);
     videoEl.playbackRate = Number(theaterSpeed.value) || 1;
+    applyWebDrcToElement(videoEl, state.drcMode);
     videoEl.onloadedmetadata = () => {
       if (!isTranscoded && resumeSec > 5 && item.watchStatus !== "WATCHED") {
         if (!videoEl.duration || resumeSec < videoEl.duration - 5) {
@@ -3117,6 +4779,83 @@
       }
       videoEl.play().catch(() => {});
     };
+  }
+
+  function updateTheaterRecButtonState() {
+    if (!theaterRecBtn) return;
+    const ch = state.activeLiveChannel;
+    if (!ch) {
+      theaterRecBtn.classList.add("hidden");
+      if (theaterStageRecPill) theaterStageRecPill.classList.add("hidden");
+      return;
+    }
+    theaterRecBtn.classList.remove("hidden");
+    const liveList = (state.dvr && state.dvr.channels) || [];
+    const refreshed = liveList.find((x) => x.id === ch.id) || ch;
+    state.activeLiveChannel = refreshed;
+    const isRec = !!refreshed.isRecording;
+    theaterRecBtn.innerHTML = isRec
+      ? `<span class="sidebar-dvr-dot" style="margin-right:6px;vertical-align:middle"></span>Stop DVR`
+      : "&#9679; Record DVR";
+    theaterRecBtn.classList.toggle("toggle-active", isRec);
+    if (theaterStageRecPill && theaterStageRecText) {
+      theaterStageRecPill.classList.toggle("hidden", !isRec);
+      if (isRec) {
+        theaterStageRecText.textContent = refreshed.name
+          ? `REC • ${refreshed.name}`
+          : "REC • DVR ACTIVE";
+      }
+    }
+  }
+
+  function playLiveChannel(ch) {
+    if (!ch || !ch.id) return;
+    state.activeVideo = null;
+    state.activeLiveChannel = ch;
+    state.videoQueue = [];
+    clearInterval(state.progressTimer);
+
+    theaterTitle.textContent = ch.number ? `${ch.number} · ${ch.name}` : ch.name;
+    theaterSubtitle.textContent = [
+      ch.groupTitle || "Live TV",
+      ch.nowPlaying ? `Now: ${ch.nowPlaying.title}` : ch.sourceName,
+      "Live Host Stream",
+    ].filter(Boolean).join(" • ");
+    if (theaterFavBtn) theaterFavBtn.classList.add("hidden");
+    if (theaterWatchedBtn) theaterWatchedBtn.classList.add("hidden");
+    if (theaterQuality) theaterQuality.classList.add("hidden");
+    if (theaterNextBtn) theaterNextBtn.classList.add("hidden");
+    if (theaterCcBtn) theaterCcBtn.classList.add("hidden");
+    if (theaterEditSubsBtn) theaterEditSubsBtn.classList.add("hidden");
+    updateTheaterRecButtonState();
+
+    theaterSyncStatus.textContent = "Live IPTV / M3U8 stream via host proxy";
+    theaterModal.classList.remove("hidden");
+    videoEl.onloadedmetadata = () => videoEl.play().catch(() => {});
+    videoEl.onerror = () => {
+      theaterSyncStatus.textContent = "Stream paused or unsupported in browser — DVR recording still captures directly from host.";
+    };
+    videoEl.src = `/api/iptv/stream/${encodeURIComponent(ch.id)}?t=${Date.now()}`;
+    applyWebDrcToElement(videoEl, state.drcMode);
+  }
+
+  function playDvrRecording(rec) {
+    if (!rec || !rec.id) return;
+    const syntheticItem = {
+      id: rec.id,
+      title: rec.title || "DVR Recording",
+      subtitle: rec.channelName || "Recorded TV",
+      mediaType: "VIDEO",
+      codecBadge: (rec.format || "TS").toUpperCase(),
+      fileSizeBytes: rec.fileSizeBytes || 0,
+      streamUrl: `/api/dvr/recordings/${encodeURIComponent(rec.id)}/stream`,
+      playbackPositionMs: 0,
+      durationMs: 0,
+      watchStatus: "UNWATCHED",
+      isFavorite: false,
+      hasSubtitles: false,
+    };
+    playMedia(syntheticItem, [syntheticItem]);
   }
 
   // Playback: Video vs Music vs NES/SNES Arcade
@@ -3130,7 +4869,14 @@
       openArcadeEmulator(item, romSys);
       return;
     }
+    state.activeLiveChannel = null;
     state.activeVideo = item;
+    if (theaterFavBtn) theaterFavBtn.classList.remove("hidden");
+    if (theaterWatchedBtn) theaterWatchedBtn.classList.remove("hidden");
+    if (theaterQuality) theaterQuality.classList.remove("hidden");
+    if (theaterNextBtn) theaterNextBtn.classList.remove("hidden");
+    updateTheaterRecButtonState();
+
     state.webVideoSessionId = `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     state.lastVideoSampleMs = Date.now();
     state.webTranscodeAutoRetried = false;
@@ -3288,7 +5034,7 @@
       ? `${state.webVideoSessionId}_${activeProf.id}_${nowDt.getDay()}_${nowDt.getHours()}`
       : "";
     try {
-      await apiJson(`/api/items/${encodeURIComponent(item.id)}/progress`, {
+      await apiJson(`${itemApiActionBase(item)}/progress`, {
         method: "POST",
         body: JSON.stringify({
           positionMs: posMs,
@@ -3319,6 +5065,8 @@
     videoEl.load();
     theaterModal.classList.add("hidden");
     state.activeVideo = null;
+    state.activeLiveChannel = null;
+    updateTheaterRecButtonState();
     refreshState();
   }
 
@@ -3335,6 +5083,7 @@
     }
     audioEl.src = track.streamUrl;
     audioEl.volume = Number(musicVolume.value);
+    applyWebDrcToElement(audioEl, state.drcMode);
     audioEl.play().catch(() => {});
     musicPlayPause.innerHTML = "&#10074;&#10074;";
   }
@@ -3349,7 +5098,7 @@
   async function toggleFavorite(item) {
     const next = !item.isFavorite;
     item.isFavorite = next;
-    await apiJson(`/api/items/${encodeURIComponent(item.id)}/favorite`, {
+    await apiJson(`${itemApiActionBase(item)}/favorite`, {
       method: "POST",
       body: JSON.stringify({ isFavorite: next }),
     });
@@ -3366,7 +5115,7 @@
   async function toggleWatched(item) {
     const nextStatus = item.watchStatus === "WATCHED" ? "UNWATCHED" : "WATCHED";
     item.watchStatus = nextStatus;
-    await apiJson(`/api/items/${encodeURIComponent(item.id)}/watched`, {
+    await apiJson(`${itemApiActionBase(item)}/watched`, {
       method: "POST",
       body: JSON.stringify({ watchStatus: nextStatus }),
     });
@@ -3481,7 +5230,12 @@
       else if (qrModal && !qrModal.classList.contains("hidden")) closeQrModal();
       else if (metadataModal && !metadataModal.classList.contains("hidden")) closeMetadataModal();
       else if (detailModal && !detailModal.classList.contains("hidden")) closeDetailModal();
-      else if (folderModal && !folderModal.classList.contains("hidden")) folderModal.classList.add("hidden");
+      else if (iptvImportModal && !iptvImportModal.classList.contains("hidden")) closeIptvImportModal();
+      else if (dvrScheduleModal && !dvrScheduleModal.classList.contains("hidden")) closeDvrScheduleModal();
+      else if (folderModal && !folderModal.classList.contains("hidden")) {
+        folderModal.classList.add("hidden");
+        state.folderPickerMode = "media";
+      }
       else if (theaterModal && !theaterModal.classList.contains("hidden")) closeTheater();
     }
   });
@@ -3516,14 +5270,37 @@
     refreshState();
   });
 
-  document.getElementById("btn-quick-add-folder").addEventListener("click", openFolderModal);
-  document.getElementById("folder-modal-close").addEventListener("click", () => folderModal.classList.add("hidden"));
+  document.getElementById("btn-quick-add-folder").addEventListener("click", () => {
+    state.folderPickerMode = "media";
+    const modalTitle = document.getElementById("folder-modal-title");
+    if (modalTitle) modalTitle.textContent = "Add Media Folder";
+    openFolderModal();
+  });
+  document.getElementById("folder-modal-close").addEventListener("click", () => {
+    folderModal.classList.add("hidden");
+    state.folderPickerMode = "media";
+  });
   document.getElementById("btn-dir-up").addEventListener("click", () => {
     if (state.browseParentPath) loadBrowseDirs(state.browseParentPath);
   });
   document.getElementById("btn-add-current-dir").addEventListener("click", async () => {
     const target = folderManualInput.value.trim();
     if (!target) return;
+    if (state.folderPickerMode === "dvr") {
+      state.folderPickerMode = "media";
+      try {
+        await apiJson("/api/dvr/storage", {
+          method: "POST",
+          body: JSON.stringify({ action: "save", dvrDir: target }),
+        });
+        folderModal.classList.add("hidden");
+        showToast(`DVR folder set to ${target}`);
+        await loadDvrState(state.view === "dvr");
+      } catch (err) {
+        showToast(err.message || "Invalid DVR directory");
+      }
+      return;
+    }
     const res = await apiJson("/api/host/folders", { method: "POST", body: JSON.stringify({ path: target }) });
     if (res.ok) {
       folderModal.classList.add("hidden");
@@ -3841,9 +5618,122 @@
       showToast(`Stream switched: ${theaterQuality.options[theaterQuality.selectedIndex].text}`);
     });
   }
+  // ── Web Audio Dynamic Range Compression (Night Mode / DRC) ──────────
+  const DRC_STORAGE_KEY = "lootstream_audio_drc_mode_v1";
+  const DRC_PRESETS = {
+    off: { label: "DRC: Off", threshold: 0, knee: 0, ratio: 1, attack: 0.01, release: 0.2, gain: 1.0, limThresh: 0, limRatio: 1 },
+    balanced: { label: "DRC: Balanced", threshold: -22, knee: 18, ratio: 4.0, attack: 0.008, release: 0.22, gain: 1.55, limThresh: -1.5, limRatio: 16 },
+    night: { label: "Night Mode", threshold: -28, knee: 22, ratio: 10.0, attack: 0.004, release: 0.26, gain: 2.35, limThresh: -3.0, limRatio: 20 },
+  };
+  let drcAudioCtx = null;
+  const drcPipelines = new WeakMap();
+
+  function loadSavedDrcMode() {
+    try {
+      const saved = String(localStorage.getItem(DRC_STORAGE_KEY) || "off").toLowerCase();
+      if (DRC_PRESETS[saved]) return saved;
+    } catch (_) {}
+    return "off";
+  }
+
+  function isSameOriginMedia(el) {
+    if (!el) return false;
+    const raw = el.currentSrc || el.src || "";
+    if (!raw) return true;
+    try {
+      const parsed = new URL(raw, window.location.href);
+      return parsed.origin === window.location.origin;
+    } catch (_) {
+      return raw.startsWith("/");
+    }
+  }
+
+  function applyWebDrcToElement(el, mode) {
+    if (!el) return;
+    const preset = DRC_PRESETS[mode] || DRC_PRESETS.off;
+    let pipe = drcPipelines.get(el);
+    if (!pipe && mode === "off") return;
+    if (!pipe) {
+      if (!isSameOriginMedia(el)) return;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        if (!drcAudioCtx) drcAudioCtx = new AudioCtx();
+        const source = drcAudioCtx.createMediaElementSource(el);
+        const comp = drcAudioCtx.createDynamicsCompressor();
+        const makeup = drcAudioCtx.createGain();
+        const limiter = drcAudioCtx.createDynamicsCompressor();
+        source.connect(comp);
+        comp.connect(makeup);
+        makeup.connect(limiter);
+        limiter.connect(drcAudioCtx.destination);
+        pipe = { comp, makeup, limiter };
+        drcPipelines.set(el, pipe);
+      } catch (_) {
+        return;
+      }
+    }
+    if (drcAudioCtx && drcAudioCtx.state === "suspended") {
+      drcAudioCtx.resume().catch(() => {});
+    }
+    const now = drcAudioCtx ? drcAudioCtx.currentTime : 0;
+    try {
+      pipe.comp.threshold.setValueAtTime(preset.threshold, now);
+      pipe.comp.knee.setValueAtTime(preset.knee, now);
+      pipe.comp.ratio.setValueAtTime(preset.ratio, now);
+      pipe.comp.attack.setValueAtTime(preset.attack, now);
+      pipe.comp.release.setValueAtTime(preset.release, now);
+      pipe.makeup.gain.setValueAtTime(preset.gain, now);
+      pipe.limiter.threshold.setValueAtTime(preset.limThresh, now);
+      pipe.limiter.knee.setValueAtTime(1.5, now);
+      pipe.limiter.ratio.setValueAtTime(preset.limRatio, now);
+      pipe.limiter.attack.setValueAtTime(0.001, now);
+      pipe.limiter.release.setValueAtTime(0.08, now);
+    } catch (_) {}
+  }
+
+  function updateDrcMode(mode, notifyUser = false) {
+    const clean = DRC_PRESETS[mode] ? mode : "off";
+    state.drcMode = clean;
+    try { localStorage.setItem(DRC_STORAGE_KEY, clean); } catch (_) {}
+    if (theaterDrc) {
+      theaterDrc.value = clean;
+      theaterDrc.classList.toggle("toggle-active", clean !== "off");
+    }
+    if (musicDrcBtn) {
+      musicDrcBtn.textContent = DRC_PRESETS[clean].label;
+      musicDrcBtn.classList.toggle("toggle-active", clean !== "off");
+    }
+    applyWebDrcToElement(videoEl, clean);
+    applyWebDrcToElement(audioEl, clean);
+    if (notifyUser) {
+      if (clean === "night") {
+        showToast("Night Mode ON — quiet dialogue boosted & loud sounds leveled");
+      } else if (clean === "balanced") {
+        showToast("Balanced DRC ON — gentle dynamic range leveling");
+      } else {
+        showToast("DRC Night Mode OFF — original dynamic range");
+      }
+    }
+  }
+
+  updateDrcMode(loadSavedDrcMode(), false);
+
   theaterSpeed.addEventListener("change", () => {
     videoEl.playbackRate = Number(theaterSpeed.value) || 1;
   });
+  if (theaterDrc) {
+    theaterDrc.addEventListener("change", () => {
+      updateDrcMode(theaterDrc.value, true);
+    });
+  }
+  if (musicDrcBtn) {
+    musicDrcBtn.addEventListener("click", () => {
+      const order = ["off", "balanced", "night"];
+      const next = order[(order.indexOf(state.drcMode) + 1) % order.length];
+      updateDrcMode(next, true);
+    });
+  }
   theaterFitBtn.addEventListener("click", () => {
     const fill = videoEl.classList.toggle("fill-mode");
     theaterFitBtn.textContent = fill ? "Fill" : "Fit";
@@ -3855,6 +5745,110 @@
     if (!state.activeVideo) return;
     await toggleWatched(state.activeVideo);
   });
+  if (theaterRecBtn) {
+    theaterRecBtn.addEventListener("click", async () => {
+      const ch = state.activeLiveChannel;
+      if (!ch) return;
+      if (ch.isRecording && ch.activeRecordingId) {
+        await stopDvrById(ch.activeRecordingId);
+      } else {
+        await startInstantDvrForChannel(ch);
+      }
+    });
+  }
+  if (iptvImportModal) {
+    document.getElementById("iptv-import-close").addEventListener("click", closeIptvImportModal);
+    document.getElementById("iptv-import-cancel").addEventListener("click", closeIptvImportModal);
+    iptvImportModal.addEventListener("click", (e) => {
+      if (e.target === iptvImportModal) closeIptvImportModal();
+    });
+    if (iptvFileInput) {
+      iptvFileInput.addEventListener("change", () => {
+        const f = iptvFileInput.files && iptvFileInput.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.iptvUploadedText = String(reader.result || "");
+          state.iptvUploadedFileName = f.name || "";
+          if (iptvRawContent && state.iptvUploadedText.length < 400000) {
+            iptvRawContent.value = state.iptvUploadedText;
+          }
+          if (iptvFileLabel) iptvFileLabel.textContent = `Loaded: ${f.name}`;
+          if (iptvSrcName && !iptvSrcName.value.trim()) iptvSrcName.value = f.name.replace(/\.[^.]+$/, "");
+        };
+        reader.readAsText(f);
+      });
+    }
+    if (iptvEpgFileInput) {
+      iptvEpgFileInput.addEventListener("change", () => {
+        const f = iptvEpgFileInput.files && iptvEpgFileInput.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.iptvUploadedXmltv = String(reader.result || "");
+          showToast(`Loaded XMLTV guide: ${f.name}`);
+        };
+        reader.readAsText(f);
+      });
+    }
+    document.getElementById("iptv-import-submit").addEventListener("click", async () => {
+      const name = (iptvSrcName && iptvSrcName.value.trim()) || "";
+      const m3uUrl = (iptvM3uUrl && iptvM3uUrl.value.trim()) || "";
+      const xmltvUrl = (iptvXmltvUrl && iptvXmltvUrl.value.trim()) || "";
+      const rawText = (iptvRawContent && iptvRawContent.value) || state.iptvUploadedText || "";
+      try {
+        showToast("Importing IPTV / M3U8 / XML source...");
+        const res = await apiJson("/api/dvr/iptv/import", {
+          method: "POST",
+          body: JSON.stringify({
+            name,
+            m3uUrl,
+            xmltvUrl,
+            content: rawText,
+            fileName: state.iptvUploadedFileName || "",
+            xmltvContent: state.iptvUploadedXmltv || "",
+          }),
+        });
+        closeIptvImportModal();
+        showToast(`Imported ${res.channelCount || 0} channel(s)`);
+        state.dvrTab = "channels";
+        await loadDvrState(state.view === "dvr");
+      } catch (err) {
+        showToast(err.message || "Failed to import IPTV source");
+      }
+    });
+  }
+  if (dvrScheduleModal) {
+    document.getElementById("dvr-sched-close").addEventListener("click", closeDvrScheduleModal);
+    document.getElementById("dvr-sched-cancel").addEventListener("click", closeDvrScheduleModal);
+    dvrScheduleModal.addEventListener("click", (e) => {
+      if (e.target === dvrScheduleModal) closeDvrScheduleModal();
+    });
+    document.getElementById("dvr-sched-submit").addEventListener("click", async () => {
+      const channelId = dvrSchedChannel ? dvrSchedChannel.value : "";
+      const title = (dvrSchedTitle && dvrSchedTitle.value.trim()) || "";
+      const startVal = dvrSchedStart ? dvrSchedStart.value : "";
+      const durMin = Number((dvrSchedDuration && dvrSchedDuration.value) || 60);
+      const startMs = startVal ? new Date(startVal).getTime() : Date.now();
+      if (!channelId || !startMs || !isFinite(startMs)) {
+        showToast("Choose a valid channel and start date/time");
+        return;
+      }
+      const endMs = startMs + durMin * 60 * 1000;
+      try {
+        await apiJson("/api/dvr/schedule", {
+          method: "POST",
+          body: JSON.stringify({ channelId, title, startMs, endMs }),
+        });
+        closeDvrScheduleModal();
+        showToast("Scheduled DVR recording timer");
+        state.dvrTab = "recordings";
+        await loadDvrState(state.view === "dvr");
+      } catch (err) {
+        showToast(err.message || "Could not schedule recording");
+      }
+    });
+  }
   if (theaterCcBtn) {
     theaterCcBtn.addEventListener("click", () => {
       const it = state.activeVideo;
@@ -4652,6 +6646,19 @@
 </head>
 <body>
 <div id="game"></div>
+<script>
+  (function() {
+    try {
+      var origGetCtx = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+        if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") {
+          return origGetCtx.call(this, type, Object.assign({}, attrs || {}, { preserveDrawingBuffer: true }));
+        }
+        return origGetCtx.call(this, type, attrs);
+      };
+    } catch (_) {}
+  })();
+</script>
 <script src="${origin}/emulator/emulator.min.js"></script>
 <script>
   (function() {
@@ -4845,11 +6852,104 @@
               emu.gameManager.setCheat(c, 1, list[c].code);
             }
           }
+        } else if (msg.type === "lootstream_sim_input" && emu.gameManager && emu.gameManager.simulateInput) {
+          var pPort = Number(msg.player || 0);
+          if (isNaN(pPort) || pPort < 0 || pPort > 3) pPort = 0;
+          emu.gameManager.simulateInput(pPort, Number(msg.btn), msg.down ? 1 : 0);
+        } else if (msg.type === "lootstream_set_p2_keyboard") {
+          window.__lsP2KbEnabled = !!msg.enabled;
+        } else if (msg.type === "lootstream_capture_frame" && coreStarted) {
+          var srcCanvas = document.querySelector("#game canvas");
+          if (srcCanvas && srcCanvas.width && srcCanvas.height) {
+            var tw = Number(msg.maxWidth || 320);
+            var th = Math.max(96, Math.round(tw * (srcCanvas.height / srcCanvas.width)));
+            if (!window.__lsCapCanvas) {
+              window.__lsCapCanvas = document.createElement("canvas");
+              window.__lsCapCtx = window.__lsCapCanvas.getContext("2d");
+            }
+            if (window.__lsCapCanvas.width !== tw || window.__lsCapCanvas.height !== th) {
+              window.__lsCapCanvas.width = tw;
+              window.__lsCapCanvas.height = th;
+            }
+            if (window.__lsCapCtx) {
+              window.__lsCapCtx.imageSmoothingEnabled = false;
+              window.__lsCapCtx.drawImage(srcCanvas, 0, 0, tw, th);
+              var dataUrl = window.__lsCapCanvas.toDataURL("image/jpeg", Number(msg.quality || 0.6));
+              window.parent.postMessage({ type: "lootstream_frame_captured", dataUrl: dataUrl }, "*");
+            }
+          }
         }
       } catch (err) {
         window.parent.postMessage({ type: "lootstream_emu_error", message: String(err) }, "*");
       }
     });
+
+    // Local Player 2 Split Keyboard (when enabled) + 2nd USB/Bluetooth Gamepad -> Port 2
+    window.__lsP2KbEnabled = false;
+    var p2KeyMap = {
+      KeyI: 4, KeyK: 5, KeyJ: 6, KeyL: 7,
+      KeyO: 8, KeyU: 0, KeyP: 9, KeyY: 1,
+      Digit7: 10, Digit8: 11, KeyN: 2, KeyM: 3
+    };
+    window.addEventListener("keydown", function(e) {
+      if (!window.__lsP2KbEnabled || !coreStarted) return;
+      var btn = p2KeyMap[e.code];
+      if (btn === undefined) return;
+      e.preventDefault();
+      if (!e.repeat && window.EJS_emulator && window.EJS_emulator.gameManager) {
+        window.EJS_emulator.gameManager.simulateInput(1, btn, 1);
+      }
+    });
+    window.addEventListener("keyup", function(e) {
+      if (!window.__lsP2KbEnabled || !coreStarted) return;
+      var btn = p2KeyMap[e.code];
+      if (btn === undefined) return;
+      e.preventDefault();
+      if (window.EJS_emulator && window.EJS_emulator.gameManager) {
+        window.EJS_emulator.gameManager.simulateInput(1, btn, 0);
+      }
+    });
+
+    var p2GpPrev = {};
+    function pollSecondGamepad() {
+      try {
+        if (coreStarted && window.EJS_emulator && window.EJS_emulator.gameManager && navigator.getGamepads) {
+          var pads = navigator.getGamepads();
+          var connected = [];
+          for (var g = 0; g < pads.length; g++) {
+            if (pads[g] && pads[g].connected) connected.push(pads[g]);
+          }
+          if (connected.length >= 2) {
+            var p2 = connected[1];
+            var b = p2.buttons || [];
+            var ax = p2.axes || [];
+            var st = {
+              0: !!(b[0] && b[0].pressed),
+              8: !!(b[1] && b[1].pressed),
+              1: !!(b[2] && b[2].pressed),
+              9: !!(b[3] && b[3].pressed),
+              10: !!(b[4] && b[4].pressed),
+              11: !!(b[5] && b[5].pressed),
+              2: !!(b[8] && b[8].pressed),
+              3: !!(b[9] && b[9].pressed),
+              4: !!(b[12] && b[12].pressed) || (ax[1] || 0) < -0.45,
+              5: !!(b[13] && b[13].pressed) || (ax[1] || 0) > 0.45,
+              6: !!(b[14] && b[14].pressed) || (ax[0] || 0) < -0.45,
+              7: !!(b[15] && b[15].pressed) || (ax[0] || 0) > 0.45
+            };
+            Object.keys(st).forEach(function(k) {
+              var id = Number(k);
+              if (!!p2GpPrev[id] !== st[id]) {
+                p2GpPrev[id] = st[id];
+                window.EJS_emulator.gameManager.simulateInput(1, id, st[id] ? 1 : 0);
+              }
+            });
+          }
+        }
+      } catch (_) {}
+      requestAnimationFrame(pollSecondGamepad);
+    }
+    requestAnimationFrame(pollSecondGamepad);
   })();
 </script>
 </body>
@@ -4897,12 +6997,14 @@
       ]);
     }
 
+    stopWebNetplayHostRoom();
     state.arcadeStarted = false;
     state.activeGame = null;
     state.arcadeClosing = false;
     if (arcadeMount) arcadeMount.innerHTML = "";
     if (arcadeModal) arcadeModal.classList.add("hidden");
     closeCheatsModal();
+    closeNetplayHostModal();
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
@@ -4984,6 +7086,8 @@
       }).catch(() => {});
     } else if (msg.type === "lootstream_state_loaded") {
       showToast(`Loaded Slot ${Number(msg.slot || 0) + 1}!`);
+    } else if (msg.type === "lootstream_frame_captured" && msg.dataUrl) {
+      handleCapturedNetplayHostFrame(msg.dataUrl);
     } else if (msg.type === "lootstream_emu_error") {
       showToast(msg.message || "Emulator action failed");
     }
@@ -5165,8 +7269,547 @@
     });
   }
 
+  if (btnDvrHdrPill) {
+    btnDvrHdrPill.addEventListener("click", () => {
+      state.dvrTab = "recordings";
+      switchView("dvr");
+    });
+  }
+
+  if (btnUnifiedHdrPill) {
+    btnUnifiedHdrPill.addEventListener("click", () => {
+      switchView("host");
+      setTimeout(() => {
+        const card = document.getElementById("unified-peers-card");
+        if (card && typeof card.scrollIntoView === "function") {
+          card.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 60);
+    });
+  }
+
+  if (btnOptHdrPill) {
+    btnOptHdrPill.addEventListener("click", () => {
+      switchView("settings");
+      setTimeout(() => {
+        const box = document.getElementById("idle-opt-live-box");
+        if (box && typeof box.scrollIntoView === "function") {
+          box.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 60);
+    });
+  }
+
+  // ===========================================================================
+  // 2-Player NES / SNES Multiplayer (Host Room, Join Room, Guest P2 Player)
+  // ===========================================================================
+  const arcade2pBtn = document.getElementById("arcade-2p-btn");
+  const netplayHostModal = document.getElementById("netplay-host-modal");
+  const netplayHostClose = document.getElementById("netplay-host-close");
+  const netplayHostDone = document.getElementById("netplay-host-done-btn");
+  const netplayHostIdle = document.getElementById("netplay-host-idle");
+  const netplayHostActive = document.getElementById("netplay-host-active");
+  const netplayCreateBtn = document.getElementById("netplay-create-room-btn");
+  const netplayRoomCodeDisplay = document.getElementById("netplay-room-code-display");
+  const netplayGuestStatus = document.getElementById("netplay-guest-status");
+  const netplayShareUrlEl = document.getElementById("netplay-share-url");
+  const netplayCopyCodeBtn = document.getElementById("netplay-copy-code-btn");
+  const netplayCopyLinkBtn = document.getElementById("netplay-copy-link-btn");
+  const netplayCloseRoomBtn = document.getElementById("netplay-close-room-btn");
+  const netplayP2KbToggle = document.getElementById("netplay-p2-kb-toggle");
+  const netplayLocalPadsInfo = document.getElementById("netplay-local-pads-info");
+
+  const netplayJoinModal = document.getElementById("netplay-join-modal");
+  const netplayJoinClose = document.getElementById("netplay-join-close");
+  const netplayJoinCodeInput = document.getElementById("netplay-join-code-input");
+  const netplayJoinNameInput = document.getElementById("netplay-join-name-input");
+  const netplayJoinSubmitBtn = document.getElementById("netplay-join-submit-btn");
+  const netplayJoinRefreshBtn = document.getElementById("netplay-join-refresh-btn");
+  const netplayOpenRoomsList = document.getElementById("netplay-open-rooms-list");
+
+  const netplayGuestModal = document.getElementById("netplay-guest-modal");
+  const netplayGuestSysBadge = document.getElementById("netplay-guest-sys-badge");
+  const netplayGuestTitle = document.getElementById("netplay-guest-title");
+  const netplayGuestRoomPill = document.getElementById("netplay-guest-room-pill");
+  const netplayGuestLeaveBtn = document.getElementById("netplay-guest-leave-btn");
+  const netplayGuestScreen = document.getElementById("netplay-guest-screen");
+  const netplayGuestWaiting = document.getElementById("netplay-guest-waiting");
+  const netplayGuestLiveStatus = document.getElementById("netplay-guest-live-status");
+
+  const netplayState = {
+    hostRoom: null,
+    hostToken: "",
+    hostInputSeq: 0,
+    hostFrameTimer: null,
+    hostPollTimer: null,
+    hostUploading: false,
+    hostGuestJoinedNotified: false,
+    guestRoom: null,
+    guestToken: "",
+    guestFrameSeq: 0,
+    guestFrameLoopActive: false,
+    guestHeartbeatTimer: null,
+    guestGamepadRaf: 0,
+    guestPressed: {},
+    guestGpPrev: {},
+  };
+
+  function updateNetplayHostUi() {
+    const active = !!netplayState.hostRoom;
+    if (netplayHostIdle) netplayHostIdle.classList.toggle("hidden", active);
+    if (netplayHostActive) netplayHostActive.classList.toggle("hidden", !active);
+    if (arcade2pBtn) arcade2pBtn.classList.toggle("toggle-active", active || !!(netplayP2KbToggle && netplayP2KbToggle.checked));
+    if (active && netplayState.hostRoom) {
+      const code = netplayState.hostRoom.roomCode || "";
+      if (netplayRoomCodeDisplay) {
+        netplayRoomCodeDisplay.textContent = code.length === 6 ? `${code.slice(0, 3)}-${code.slice(3)}` : code;
+      }
+      const shareBase = (state.server && (state.server.lanUrl || state.server.tailscaleUrl)) || window.location.origin;
+      const shareUrl = `${String(shareBase).replace(/\/+$/, "")}/?join2p=${encodeURIComponent(code)}`;
+      if (netplayShareUrlEl) netplayShareUrlEl.textContent = shareUrl;
+    }
+    if (netplayLocalPadsInfo && navigator.getGamepads) {
+      const pads = Array.from(navigator.getGamepads()).filter((p) => p && p.connected);
+      if (pads.length >= 2) {
+        netplayLocalPadsInfo.textContent = `2 Controllers Ready: P1 = ${pads[0].id.slice(0, 28)} · P2 = ${pads[1].id.slice(0, 28)}`;
+      } else if (pads.length === 1) {
+        netplayLocalPadsInfo.textContent = `1 Controller Connected (P1: ${pads[0].id.slice(0, 32)}). Plug in a 2nd controller for instant local P2!`;
+      } else {
+        netplayLocalPadsInfo.textContent = "Plug in 2 USB/Bluetooth controllers: Controller #1 plays Player 1 and Controller #2 plays Player 2.";
+      }
+    }
+  }
+
+  function openNetplayHostModal() {
+    if (!state.activeGame) return;
+    updateNetplayHostUi();
+    if (netplayHostModal) netplayHostModal.classList.remove("hidden");
+  }
+
+  function closeNetplayHostModal() {
+    if (netplayHostModal) netplayHostModal.classList.add("hidden");
+  }
+
+  function applyNetplayInputEventsToEmulator(events) {
+    if (!Array.isArray(events) || !events.length) return;
+    for (const ev of events) {
+      if (Number(ev.seq || 0) > netplayState.hostInputSeq) {
+        netplayState.hostInputSeq = Number(ev.seq || 0);
+      }
+      postToArcadeFrame({
+        type: "lootstream_sim_input",
+        player: Number(ev.player === 1 ? 1 : 0),
+        btn: Number(ev.btn),
+        down: !!ev.down,
+      });
+    }
+  }
+
+  function handleCapturedNetplayHostFrame(dataUrl) {
+    if (!netplayState.hostRoom || !netplayState.hostToken || netplayState.hostUploading) return;
+    netplayState.hostUploading = true;
+    fetch("/api/arcade/netplay/frame", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roomCode: netplayState.hostRoom.roomCode,
+        token: netplayState.hostToken,
+        frameBase64: dataUrl,
+        sinceSeq: netplayState.hostInputSeq,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !data.ok) return;
+        updateHostGuestBadge(data.hasGuest, data.guestName);
+        applyNetplayInputEventsToEmulator(data.events);
+      })
+      .catch(() => {})
+      .finally(() => {
+        netplayState.hostUploading = false;
+      });
+  }
+
+  function updateHostGuestBadge(hasGuest, guestName) {
+    if (hasGuest && !netplayState.hostGuestJoinedNotified) {
+      netplayState.hostGuestJoinedNotified = true;
+      showToast(`Player 2 Joined: ${guestName || "Player 2"}`);
+    } else if (!hasGuest) {
+      netplayState.hostGuestJoinedNotified = false;
+    }
+    if (netplayGuestStatus) {
+      netplayGuestStatus.textContent = hasGuest
+        ? `Player 2 Connected: ${guestName || "Player 2"}`
+        : "Waiting for Player 2 to join...";
+    }
+    if (arcadeStatusText && netplayState.hostRoom) {
+      arcadeStatusText.textContent = hasGuest
+        ? `2P Live · Room ${netplayState.hostRoom.roomCode} · P2: ${guestName || "Player 2"}`
+        : `2P Room ${netplayState.hostRoom.roomCode} Open · Waiting for Player 2...`;
+    }
+  }
+
+  async function startWebNetplayHostRoom() {
+    if (!state.activeGame) return;
+    try {
+      const resp = await fetch("/api/arcade/netplay/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: state.activeGame.id || "",
+          title: state.activeGame.title || "Retro Game",
+          system: state.arcadeSys || "nes",
+          coreId: state.arcadeCoreId || "",
+          hostName: (state.server && state.server.serverName) || "PC Host (P1)",
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok || !data.room) {
+        showToast(data.error || "Could not create 2P room");
+        return;
+      }
+      netplayState.hostRoom = data.room;
+      netplayState.hostToken = data.hostToken;
+      netplayState.hostInputSeq = 0;
+      netplayState.hostGuestJoinedNotified = false;
+      updateNetplayHostUi();
+      showToast(`2P Room ${data.room.roomCode} Ready!`);
+
+      clearInterval(netplayState.hostFrameTimer);
+      netplayState.hostFrameTimer = setInterval(() => {
+        if (!netplayState.hostRoom || !state.arcadeStarted) return;
+        postToArcadeFrame({ type: "lootstream_capture_frame", maxWidth: 320, quality: 0.62 });
+      }, 65);
+
+      clearInterval(netplayState.hostPollTimer);
+      netplayState.hostPollTimer = setInterval(() => {
+        if (!netplayState.hostRoom || !netplayState.hostToken) return;
+        const url = `/api/arcade/netplay/poll?room=${encodeURIComponent(netplayState.hostRoom.roomCode)}&roomToken=${encodeURIComponent(netplayState.hostToken)}&since=${netplayState.hostInputSeq}`;
+        fetch(url)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!d || !d.ok) return;
+            updateHostGuestBadge(d.hasGuest, d.guestName);
+            applyNetplayInputEventsToEmulator(d.events);
+          })
+          .catch(() => {});
+      }, 42);
+    } catch (err) {
+      showToast("Failed to host 2P room");
+    }
+  }
+
+  function stopWebNetplayHostRoom() {
+    clearInterval(netplayState.hostFrameTimer);
+    clearInterval(netplayState.hostPollTimer);
+    netplayState.hostFrameTimer = null;
+    netplayState.hostPollTimer = null;
+    netplayState.hostUploading = false;
+    if (netplayState.hostRoom && netplayState.hostToken) {
+      const code = netplayState.hostRoom.roomCode;
+      const tok = netplayState.hostToken;
+      fetch("/api/arcade/netplay/leave", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomCode: code, token: tok }),
+      }).catch(() => {});
+    }
+    netplayState.hostRoom = null;
+    netplayState.hostToken = "";
+    netplayState.hostInputSeq = 0;
+    netplayState.hostGuestJoinedNotified = false;
+    updateNetplayHostUi();
+  }
+
+  async function refreshOpenNetplayRooms() {
+    if (!netplayOpenRoomsList) return;
+    netplayOpenRoomsList.innerHTML = `<div style="font-size:12px;color:var(--text-sec);">Checking active rooms...</div>`;
+    try {
+      const r = await fetch("/api/arcade/netplay/rooms");
+      const data = await r.json();
+      const rooms = (data && data.rooms) || [];
+      if (!rooms.length) {
+        netplayOpenRoomsList.innerHTML = `<div style="font-size:12px;color:var(--text-sec);">No open 2-Player rooms right now. Launch an NES or SNES game and click <strong>2P Co-Op</strong> to host one.</div>`;
+        return;
+      }
+      netplayOpenRoomsList.innerHTML = rooms
+        .map((rm) => `
+          <div class="netplay-room-row">
+            <div>
+              <div style="font-weight:800;font-size:13px;color:var(--text);">
+                <span class="arcade-sys-badge ${rm.system === "snes" ? "snes" : "nes"}">${escapeHtml((rm.system || "nes").toUpperCase())}</span>
+                ${escapeHtml(rm.title || "Retro Game")}
+              </div>
+              <div style="font-size:11px;color:var(--text-sec);margin-top:3px;">
+                Code: <strong>${escapeHtml(rm.roomCode)}</strong> · Host: ${escapeHtml(rm.hostName || "Player 1")} · ${rm.playerCount || 1}/2 Players
+              </div>
+            </div>
+            <button class="btn-primary btn-pill btn-sm" data-join-code="${escapeHtml(rm.roomCode)}">Join P2</button>
+          </div>
+        `)
+        .join("");
+      netplayOpenRoomsList.querySelectorAll("[data-join-code]").forEach((btn) => {
+        btn.addEventListener("click", () => joinWebNetplayRoom(btn.getAttribute("data-join-code")));
+      });
+    } catch (_) {
+      netplayOpenRoomsList.innerHTML = `<div style="font-size:12px;color:#f87171;">Could not load active rooms.</div>`;
+    }
+  }
+
+  function openNetplayJoinModal(prefillCode) {
+    if (netplayJoinCodeInput && prefillCode) {
+      netplayJoinCodeInput.value = String(prefillCode).toUpperCase();
+    }
+    if (netplayJoinModal) netplayJoinModal.classList.remove("hidden");
+    refreshOpenNetplayRooms();
+  }
+
+  function closeNetplayJoinModal() {
+    if (netplayJoinModal) netplayJoinModal.classList.add("hidden");
+  }
+
+  function sendGuestNetplayEvents(events) {
+    if (!netplayState.guestRoom || !netplayState.guestToken || !events.length) return;
+    fetch("/api/arcade/netplay/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roomCode: netplayState.guestRoom.roomCode,
+        token: netplayState.guestToken,
+        events,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function setGuestNetplayBtn(btnId, down) {
+    if (!!netplayState.guestPressed[btnId] === !!down) return;
+    netplayState.guestPressed[btnId] = !!down;
+    sendGuestNetplayEvents([{ btn: btnId, down: !!down, player: 1 }]);
+  }
+
+  async function guestFrameFetchLoop() {
+    while (netplayState.guestFrameLoopActive && netplayState.guestRoom) {
+      try {
+        const url = `/api/arcade/netplay/frame?room=${encodeURIComponent(netplayState.guestRoom.roomCode)}&since=${netplayState.guestFrameSeq}`;
+        const resp = await fetch(url, { cache: "no-store" });
+        if (resp.status === 200) {
+          const seqHdr = Number(resp.headers.get("X-Frame-Seq") || "0");
+          if (seqHdr > netplayState.guestFrameSeq) netplayState.guestFrameSeq = seqHdr;
+          const blob = await resp.blob();
+          const objUrl = URL.createObjectURL(blob);
+          if (netplayGuestScreen) {
+            const old = netplayGuestScreen.dataset.blobUrl;
+            netplayGuestScreen.src = objUrl;
+            netplayGuestScreen.dataset.blobUrl = objUrl;
+            if (old) URL.revokeObjectURL(old);
+          }
+          if (netplayGuestWaiting) netplayGuestWaiting.classList.add("hidden");
+          if (netplayGuestLiveStatus) netplayGuestLiveStatus.textContent = `Live 2P Stream · Frame #${netplayState.guestFrameSeq}`;
+          await new Promise((r) => setTimeout(r, 40));
+        } else if (resp.status === 404) {
+          if (netplayGuestLiveStatus) netplayGuestLiveStatus.textContent = "Host closed the 2P room";
+          showToast("Player 1 closed the 2P room");
+          break;
+        } else {
+          await new Promise((r) => setTimeout(r, 65));
+        }
+      } catch (_) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+  }
+
+  function pollGuestWebGamepad() {
+    if (!netplayState.guestRoom) return;
+    try {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      let pad = null;
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i].connected) { pad = pads[i]; break; }
+      }
+      if (pad) {
+        const b = pad.buttons || [];
+        const ax = pad.axes || [];
+        const st = {
+          0: !!(b[0] && b[0].pressed),
+          8: !!(b[1] && b[1].pressed),
+          1: !!(b[2] && b[2].pressed),
+          9: !!(b[3] && b[3].pressed),
+          10: !!(b[4] && b[4].pressed),
+          11: !!(b[5] && b[5].pressed),
+          2: !!(b[8] && b[8].pressed),
+          3: !!(b[9] && b[9].pressed),
+          4: !!(b[12] && b[12].pressed) || (ax[1] || 0) < -0.45,
+          5: !!(b[13] && b[13].pressed) || (ax[1] || 0) > 0.45,
+          6: !!(b[14] && b[14].pressed) || (ax[0] || 0) < -0.45,
+          7: !!(b[15] && b[15].pressed) || (ax[0] || 0) > 0.45,
+        };
+        const evs = [];
+        Object.keys(st).forEach((k) => {
+          const id = Number(k);
+          if (!!netplayState.guestGpPrev[id] !== st[id]) {
+            netplayState.guestGpPrev[id] = st[id];
+            evs.push({ btn: id, down: st[id], player: 1 });
+          }
+        });
+        if (evs.length) sendGuestNetplayEvents(evs);
+      }
+    } catch (_) {}
+    netplayState.guestGamepadRaf = requestAnimationFrame(pollGuestWebGamepad);
+  }
+
+  async function joinWebNetplayRoom(rawCode) {
+    const code = String(rawCode || (netplayJoinCodeInput && netplayJoinCodeInput.value) || "").trim().toUpperCase();
+    const guestName = String((netplayJoinNameInput && netplayJoinNameInput.value) || "Player 2").trim() || "Player 2";
+    if (!code) {
+      showToast("Enter a 6-character Room Code");
+      return;
+    }
+    try {
+      const resp = await fetch("/api/arcade/netplay/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomCode: code, guestName }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok || !data.room) {
+        showToast(data.error || "Could not join room");
+        return;
+      }
+      closeNetplayJoinModal();
+      netplayState.guestRoom = data.room;
+      netplayState.guestToken = data.guestToken;
+      netplayState.guestFrameSeq = 0;
+      netplayState.guestPressed = {};
+      netplayState.guestGpPrev = {};
+      netplayState.guestFrameLoopActive = true;
+
+      if (netplayGuestSysBadge) {
+        const isSnes = data.room.system === "snes";
+        netplayGuestSysBadge.textContent = isSnes ? "SNES" : "NES";
+        netplayGuestSysBadge.className = "arcade-sys-badge " + (isSnes ? "snes" : "nes");
+      }
+      if (netplayGuestTitle) netplayGuestTitle.textContent = data.room.title || "Retro Game";
+      if (netplayGuestRoomPill) netplayGuestRoomPill.textContent = `Room ${data.room.roomCode}`;
+      if (netplayGuestWaiting) netplayGuestWaiting.classList.remove("hidden");
+      if (netplayGuestLiveStatus) netplayGuestLiveStatus.textContent = `Joined ${data.room.hostName || "Player 1"} as Player 2`;
+      if (netplayGuestModal) netplayGuestModal.classList.remove("hidden");
+
+      guestFrameFetchLoop();
+      clearInterval(netplayState.guestHeartbeatTimer);
+      netplayState.guestHeartbeatTimer = setInterval(() => {
+        if (!netplayState.guestRoom || !netplayState.guestToken) return;
+        fetch(`/api/arcade/netplay/poll?room=${encodeURIComponent(netplayState.guestRoom.roomCode)}&roomToken=${encodeURIComponent(netplayState.guestToken)}&since=0`).catch(() => {});
+      }, 3500);
+      cancelAnimationFrame(netplayState.guestGamepadRaf);
+      netplayState.guestGamepadRaf = requestAnimationFrame(pollGuestWebGamepad);
+      showToast(`Joined Room ${data.room.roomCode} as Player 2!`);
+    } catch (_) {
+      showToast("Failed to join 2P room");
+    }
+  }
+
+  function closeNetplayGuestModal() {
+    netplayState.guestFrameLoopActive = false;
+    clearInterval(netplayState.guestHeartbeatTimer);
+    cancelAnimationFrame(netplayState.guestGamepadRaf);
+    if (netplayState.guestRoom && netplayState.guestToken) {
+      fetch("/api/arcade/netplay/leave", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomCode: netplayState.guestRoom.roomCode,
+          token: netplayState.guestToken,
+        }),
+      }).catch(() => {});
+    }
+    netplayState.guestRoom = null;
+    netplayState.guestToken = "";
+    netplayState.guestPressed = {};
+    if (netplayGuestModal) netplayGuestModal.classList.add("hidden");
+  }
+
+  const GUEST_KB_MAP = {
+    ArrowUp: 4, KeyW: 4,
+    ArrowDown: 5, KeyS: 5,
+    ArrowLeft: 6, KeyA: 6,
+    ArrowRight: 7, KeyD: 7,
+    KeyZ: 8, KeyK: 8,
+    KeyX: 0, KeyJ: 0,
+    KeyC: 9, KeyI: 9,
+    KeyV: 1, KeyU: 1,
+    KeyQ: 10, KeyE: 11,
+    Enter: 3, ShiftRight: 2, ShiftLeft: 2, Space: 2,
+  };
+  window.addEventListener("keydown", (e) => {
+    if (!netplayState.guestRoom) return;
+    const id = GUEST_KB_MAP[e.code];
+    if (id === undefined) return;
+    e.preventDefault();
+    if (!e.repeat) setGuestNetplayBtn(id, true);
+  });
+  window.addEventListener("keyup", (e) => {
+    if (!netplayState.guestRoom) return;
+    const id = GUEST_KB_MAP[e.code];
+    if (id === undefined) return;
+    e.preventDefault();
+    setGuestNetplayBtn(id, false);
+  });
+
+  document.querySelectorAll("[data-np-btn]").forEach((el) => {
+    const id = Number(el.getAttribute("data-np-btn"));
+    const downFn = (e) => { e.preventDefault(); el.classList.add("pressed"); setGuestNetplayBtn(id, true); };
+    const upFn = (e) => { e.preventDefault(); el.classList.remove("pressed"); setGuestNetplayBtn(id, false); };
+    el.addEventListener("pointerdown", downFn);
+    el.addEventListener("pointerup", upFn);
+    el.addEventListener("pointercancel", upFn);
+    el.addEventListener("pointerleave", upFn);
+  });
+
+  if (arcade2pBtn) arcade2pBtn.addEventListener("click", openNetplayHostModal);
+  if (netplayHostClose) netplayHostClose.addEventListener("click", closeNetplayHostModal);
+  if (netplayHostDone) netplayHostDone.addEventListener("click", closeNetplayHostModal);
+  if (netplayCreateBtn) netplayCreateBtn.addEventListener("click", startWebNetplayHostRoom);
+  if (netplayCloseRoomBtn) netplayCloseRoomBtn.addEventListener("click", stopWebNetplayHostRoom);
+  if (netplayCopyCodeBtn) {
+    netplayCopyCodeBtn.addEventListener("click", () => {
+      if (netplayState.hostRoom && navigator.clipboard) {
+        navigator.clipboard.writeText(netplayState.hostRoom.roomCode).then(() => showToast("Copied 2P Room Code!"));
+      }
+    });
+  }
+  if (netplayCopyLinkBtn) {
+    netplayCopyLinkBtn.addEventListener("click", () => {
+      const txt = netplayShareUrlEl ? netplayShareUrlEl.textContent : "";
+      if (txt && navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => showToast("Copied 2P Join Link!"));
+      }
+    });
+  }
+  if (netplayP2KbToggle) {
+    netplayP2KbToggle.addEventListener("change", () => {
+      postToArcadeFrame({ type: "lootstream_set_p2_keyboard", enabled: !!netplayP2KbToggle.checked });
+      updateNetplayHostUi();
+      showToast(netplayP2KbToggle.checked ? "Split Keyboard Player 2 Enabled (IJKL + O/U/P/Y)" : "Split Keyboard Player 2 Disabled");
+    });
+  }
+  if (netplayJoinClose) netplayJoinClose.addEventListener("click", closeNetplayJoinModal);
+  if (netplayJoinRefreshBtn) netplayJoinRefreshBtn.addEventListener("click", refreshOpenNetplayRooms);
+  if (netplayJoinSubmitBtn) netplayJoinSubmitBtn.addEventListener("click", () => joinWebNetplayRoom(""));
+  if (netplayGuestLeaveBtn) netplayGuestLeaveBtn.addEventListener("click", closeNetplayGuestModal);
+
   window.addEventListener("hashchange", handleHashAutoPlay);
-  refreshState();
+  refreshState().then(() => {
+    startIdleOptPolling();
+    try {
+      const params = new URLSearchParams(window.location.search || "");
+      const joinCode = (params.get("join2p") || "").trim();
+      if (joinCode) {
+        openNetplayJoinModal(joinCode);
+      }
+    } catch (_) {}
+  });
   setTimeout(async () => {
     const res = await pollStartupUpdateStatus();
     if (!res || res.status === "checking" || res.status === "idle") {

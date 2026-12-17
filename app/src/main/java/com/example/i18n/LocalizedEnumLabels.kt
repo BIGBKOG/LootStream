@@ -1,5 +1,6 @@
 package com.example.i18n
 
+import com.example.data.model.AudioNightModeLevel
 import com.example.data.model.CollectionsFilter
 import com.example.data.model.MainTab
 import com.example.data.model.MediaSortOption
@@ -17,14 +18,14 @@ fun MainTab.localizedLabel(language: AppLanguage): String = when (language) {
     AppLanguage.SPANISH -> when (this) {
         MainTab.HOME -> "Inicio"
         MainTab.LIBRARY -> "Biblioteca"
-        MainTab.UP_NEXT -> "Cola"
+        MainTab.LIVE_TV -> "TV en Vivo"
         MainTab.COLLECTIONS -> "Bóveda"
         MainTab.SETTINGS -> "Ajustes"
     }
     AppLanguage.FRENCH -> when (this) {
         MainTab.HOME -> "Accueil"
         MainTab.LIBRARY -> "Médiathèque"
-        MainTab.UP_NEXT -> "À Suivre"
+        MainTab.LIVE_TV -> "TV Direct"
         MainTab.COLLECTIONS -> "Coffre"
         MainTab.SETTINGS -> "Paramètres"
     }
@@ -137,6 +138,34 @@ fun PlayerResizeMode.localizedLabel(language: AppLanguage): String = when (langu
         PlayerResizeMode.FIT -> "Ajuster"
         PlayerResizeMode.FILL -> "Remplir"
         PlayerResizeMode.ZOOM -> "Zoom"
+    }
+}
+
+fun AudioNightModeLevel.localizedLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.ENGLISH -> title
+    AppLanguage.SPANISH -> when (this) {
+        AudioNightModeLevel.OFF -> "Estándar"
+        AudioNightModeLevel.BALANCED -> "DRC Equilibrado"
+        AudioNightModeLevel.NIGHT -> "Modo Noche"
+    }
+    AppLanguage.FRENCH -> when (this) {
+        AudioNightModeLevel.OFF -> "Standard"
+        AudioNightModeLevel.BALANCED -> "DRC Équilibré"
+        AudioNightModeLevel.NIGHT -> "Mode Nuit"
+    }
+}
+
+fun AudioNightModeLevel.localizedShortLabel(language: AppLanguage): String = when (language) {
+    AppLanguage.ENGLISH -> shortLabel
+    AppLanguage.SPANISH -> when (this) {
+        AudioNightModeLevel.OFF -> "Normal"
+        AudioNightModeLevel.BALANCED -> "DRC"
+        AudioNightModeLevel.NIGHT -> "Noche"
+    }
+    AppLanguage.FRENCH -> when (this) {
+        AudioNightModeLevel.OFF -> "Normal"
+        AudioNightModeLevel.BALANCED -> "DRC"
+        AudioNightModeLevel.NIGHT -> "Nuit"
     }
 }
 

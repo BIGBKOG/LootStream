@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCode2
@@ -81,9 +82,12 @@ import com.example.ui.density.detectIsTelevisionDevice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @Composable
 fun GameEmulatorOverlay(
@@ -143,9 +147,22 @@ fun GameEmulatorOverlay(
     var showPhoneQrCard by remember(item.id, isTelevisionDevice) {
         mutableStateOf(isTelevisionDevice)
     }
+    var showMultiplayerDialog by remember(item.id) { mutableStateOf(false) }
+    var qrTargetPlayer by remember(item.id, isTelevisionDevice) {
+        mutableIntStateOf(if (isTelevisionDevice) 0 else 1)
+    }
     var qrControllerUrl by remember(item.id) { mutableStateOf("") }
     var qrImageBitmap by remember(item.id) { mutableStateOf<ImageBitmap?>(null) }
     var connectedPhoneCount by remember(item.id) { mutableIntStateOf(0) }
+    var connectedPhonePlayers by remember(item.id) { mutableStateOf<List<ConnectedPhoneClient>>(emptyList()) }
+    var enableP2Keyboard by remember { mutableStateOf(false) }
+    var netplayHostSession by remember(item.id) { mutableStateOf<NetplayHostSession?>(null) }
+    var netplayHasGuest by remember(item.id) { mutableStateOf(false) }
+    var netplayGuestName by remember(item.id) { mutableStateOf("") }
+    var isCreatingNetplayRoom by remember(item.id) { mutableStateOf(false) }
+    var netplayError by remember(item.id) { mutableStateOf<String?>(null) }
+    val latestCapturedFrameRef = remember(item.id) { AtomicReference<ByteArray?>(null) }
+    val lastNetplayInputSeqRef = remember(item.id) { AtomicLong(0L) }
     var saveSyncStatusNote by remember(item.id) { mutableStateOf("") }
     var hapticsEnabled by remember { mutableStateOf(preferences.emulatorHapticsEnabled) }
     var swapNintendoAB by remember { mutableStateOf(preferences.emulatorSwapNintendoAB) }
@@ -155,12 +172,14 @@ fun GameEmulatorOverlay(
     }
 
     val connectedControllers by ControllerInputDispatcher.connectedControllers.collectAsState()
+    val controllerSlots by ControllerInputDispatcher.connectedControllerSlots.collectAsState()
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    LaunchedEffect(keyBinds, swapNintendoAB, capturingButton) {
+    LaunchedEffect(keyBinds, swapNintendoAB, capturingButton, enableP2Keyboard) {
         ControllerInputDispatcher.keyBinds = keyBinds
         ControllerInputDispatcher.swapNintendoAB = swapNintendoAB
         ControllerInputDispatcher.isCapturingBind = capturingButton != null
+        ControllerInputDispatcher.enablePlayer2Keyboard = enableP2Keyboard
     }
 
     LaunchedEffect(item.id, server?.serverUrl) {
@@ -229,11 +248,12 @@ fun GameEmulatorOverlay(
     DisposableEffect(item.id) {
         ControllerInputDispatcher.startMonitoring(context)
         val target = object : ControllerInputDispatcher.Target {
-            override fun onEmulatorButtonState(button: EmuButton, pressed: Boolean) {
+            override fun onEmulatorButtonState(button: EmuButton, pressed: Boolean, playerIndex: Int) {
                 val wv = webViewRef ?: return
                 val valInt = if (pressed) 1 else 0
+                val port = playerIndex.coerceIn(0, 1)
                 wv.post {
-                    wv.evaluateJavascript("window.__lsSim && window.__lsSim(${button.retroId}, $valInt);", null)
+                    wv.evaluateJavascript("window.__lsSim && window.__lsSim(${button.retroId}, $valInt, $port);", null)
                 }
             }
 
@@ -256,7 +276,7 @@ fun GameEmulatorOverlay(
     fun sendButtonInput(button: EmuButton, pressed: Boolean) {
         val wv = webViewRef ?: return
         val valInt = if (pressed) 1 else 0
-        wv.evaluateJavascript("window.__lsSim && window.__lsSim(${button.retroId}, $valInt);", null)
+        wv.evaluateJavascript("window.__lsSim && window.__lsSim(${button.retroId}, $valInt, 0);", null)
     }
 
     val activeRom = loadedRom
@@ -278,18 +298,20 @@ fun GameEmulatorOverlay(
         EmulatorSaveStore.computeGameSyncKey(item.title, effectiveSystem)
     }
 
-    // Start LAN Phone QR Controller Bridge whenever playing in TV mode or Phone QR card is open
-    val shouldRunPhoneBridge = activeRom != null && (isTelevisionDevice || showPhoneQrCard)
+    // Start LAN Phone QR Controller Bridge whenever playing in TV mode, QR card is open, or 2P dialog is open
+    val shouldRunPhoneBridge = activeRom != null && (isTelevisionDevice || showPhoneQrCard || showMultiplayerDialog || connectedPhoneCount > 0)
     val bridgeServer = remember(item.id, activeRom?.system?.id, shouldRunPhoneBridge) {
         if (!shouldRunPhoneBridge) null
         else RemoteGamepadBridgeServer(
             gameTitle = item.title,
             system = activeRom!!.system,
-            onButtonState = { retroId, pressed ->
+            defaultPlayerIndex = if (isTelevisionDevice) 0 else 1,
+            onButtonState = { playerIdx, retroId, pressed ->
                 val wv = webViewRef ?: return@RemoteGamepadBridgeServer
                 val valInt = if (pressed) 1 else 0
+                val port = playerIdx.coerceIn(0, 1)
                 wv.post {
-                    wv.evaluateJavascript("window.__lsSim && window.__lsSim($retroId, $valInt);", null)
+                    wv.evaluateJavascript("window.__lsSim && window.__lsSim($retroId, $valInt, $port);", null)
                 }
             },
             onRemoteAction = { action ->
@@ -308,12 +330,14 @@ fun GameEmulatorOverlay(
             qrControllerUrl = ""
             qrImageBitmap = null
             connectedPhoneCount = 0
+            connectedPhonePlayers = emptyList()
             onDispose {}
         } else {
             val job = coroutineScope.launch {
-                val url = withContext(Dispatchers.IO) {
-                    runCatching { bridgeServer.start() }.getOrDefault("")
+                withContext(Dispatchers.IO) {
+                    runCatching { bridgeServer.start() }
                 }
+                val url = bridgeServer.controllerUrlForPlayer(qrTargetPlayer)
                 qrControllerUrl = url
                 if (url.isNotBlank()) {
                     qrImageBitmap = withContext(Dispatchers.IO) {
@@ -326,16 +350,146 @@ fun GameEmulatorOverlay(
                     connectedPhoneCount = cnt
                 }
             }
+            val playersJob = coroutineScope.launch {
+                bridgeServer.connectedPlayers.collect { list ->
+                    connectedPhonePlayers = list
+                }
+            }
             onDispose {
                 job.cancel()
                 countJob.cancel()
+                playersJob.cancel()
                 bridgeServer.stop()
+            }
+        }
+    }
+
+    LaunchedEffect(bridgeServer, qrTargetPlayer) {
+        val srv = bridgeServer ?: return@LaunchedEffect
+        val url = srv.controllerUrlForPlayer(qrTargetPlayer)
+        if (url.isNotBlank()) {
+            qrControllerUrl = url
+            qrImageBitmap = withContext(Dispatchers.IO) {
+                QrCodeGenerator.generateQrImageBitmap(url, 340)
+            }
+        }
+    }
+
+    // Periodic frame capture when a QR Phone Player or Online/Tailscale Netplay Room needs live video
+    val needsVideoCapture = isCoreReady && (connectedPhoneCount > 0 || netplayHostSession != null)
+    LaunchedEffect(needsVideoCapture, webViewRef) {
+        if (!needsVideoCapture) return@LaunchedEffect
+        while (isActive) {
+            webViewRef?.evaluateJavascript("window.__lsCaptureFrame && window.__lsCaptureFrame(288, 0.58);", null)
+            delay(70L)
+        }
+    }
+
+    // Online / Tailscale Netplay Host Relay loop: uploads live frames + polls P2 button presses
+    LaunchedEffect(netplayHostSession, server?.id) {
+        val sess = netplayHostSession ?: return@LaunchedEffect
+        val srv = server ?: return@LaunchedEffect
+        lastNetplayInputSeqRef.set(0L)
+
+        fun applyEvents(events: List<NetplayInputEvent>) {
+            if (events.isEmpty()) return
+            val wv = webViewRef ?: return
+            val js = buildString {
+                for (ev in events) {
+                    if (ev.seq > lastNetplayInputSeqRef.get()) {
+                        lastNetplayInputSeqRef.set(ev.seq)
+                    }
+                    val valInt = if (ev.down) 1 else 0
+                    append("window.__lsSim && window.__lsSim(${ev.btn}, $valInt, ${ev.player});")
+                }
+            }
+            if (js.isNotEmpty()) {
+                wv.post { wv.evaluateJavascript(js, null) }
+            }
+        }
+
+        val frameJob = launch {
+            while (isActive) {
+                val frame = latestCapturedFrameRef.getAndSet(null)
+                if (frame != null && frame.isNotEmpty()) {
+                    val res = NetplayHostClient.pushFrame(
+                        context = context,
+                        server = srv,
+                        session = sess,
+                        jpegBytes = frame,
+                        sinceInputSeq = lastNetplayInputSeqRef.get()
+                    )
+                    if (res != null) {
+                        if (res.hasGuest && !netplayHasGuest) {
+                            toastBanner = "Player 2 joined: ${res.guestName.ifBlank { "Player 2" }}"
+                        }
+                        netplayHasGuest = res.hasGuest
+                        netplayGuestName = res.guestName
+                        applyEvents(res.events)
+                    }
+                }
+                delay(75L)
+            }
+        }
+
+        val inputJob = launch {
+            while (isActive) {
+                val poll = NetplayHostClient.pollRoom(
+                    context = context,
+                    server = srv,
+                    baseUrl = sess.baseUrl,
+                    roomCode = sess.room.roomCode,
+                    roomToken = sess.hostToken,
+                    sinceInputSeq = lastNetplayInputSeqRef.get()
+                )
+                if (poll != null && poll.ok) {
+                    if (poll.hasGuest && !netplayHasGuest) {
+                        toastBanner = "Player 2 joined: ${poll.guestName.ifBlank { "Player 2" }}"
+                    }
+                    netplayHasGuest = poll.hasGuest
+                    netplayGuestName = poll.guestName
+                    applyEvents(poll.events)
+                }
+                delay(42L)
+            }
+        }
+
+        frameJob.join()
+        inputJob.join()
+    }
+
+    DisposableEffect(item.id) {
+        onDispose {
+            val activeSess = netplayHostSession
+            if (activeSess != null && server != null) {
+                coroutineScope.launch {
+                    NetplayHostClient.leaveRoom(
+                        context = context,
+                        server = server,
+                        baseUrl = activeSess.baseUrl,
+                        roomCode = activeSess.room.roomCode,
+                        roomToken = activeSess.hostToken
+                    )
+                }
             }
         }
     }
 
     fun triggerExitWithAutoSave() {
         if (isAutoSavingOnExit) return
+        val activeSess = netplayHostSession
+        if (activeSess != null && server != null) {
+            netplayHostSession = null
+            coroutineScope.launch {
+                NetplayHostClient.leaveRoom(
+                    context = context,
+                    server = server,
+                    baseUrl = activeSess.baseUrl,
+                    roomCode = activeSess.room.roomCode,
+                    roomToken = activeSess.hostToken
+                )
+            }
+        }
         val rom = activeRom
         val wv = webViewRef
         if (rom == null || !isCoreReady || wv == null) {
@@ -406,6 +560,11 @@ fun GameEmulatorOverlay(
                 isRetroArch = isRetroArch,
                 connectedControllers = connectedControllers,
                 connectedPhoneCount = connectedPhoneCount,
+                isMultiplayerActive = netplayHostSession != null ||
+                    connectedPhonePlayers.any { it.playerIndex == 1 } ||
+                    controllerSlots.any { it.playerIndex == 1 } ||
+                    enableP2Keyboard,
+                netplayRoomCode = netplayHostSession?.room?.roomCode.orEmpty(),
                 saveSyncStatusNote = saveSyncStatusNote,
                 showTouchControls = showTouchControls,
                 showPhoneQrCard = showPhoneQrCard,
@@ -423,6 +582,7 @@ fun GameEmulatorOverlay(
                     }
                 },
                 onTogglePhoneQr = { showPhoneQrCard = !showPhoneQrCard },
+                onOpenMultiplayer = { showMultiplayerDialog = true },
                 onOpenControls = { showControlsDialog = true },
                 onOpenRetroArchMenu = { showRetroArchMenu = true },
                 onToggleFastForward = {
@@ -618,6 +778,12 @@ fun GameEmulatorOverlay(
                                                     }
                                                 }
                                             }
+                                        }
+                                    },
+                                    onVideoFrame = { jpegBytes ->
+                                        bridgeServer?.updateLatestFrameJpeg(jpegBytes)
+                                        if (netplayHostSession != null) {
+                                            latestCapturedFrameRef.set(jpegBytes)
                                         }
                                     }
                                 )
@@ -910,6 +1076,71 @@ fun GameEmulatorOverlay(
             onDismiss = { showRetroArchMenu = false }
         )
     }
+
+    if (showMultiplayerDialog) {
+        EmulatorMultiplayerDialog(
+            gameTitle = item.title,
+            system = effectiveSystem,
+            server = server,
+            connectedPhonePlayers = connectedPhonePlayers,
+            qrTargetPlayer = qrTargetPlayer,
+            qrControllerUrl = qrControllerUrl,
+            qrBitmap = qrImageBitmap,
+            controllerSlots = controllerSlots,
+            enableP2Keyboard = enableP2Keyboard,
+            netplayHostSession = netplayHostSession,
+            netplayGuestName = netplayGuestName,
+            netplayHasGuest = netplayHasGuest,
+            isCreatingNetplayRoom = isCreatingNetplayRoom,
+            netplayError = netplayError,
+            onSelectQrTargetPlayer = { qrTargetPlayer = it },
+            onSwapControllers = { ControllerInputDispatcher.swapControllerPlayers() },
+            onAssignController = { devId, pIdx -> ControllerInputDispatcher.assignControllerToPlayer(devId, pIdx) },
+            onToggleP2Keyboard = { enableP2Keyboard = it },
+            onStartHostNetplayRoom = {
+                val srv = server ?: return@EmulatorMultiplayerDialog
+                coroutineScope.launch {
+                    isCreatingNetplayRoom = true
+                    netplayError = null
+                    NetplayHostClient.createRoom(
+                        context = context,
+                        server = srv,
+                        itemId = item.remoteItemId ?: item.id,
+                        title = item.title,
+                        system = effectiveSystem.id,
+                        coreId = resolvedCore.id,
+                        hostName = "${android.os.Build.MODEL}".trim().ifBlank { "Player 1" }
+                    ).onSuccess { created ->
+                        netplayHostSession = created
+                        netplayHasGuest = false
+                        netplayGuestName = ""
+                        toastBanner = "2P Room ${created.room.roomCode} Ready!"
+                    }.onFailure { err ->
+                        netplayError = err.message ?: "Unable to create 2P room"
+                    }
+                    isCreatingNetplayRoom = false
+                }
+            },
+            onStopHostNetplayRoom = {
+                val activeSess = netplayHostSession
+                netplayHostSession = null
+                netplayHasGuest = false
+                netplayGuestName = ""
+                if (activeSess != null && server != null) {
+                    coroutineScope.launch {
+                        NetplayHostClient.leaveRoom(
+                            context = context,
+                            server = server,
+                            baseUrl = activeSess.baseUrl,
+                            roomCode = activeSess.room.roomCode,
+                            roomToken = activeSess.hostToken
+                        )
+                    }
+                }
+            },
+            onDismiss = { showMultiplayerDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -1111,6 +1342,8 @@ private fun EmulatorTopHudBar(
     isRetroArch: Boolean,
     connectedControllers: List<String>,
     connectedPhoneCount: Int,
+    isMultiplayerActive: Boolean,
+    netplayRoomCode: String,
     saveSyncStatusNote: String,
     showTouchControls: Boolean,
     showPhoneQrCard: Boolean,
@@ -1122,6 +1355,7 @@ private fun EmulatorTopHudBar(
     onBack: () -> Unit,
     onToggleTouch: () -> Unit,
     onTogglePhoneQr: () -> Unit,
+    onOpenMultiplayer: () -> Unit,
     onOpenControls: () -> Unit,
     onOpenRetroArchMenu: () -> Unit,
     onToggleFastForward: () -> Unit,
@@ -1205,6 +1439,15 @@ private fun EmulatorTopHudBar(
                     modifier = Modifier.size(19.dp)
                 )
             }
+        }
+
+        IconButton(onClick = onOpenMultiplayer, modifier = Modifier.testTag("emu_multiplayer_button")) {
+            Icon(
+                Icons.Default.Groups,
+                contentDescription = "2-Player Multiplayer",
+                tint = if (isMultiplayerActive) Color(0xFF00FF87) else Color(0xFFC084FC),
+                modifier = Modifier.size(20.dp)
+            )
         }
 
         IconButton(onClick = onTogglePhoneQr, modifier = Modifier.testTag("emu_qr_controller_button")) {

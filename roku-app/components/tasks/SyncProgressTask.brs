@@ -18,7 +18,13 @@ sub RunSync()
     endpoint = validated.url + "/api/items/" + LsUrlEncode(itemId) + "/" + action
     payload = {}
 
-    if action = "progress" then
+    if action = "iptv_favorite" then
+        endpoint = validated.url + "/api/dvr/iptv/channel/favorite"
+        payload = {
+            channelId: itemId,
+            isFavorite: m.top.isFavorite
+        }
+    else if action = "progress" then
         payload = {
             positionMs: m.top.positionMs,
             durationMs: m.top.durationMs,

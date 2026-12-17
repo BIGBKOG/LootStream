@@ -1,7 +1,7 @@
 {
   "name": "LootStream Web Hub",
   "short_name": "LootStream",
-  "description": "Official v2.1.0 portal and multi-platform download hub for LootStream personal media streaming, auto Live TV, IMDb messy file detection, and synced retro arcade with TV QR Phone Controller.",
+  "description": "Official v2.2.0 portal and multi-platform download hub for LootStream personal media streaming, auto Live TV, IMDb messy file detection, and synced retro arcade with TV QR Phone Controller.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0E1015",

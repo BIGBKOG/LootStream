@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
 
         when (intent.action) {
             AppShortcutHelper.ACTION_UP_NEXT -> {
-                viewModel.selectTab(MainTab.UP_NEXT)
+                viewModel.selectTab(MainTab.LIVE_TV)
                 AppShortcutHelper.reportShortcutUsed(this, AppShortcutHelper.ID_UP_NEXT)
             }
             AppShortcutHelper.ACTION_LIBRARY -> {
@@ -186,8 +186,8 @@ class MainActivity : ComponentActivity() {
         val targetTab = intent.getStringExtra(AppShortcutHelper.EXTRA_TARGET_TAB)
             ?: intent.getStringExtra("EXTRA_TARGET_TAB")
         when (targetTab) {
-            "QUEUE", "UP_NEXT" -> {
-                viewModel.selectTab(MainTab.UP_NEXT)
+            "LIVE_TV", "QUEUE", "UP_NEXT" -> {
+                viewModel.selectTab(MainTab.LIVE_TV)
                 AppShortcutHelper.reportShortcutUsed(this, AppShortcutHelper.ID_UP_NEXT)
             }
             "LIBRARY" -> {

@@ -571,3 +571,27 @@ function LsJoin(arr as object, sep as string) as string
     return out
 end function
 
+function LsFormatEpochTimeMs(msVal as dynamic) as string
+    if msVal = invalid then return ""
+    t = type(msVal)
+    if t <> "roInt" and t <> "roInteger" and t <> "Integer" and t <> "roFloat" and t <> "Float" and t <> "Double" and t <> "roDouble" and t <> "LongInteger" and t <> "roLongInteger" then
+        return ""
+    end if
+    secVal = Int(msVal / 1000)
+    if secVal <= 0 then return ""
+    dt = CreateObject("roDateTime")
+    if dt = invalid then return ""
+    dt.FromSeconds(secVal)
+    dt.ToLocalTime()
+    hr = dt.GetHours()
+    mn = dt.GetMinutes()
+    ampm = "AM"
+    if hr >= 12 then ampm = "PM"
+    hr12 = hr mod 12
+    if hr12 = 0 then hr12 = 12
+    mnStr = mn.ToStr()
+    if mn < 10 then mnStr = "0" + mnStr
+    return hr12.ToStr() + ":" + mnStr + " " + ampm
+end function
+
+

@@ -43,6 +43,8 @@ sub Init()
     m.activeProfileName = "Default"
     m.profiles = []
     m.allItems = []
+    m.liveChannels = []
+    m.dvrRecordings = []
     m.pendingPairHostUrl = ""
     m.pendingPairMode = "" ' "MANUAL_IP", "QUICK_CODE", "PIN_OR_CODE"
     m.activeDialogMode = ""
@@ -285,11 +287,19 @@ sub OnLibraryFetched()
     m.activeProfileName = res.activeProfileName
     m.activeServerName = res.serverName
     m.allItems = res.items
+    m.liveChannels = res.Lookup("liveChannels")
+    if m.liveChannels = invalid then m.liveChannels = []
+    m.dvrRecordings = res.Lookup("dvrRecordings")
+    if m.dvrRecordings = invalid then m.dvrRecordings = []
+    activeDvrCount = LsToInt(res.Lookup("activeDvrCount"), 0)
 
     m.homeScreen.serverName = m.activeServerName
     m.homeScreen.hostUrl = m.activeHostUrl
     m.homeScreen.activeProfileName = m.activeProfileName
     m.homeScreen.allItems = m.allItems
+    m.homeScreen.liveChannels = m.liveChannels
+    m.homeScreen.dvrRecordings = m.dvrRecordings
+    m.homeScreen.activeDvrCount = activeDvrCount
     m.homeScreen.callFunc("FocusContent")
 end sub
 
@@ -379,6 +389,7 @@ sub LaunchPlayer(req as object)
     m.playerScreen.token = m.activeToken
     m.playerScreen.profileId = m.activeProfileId
     m.playerScreen.profileName = m.activeProfileName
+    m.playerScreen.liveChannels = m.liveChannels
     m.playerScreen.visible = true
     m.playerScreen.playRequest = req
 end sub
@@ -399,12 +410,20 @@ sub OnDetailToggleFavorite()
     t.hostUrl = m.activeHostUrl
     t.token = m.activeToken
     t.itemId = it.id
-    t.action = "favorite"
+    if it.mediaType = "LIVE_TV" then
+        t.action = "iptv_favorite"
+    else
+        t.action = "favorite"
+    end if
     t.isFavorite = nextFav
     t.control = "RUN"
     m.favSyncTask = t
 
-    UpdateLocalItemField(it.id, { isFavorite: nextFav })
+    if it.mediaType = "LIVE_TV" then
+        UpdateLocalLiveChannelField(it.id, { isFavorite: nextFav })
+    else
+        UpdateLocalItemField(it.id, { isFavorite: nextFav })
+    end if
     it.isFavorite = nextFav
     m.detailOverlay.item = it
 end sub
@@ -488,6 +507,21 @@ sub UpdateLocalItemField(itemId as string, updates as object)
     m.homeScreen.allItems = m.allItems
 end sub
 
+sub UpdateLocalLiveChannelField(channelId as string, updates as object)
+    if m.liveChannels = invalid then return
+    for i = 0 to m.liveChannels.Count() - 1
+        ch = m.liveChannels[i]
+        if ch.id = channelId then
+            for each k in updates
+                ch[k] = updates[k]
+            end for
+            m.liveChannels[i] = ch
+            exit for
+        end if
+    end for
+    m.homeScreen.liveChannels = m.liveChannels
+end sub
+
 function FindItemById(itemId as string) as object
     if m.allItems = invalid then return invalid
     for each it in m.allItems
@@ -512,7 +546,7 @@ sub OpenQuickMenuDialog()
     dlg = CreateObject("roSGNode", "Dialog")
     dlg.title = "LootStream Local Menu"
     dlg.message = "Connected to " + m.activeServerName
-    dlg.buttons = ["Search Library", "Switch Profile", "Sync Library", "Switch Host", "Close"]
+    dlg.buttons = ["Live TV", "Search Library", "Switch Profile", "Sync Library", "Switch Host", "Close"]
     dlg.observeField("buttonSelected", "OnDialogButtonSelected")
     m.activeDialogMode = "QUICK_MENU"
     m.top.dialog = dlg
@@ -585,6 +619,8 @@ sub OnDialogButtonSelected()
             m.activeToken = ""
             m.activeServerName = ""
             m.allItems = []
+            m.liveChannels = []
+            m.dvrRecordings = []
             ShowConnectScreen()
             StartHostDiscovery()
         else
@@ -592,12 +628,14 @@ sub OnDialogButtonSelected()
         end if
     else if mode = "QUICK_MENU" then
         if idx = 0 then
-            OnHomeRequestSearch()
+            m.homeScreen.callFunc("SelectLiveTvTab")
         else if idx = 1 then
-            OnHomeRequestProfilePicker()
+            OnHomeRequestSearch()
         else if idx = 2 then
-            FetchLibrary()
+            OnHomeRequestProfilePicker()
         else if idx = 3 then
+            FetchLibrary()
+        else if idx = 4 then
             OnHomeRequestSwitchHost()
         else
             m.homeScreen.callFunc("FocusContent")

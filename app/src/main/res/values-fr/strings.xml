@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">LootStream</string>
-    <string name="shortcut_up_next_short">À suivre</string>
-    <string name="shortcut_up_next_long">Reprendre la lecture &amp; File</string>
+    <string name="shortcut_up_next_short">TV Direct</string>
+    <string name="shortcut_up_next_long">TV Direct, Chaînes Auto &amp; IPTV</string>
     <string name="shortcut_library_short">Médiathèque</string>
     <string name="shortcut_library_long">Ouvrir la Médiathèque</string>
     <string name="shortcut_favorites_short">Collections</string>

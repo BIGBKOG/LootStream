@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InstallMobile
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.HostConnectionHealth
 import com.example.data.model.HostProfile
 import com.example.data.model.MainTab
 import com.example.data.model.MediaLibraryStats
@@ -80,6 +83,8 @@ import com.example.data.remote.GitHubAppUpdateInfo
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
+import com.example.ui.channels.AnimatedDvrRecordingPill
+import com.example.ui.components.ConnectionQualityPill
 import com.example.ui.components.ExpressiveTopActionBar
 import com.example.ui.components.ProfileAvatarCircle
 import com.example.ui.components.desktopPointerHand
@@ -120,7 +125,13 @@ internal fun HomeTopBarChrome(
     onDismissUpdateBanner: (String) -> Unit = {},
     isOfflineModeEnabled: Boolean = false,
     downloadedCount: Int = 0,
-    onToggleOfflineMode: () -> Unit = {}
+    onToggleOfflineMode: () -> Unit = {},
+    primaryConnectionHealth: HostConnectionHealth? = null,
+    onConnectionHealthClick: () -> Unit = {},
+    unifiedHostCount: Int = 0,
+    onUnifiedHostsClick: () -> Unit = {},
+    activeDvrCount: Int = 0,
+    onActiveDvrClick: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val screenDensityInfo = LocalScreenDensityInfo.current
@@ -182,7 +193,7 @@ internal fun HomeTopBarChrome(
                             s.subtitleHome.uppercase()
                         }
                         MainTab.LIBRARY -> s.subtitleLibrary.uppercase()
-                        MainTab.UP_NEXT -> s.subtitleUpNext.uppercase()
+                        MainTab.LIVE_TV -> s.subtitleLiveTv.uppercase()
                         MainTab.COLLECTIONS -> s.subtitleVault.uppercase()
                         MainTab.SETTINGS -> s.subtitleSettings.uppercase()
                     }
@@ -212,6 +223,73 @@ internal fun HomeTopBarChrome(
                 onToggleOfflineMode = onToggleOfflineMode,
                 isLowEndOptimization = isLowEndOptimization
             )
+        }
+
+        AnimatedVisibility(
+            visible = ((connectedServersCount > 0 && !isOfflineModeEnabled) || activeDvrCount > 0) && currentTab != MainTab.SETTINGS,
+            enter = ExpressiveMotion.expressiveExpandEnter(reducedMotion),
+            exit = ExpressiveMotion.expressiveCollapseExit(reducedMotion)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = screenDensityInfo.adaptiveHorizontalPadding, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (connectedServersCount > 0 && !isOfflineModeEnabled) {
+                    ConnectionQualityPill(
+                        health = primaryConnectionHealth,
+                        onClick = onConnectionHealthClick,
+                        testTagName = "home_connection_quality_pill"
+                    )
+                }
+                if (activeDvrCount > 0) {
+                    AnimatedDvrRecordingPill(
+                        label = if (activeDvrCount > 1) "REC ($activeDvrCount)" else "REC",
+                        onClick = onActiveDvrClick,
+                        containerColor = Color(0xCCDC2626),
+                        borderColor = Color(0xFFFCA5A5),
+                        beaconColor = Color.White,
+                        testTagName = "home_topbar_dvr_rec_pill"
+                    )
+                }
+                if (unifiedHostCount > 1 && connectedServersCount > 0 && !isOfflineModeEnabled) {
+                    Surface(
+                        onClick = onUnifiedHostsClick,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_unified_hosts_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Dns,
+                                contentDescription = s.unifiedHostsConnectedBadge,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${s.unifiedHostsConnectedBadge} • $unifiedHostCount",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(

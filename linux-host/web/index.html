@@ -69,6 +69,17 @@
           <span>TV Shows</span>
           <span class="nav-count" id="count-shows">0</span>
         </button>
+        <button class="nav-btn" data-view="dvr">
+          <span class="nav-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="13" rx="2.5"/><path d="M8 3l4 4 4-4"/><circle cx="7.5" cy="13.5" r="2" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span>Live TV &amp; DVR</span>
+          <span class="dvr-rec-beacon hidden" id="sidebar-dvr-rec-dot" title="DVR Recording Active">
+            <span class="dvr-rec-beacon-ring"></span>
+            <span class="dvr-rec-beacon-core"></span>
+          </span>
+          <span class="nav-count" id="count-dvr">0</span>
+        </button>
         <button class="nav-btn" data-view="music">
           <span class="nav-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
@@ -138,6 +149,21 @@
           <kbd class="search-kbd">/</kbd>
         </div>
         <div class="topbar-actions">
+          <button class="dvr-hdr-pill hidden" id="btn-dvr-hdr-pill" title="DVR Recording Active — Click to open Live TV &amp; DVR">
+            <span class="dvr-rec-beacon">
+              <span class="dvr-rec-beacon-ring"></span>
+              <span class="dvr-rec-beacon-core"></span>
+            </span>
+            <span id="dvr-hdr-text">REC</span>
+          </button>
+          <button class="unified-hdr-pill" id="btn-unified-hdr-pill" title="Unified Multi-Host Library Status — Click to link LAN &amp; Tailscale machines">
+            <span class="unified-hdr-dot"></span>
+            <span id="unified-hdr-text">1 Host</span>
+          </button>
+          <button class="opt-hdr-pill" id="btn-opt-hdr-pill" title="Background AV1 / HEVC Transcoding Status — Click to configure">
+            <span class="opt-hdr-dot"></span>
+            <span id="opt-hdr-text">BG AV1/HEVC: Off</span>
+          </button>
           <button class="btn-glass btn-pill profile-top-btn" id="btn-profile-top" title="Switch, Add, or Limit Host Profiles">
             <span class="profile-dot" id="top-profile-dot">M</span>
             <span id="top-profile-name">Main</span>
@@ -196,6 +222,7 @@
       </div>
     </div>
     <div class="music-dock-right">
+      <button class="btn-ghost btn-pill btn-sm" id="music-drc-btn" title="Night Mode / DRC audio leveling">DRC: Off</button>
       <span class="vol-label" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
       </span>
@@ -213,6 +240,7 @@
         <div class="theater-subtitle" id="theater-subtitle">LootStream Direct Stream</div>
       </div>
       <div class="theater-actions">
+        <button class="btn-danger btn-pill btn-sm hidden" id="theater-rec-btn" title="Record or stop recording this live channel">&#9679; Record DVR</button>
         <button class="btn-ghost btn-pill btn-sm" id="theater-fav-btn">Favorite</button>
         <button class="btn-ghost btn-pill btn-sm" id="theater-watched-btn">Mark Watched</button>
         <select id="theater-quality" class="speed-select" title="Hardware Transcode / Stream Quality">
@@ -233,6 +261,11 @@
           <option value="1.5">1.5x</option>
           <option value="2">2.0x</option>
         </select>
+        <select id="theater-drc" class="speed-select" title="Night Mode / Dynamic Range Compression (DRC)">
+          <option value="off" selected>DRC: Off</option>
+          <option value="balanced">DRC: Balanced</option>
+          <option value="night">Night Mode (DRC)</option>
+        </select>
         <button class="btn-ghost btn-pill btn-sm" id="theater-cc-btn" title="Subtitles / Closed Captions">CC</button>
         <button class="btn-ghost btn-pill btn-sm hidden" id="theater-edit-subs-btn" title="Edit or Create Subtitles">Edit CC</button>
         <button class="btn-ghost btn-pill btn-sm" id="theater-fit-btn">Fit</button>
@@ -241,6 +274,13 @@
       </div>
     </div>
     <div class="theater-stage">
+      <div class="theater-rec-hud-pill hidden" id="theater-stage-rec-pill">
+        <span class="dvr-rec-beacon">
+          <span class="dvr-rec-beacon-ring"></span>
+          <span class="dvr-rec-beacon-core"></span>
+        </span>
+        <span id="theater-stage-rec-text">REC • DVR ACTIVE</span>
+      </div>
       <video id="video-player" controls playsinline autoplay></video>
     </div>
     <div class="theater-footer">
@@ -284,6 +324,7 @@
         <button class="btn-glass btn-pill btn-sm" id="arcade-cheats-btn" title="Game Genie / Pro Action Replay Cheats">Cheats</button>
         <button class="btn-glass btn-pill btn-sm" id="arcade-menu-btn" title="Toggle RetroArch Quick Menu">Quick Menu</button>
         <button class="btn-glass btn-pill btn-sm hidden" id="arcade-native-ra-btn" title="Launch on Desktop RetroArch">Native RA</button>
+        <button class="btn-glass btn-pill btn-sm" id="arcade-2p-btn" title="2-Player Local &amp; Online Multiplayer">2P Co-Op</button>
         <button class="btn-glass btn-pill btn-sm" id="arcade-keybinds-btn">Key Binds</button>
         <button class="btn-ghost btn-pill btn-sm" id="arcade-save-btn">Save</button>
         <button class="btn-ghost btn-pill btn-sm" id="arcade-load-btn">Load</button>
@@ -323,6 +364,130 @@
           <button class="btn-primary btn-pill btn-sm" id="cheats-done-btn">Done</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- 2-Player NES / SNES Multiplayer Host & Local Control Modal -->
+  <div class="modal-backdrop hidden" id="netplay-host-modal">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div>
+          <h3>2-Player NES / SNES Multiplayer</h3>
+          <div class="modal-sub" id="netplay-host-sub">Play together on 2 controllers, split keyboard, or across Wi-Fi &amp; Tailscale</div>
+        </div>
+        <button class="icon-btn" id="netplay-host-close">&#10005;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="netplay-card">
+          <div class="netplay-card-title">Online / LAN / Tailscale 2-Player Room</div>
+          <div class="netplay-card-desc">Share the 6-character code or link with Player 2 on another PC, tablet, or Android phone. Player 2 sees the live screen and controls Port 2 directly.</div>
+          <div id="netplay-host-idle">
+            <button class="btn-primary btn-pill" id="netplay-create-room-btn" style="width:100%;">Host 2-Player Room</button>
+          </div>
+          <div id="netplay-host-active" class="hidden">
+            <div class="netplay-code-box">
+              <div class="netplay-code-label">ROOM CODE</div>
+              <div class="netplay-code-value" id="netplay-room-code-display">------</div>
+              <div class="netplay-status-line" id="netplay-guest-status">Waiting for Player 2 to join...</div>
+              <div class="netplay-share-url" id="netplay-share-url"></div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px;">
+              <button class="btn-glass btn-pill btn-sm" id="netplay-copy-code-btn" style="flex:1;">Copy Code</button>
+              <button class="btn-glass btn-pill btn-sm" id="netplay-copy-link-btn" style="flex:1;">Copy Join Link</button>
+              <button class="btn-danger btn-pill btn-sm" id="netplay-close-room-btn" style="flex:1;">Close Room</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="netplay-card">
+          <div class="netplay-card-title">Same-Screen Local 2-Player</div>
+          <div class="netplay-card-desc" id="netplay-local-pads-info">Plug in 2 USB/Bluetooth controllers: Controller #1 automatically plays Player 1 and Controller #2 plays Player 2.</div>
+          <label class="netplay-toggle-row">
+            <span>
+              <strong>Enable Split Keyboard Player 2</strong><br/>
+              <small style="color:var(--text-sec);">P2: I/J/K/L (D-Pad) · O (A) · U (B) · P (X) · Y (Y) · 7/8 (L/R) · N (Select) · M (Start)</small>
+            </span>
+            <input type="checkbox" id="netplay-p2-kb-toggle" />
+          </label>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;">
+          <button class="btn-primary btn-pill btn-sm" id="netplay-host-done-btn">Back to Game</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Join 2-Player Room Modal (for Player 2) -->
+  <div class="modal-backdrop hidden" id="netplay-join-modal">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div>
+          <h3>Join 2-Player NES / SNES Room</h3>
+          <div class="modal-sub">Enter Player 1's 6-character code or click an active room below</div>
+        </div>
+        <button class="icon-btn" id="netplay-join-close">&#10005;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="cheats-add-row">
+          <input type="text" id="netplay-join-code-input" class="input-dark" placeholder="Room Code (e.g. K7M4Q2)" maxlength="8" style="text-transform:uppercase;letter-spacing:2px;font-weight:800;" />
+          <input type="text" id="netplay-join-name-input" class="input-dark" placeholder="Player 2 Name" value="Player 2" maxlength="32" />
+          <button class="btn-primary btn-pill btn-sm" id="netplay-join-submit-btn">Join as P2</button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:12px;font-weight:700;color:var(--text-sec);">Active Open Rooms on Host</span>
+          <button class="btn-ghost btn-pill btn-sm" id="netplay-join-refresh-btn">Refresh</button>
+        </div>
+        <div id="netplay-open-rooms-list" class="netplay-rooms-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Player 2 Live Stream & Controller Modal -->
+  <div class="theater-modal arcade-modal hidden" id="netplay-guest-modal">
+    <div class="theater-header arcade-header">
+      <div class="theater-title-wrap">
+        <div class="theater-title">
+          <span class="arcade-sys-badge snes">PLAYER 2</span>
+          <span class="arcade-sys-badge" id="netplay-guest-sys-badge">NES</span>
+          <span id="netplay-guest-title">2-Player Game</span>
+        </div>
+        <div class="theater-subtitle" id="netplay-guest-subtitle">Connected to Player 1 · Arrows/WASD + Z/X/A/S + USB/Bluetooth Controller ready</div>
+      </div>
+      <div class="theater-actions">
+        <span class="arcade-gamepad-pill connected" id="netplay-guest-room-pill">Room ------</span>
+        <button class="btn-danger btn-pill btn-sm" id="netplay-guest-leave-btn">Leave 2P Room</button>
+      </div>
+    </div>
+    <div class="theater-stage arcade-stage netplay-guest-stage">
+      <img id="netplay-guest-screen" class="netplay-guest-screen" alt="Live 2-Player game screen" />
+      <div id="netplay-guest-waiting" class="netplay-guest-waiting">Waiting for live video frames from Player 1...</div>
+    </div>
+    <div class="netplay-touch-bar" id="netplay-guest-touch-bar">
+      <div class="np-pad-cluster">
+        <button class="np-btn" data-np-btn="6">&#9664;</button>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <button class="np-btn" data-np-btn="4">&#9650;</button>
+          <button class="np-btn" data-np-btn="5">&#9660;</button>
+        </div>
+        <button class="np-btn" data-np-btn="7">&#9654;</button>
+      </div>
+      <div class="np-pad-cluster">
+        <button class="np-btn np-pill" data-np-btn="2">SELECT</button>
+        <button class="np-btn np-pill" data-np-btn="3">START</button>
+      </div>
+      <div class="np-pad-cluster">
+        <button class="np-btn np-pill" data-np-btn="10">L</button>
+        <button class="np-btn np-face" data-np-btn="1">Y</button>
+        <button class="np-btn np-face" data-np-btn="0">B</button>
+        <button class="np-btn np-face" data-np-btn="8">A</button>
+        <button class="np-btn np-face" data-np-btn="9">X</button>
+        <button class="np-btn np-pill" data-np-btn="11">R</button>
+      </div>
+    </div>
+    <div class="theater-footer arcade-footer">
+      <span>P2 Controls: Arrows/WASD (D-Pad) · Z (A) · X (B) · A (X) · S (Y) · Q/E (L/R) · Enter (Start) · Shift (Select) · Or Plug In Any USB/Bluetooth Controller</span>
+      <span class="theater-sync-status" id="netplay-guest-live-status">Connected</span>
     </div>
   </div>
 
@@ -393,6 +558,7 @@
             </div>
           </div>
         </div>
+        <div class="detail-section hidden" id="detail-host-sources"></div>
         <div class="detail-chips" id="detail-genres"></div>
         <div class="detail-section">
           <h4>Synopsis</h4>
@@ -628,6 +794,98 @@
               <button class="btn-primary btn-pill" id="profile-create-btn" type="button">+ Create &amp; Switch</button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import IPTV / M3U / M3U8 / XMLTV Source Modal -->
+  <div class="modal-backdrop hidden" id="iptv-import-modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3>Add IPTV, M3U8 &amp; XMLTV Source</h3>
+          <div class="modal-sub">Import an .m3u / .m3u8 playlist URL, XMLTV guide, or upload a local .m3u / .m3u8 / .xml file</div>
+        </div>
+        <button class="icon-btn" id="iptv-import-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="meta-manual-grid">
+          <div class="field-group" style="grid-column:span 2">
+            <label>Playlist / Stream Name</label>
+            <input type="text" id="iptv-src-name" placeholder="e.g. Home IPTV, News Live M3U8, Antenna XML" />
+          </div>
+          <div class="field-group" style="grid-column:span 2">
+            <label>M3U / M3U8 / XML Playlist URL (or direct .m3u8 stream)</label>
+            <input type="url" id="iptv-m3u-url" placeholder="https://example.com/playlist.m3u8" />
+          </div>
+          <div class="field-group" style="grid-column:span 2">
+            <label>Optional XMLTV EPG Guide URL (.xml)</label>
+            <input type="url" id="iptv-xmltv-url" placeholder="https://example.com/epg.xml" />
+          </div>
+        </div>
+        <div class="dvr-file-upload-row">
+          <label class="btn-glass btn-pill btn-sm" style="cursor:pointer">
+            Upload .m3u / .m3u8 / .xml File
+            <input type="file" id="iptv-file-input" accept=".m3u,.m3u8,.xml,.txt" class="hidden" />
+          </label>
+          <span class="meta-status-text" id="iptv-file-label">No local file selected</span>
+          <label class="btn-ghost btn-pill btn-sm" style="cursor:pointer;margin-left:auto">
+            Upload XMLTV EPG (.xml)
+            <input type="file" id="iptv-epg-file-input" accept=".xml,.xmltv" class="hidden" />
+          </label>
+        </div>
+        <div class="field-group" style="margin-top:8px">
+          <label>Or Paste M3U / M3U8 / XML Content</label>
+          <textarea id="iptv-raw-content" rows="5" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-id=&quot;news1&quot; group-title=&quot;News&quot;,Live News HD&#10;https://stream.example.com/live/index.m3u8"></textarea>
+        </div>
+        <div class="meta-search-actions" style="justify-content:flex-end;margin-top:10px">
+          <button class="btn-ghost btn-pill btn-sm" id="iptv-import-cancel">Cancel</button>
+          <button class="btn-primary btn-pill" id="iptv-import-submit">Import Channels &amp; EPG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Schedule DVR Recording Modal -->
+  <div class="modal-backdrop hidden" id="dvr-schedule-modal">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div>
+          <h3>Schedule DVR Recording</h3>
+          <div class="modal-sub">Set a timed or upcoming recording for any IPTV or M3U8 channel</div>
+        </div>
+        <button class="icon-btn" id="dvr-sched-close">&#10005;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label>Channel</label>
+          <select id="dvr-sched-channel"></select>
+        </div>
+        <div class="field-group">
+          <label>Recording Title</label>
+          <input type="text" id="dvr-sched-title" placeholder="e.g. Evening Broadcast" />
+        </div>
+        <div class="meta-search-grid">
+          <div class="field-group" style="flex:1;min-width:190px">
+            <label>Start Date &amp; Time</label>
+            <input type="datetime-local" id="dvr-sched-start" />
+          </div>
+          <div class="field-group" style="width:140px">
+            <label>Duration</label>
+            <select id="dvr-sched-duration">
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="60" selected>1 hour</option>
+              <option value="90">1.5 hours</option>
+              <option value="120">2 hours</option>
+              <option value="180">3 hours</option>
+            </select>
+          </div>
+        </div>
+        <div class="meta-search-actions" style="justify-content:flex-end;margin-top:12px">
+          <button class="btn-ghost btn-pill btn-sm" id="dvr-sched-cancel">Cancel</button>
+          <button class="btn-primary btn-pill" id="dvr-sched-submit">Schedule DVR Timer</button>
         </div>
       </div>
     </div>

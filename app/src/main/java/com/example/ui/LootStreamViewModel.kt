@@ -8,12 +8,24 @@ import com.example.BuildConfig
 import com.example.LootDropApplication
 import com.example.channels.AutoChannelEngine
 import com.example.data.local.AppDatabase
+import com.example.data.model.AudioNightModeLevel
 import com.example.data.model.ChannelGuideSnapshot
 import com.example.data.model.CollectionsFilter
 import com.example.data.model.ContentRatingLimit
+import com.example.data.model.DiscoveredTunerDevice
+import com.example.data.model.DvrRecording
+import com.example.data.model.DvrRecordingStatus
+import com.example.data.model.EpgProgram
+import com.example.data.model.HostConnectionHealth
 import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.HostTranscodeCapabilities
+import com.example.data.model.HostUsbCoaxDetectResult
+import com.example.data.model.HostUsbCoaxTunerDevice
+import com.example.data.model.IptvChannel
+import com.example.data.model.IptvChannelGuideRow
+import com.example.data.model.IptvSource
+import com.example.data.model.IptvSourceType
 import com.example.data.model.LiveChannelPlaybackInfo
 import com.example.data.model.MainTab
 import com.example.data.model.MediaItem
@@ -37,6 +49,7 @@ import com.example.data.remote.GitHubAppUpdateInfo
 import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.remote.LootStreamHostClient
 import com.example.data.remote.isOfflineHostError
+import com.example.data.repository.IptvRepository
 import com.example.data.repository.MediaRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
@@ -124,6 +137,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     val preferences = AppPreferences(application)
     val repository = MediaRepository(application)
+    val iptvRepository = IptvRepository(application)
     val playbackController = MediaPlaybackController(application, repository, preferences)
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -135,6 +149,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val serverOnlineStatus: StateFlow<Map<String, Boolean>> = repository.serverOnlineStatus
+    val serverConnectionHealth: StateFlow<Map<String, HostConnectionHealth>> = repository.serverConnectionHealth
     val hostTranscodeCapabilities: StateFlow<Map<String, HostTranscodeCapabilities>> = repository.hostTranscodeCapabilities
 
     private val _isTailscaleRemoteEnabled = MutableStateFlow(preferences.isTailscaleRemoteEnabled)
@@ -158,14 +173,65 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             ?: profiles.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
+    val primaryConnectionHealth: StateFlow<HostConnectionHealth?> = combine(
+        serverConnectionHealth,
+        servers,
+        playbackState,
+        activeHostProfile
+    ) { healthMap, srvList, playback, profile ->
+        if (srvList.isEmpty()) return@combine null
+        val playingServerId = playback.currentItem?.serverId
+        val preferredServerId = when {
+            !playingServerId.isNullOrBlank() -> playingServerId
+            profile != null -> profile.serverId
+            else -> srvList.firstOrNull()?.id
+        }
+        val targetServer = srvList.firstOrNull { it.id == preferredServerId } ?: srvList.firstOrNull()
+        targetServer?.let { srv ->
+            healthMap[srv.id] ?: HostConnectionHealth(
+                serverId = srv.id,
+                serverName = srv.name,
+                activeUrl = LootStreamHostClient.getActiveBaseUrl(srv),
+                routeType = LootStreamHostClient.classifyConnectionRoute(LootStreamHostClient.getActiveBaseUrl(srv))
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    private val _unifyMultiHostLibrary = MutableStateFlow(preferences.unifyMultiHostLibrary)
+    val unifyMultiHostLibrary: StateFlow<Boolean> = _unifyMultiHostLibrary.asStateFlow()
+
+    private val _dedupeUnifiedTitles = MutableStateFlow(preferences.dedupeUnifiedTitles)
+    val dedupeUnifiedTitles: StateFlow<Boolean> = _dedupeUnifiedTitles.asStateFlow()
+
+    val unifiedLibraryResult: StateFlow<UnifiedLibraryResult> = combine(
+        allMediaItems,
+        servers,
+        serverOnlineStatus,
+        _unifyMultiHostLibrary,
+        _dedupeUnifiedTitles
+    ) { items, srvList, onlineMap, unifyEnabled, dedupeEnabled ->
+        UnifiedLibraryEngine.unify(
+            items = items,
+            servers = srvList,
+            serverOnlineStatus = onlineMap,
+            unifyEnabled = unifyEnabled,
+            dedupeDuplicates = dedupeEnabled
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UnifiedLibraryResult())
+
+    val unifiedSourcesByItemId: StateFlow<Map<String, List<UnifiedMediaSource>>> = unifiedLibraryResult
+        .map { it.sourcesByItemId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
     val activeRatingLimit: StateFlow<ContentRatingLimit> = activeHostProfile
         .map { it?.maxRating ?: ContentRatingLimit.NC_17 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ContentRatingLimit.NC_17)
 
     private val ratingScopedMediaItems: StateFlow<List<MediaItem>> = combine(
-        allMediaItems,
+        unifiedLibraryResult,
         activeRatingLimit
-    ) { items, maxRating ->
+    ) { unified, maxRating ->
+        val items = unified.items
         if (maxRating == ContentRatingLimit.NC_17) {
             items
         } else {
@@ -183,7 +249,73 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     val virtualChannels: StateFlow<List<VirtualChannel>> = repository.observeVirtualChannels()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val iptvSources: StateFlow<List<IptvSource>> = iptvRepository.observeSources()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val iptvChannels: StateFlow<List<IptvChannel>> = iptvRepository.observeChannels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val iptvEpgPrograms: StateFlow<List<EpgProgram>> = iptvRepository.observeEpgPrograms()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val dvrRecordings: StateFlow<List<DvrRecording>> = iptvRepository.observeDvrRecordings()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _discoveredTuners = MutableStateFlow<List<DiscoveredTunerDevice>>(emptyList())
+    val discoveredTuners: StateFlow<List<DiscoveredTunerDevice>> = _discoveredTuners.asStateFlow()
+
+    private val _detectedUsbCoaxTuners = MutableStateFlow<List<HostUsbCoaxTunerDevice>>(emptyList())
+    val detectedUsbCoaxTuners: StateFlow<List<HostUsbCoaxTunerDevice>> = _detectedUsbCoaxTuners.asStateFlow()
+
+    private val _isScanningUsbCoax = MutableStateFlow(false)
+    val isScanningUsbCoax: StateFlow<Boolean> = _isScanningUsbCoax.asStateFlow()
+
+    private val _usbCoaxHostStatus = MutableStateFlow<String?>(null)
+    val usbCoaxHostStatus: StateFlow<String?> = _usbCoaxHostStatus.asStateFlow()
+
+    private val _isDiscoveringTuners = MutableStateFlow(false)
+    val isDiscoveringTuners: StateFlow<Boolean> = _isDiscoveringTuners.asStateFlow()
+
+    private val _isIptvBusy = MutableStateFlow(false)
+    val isIptvBusy: StateFlow<Boolean> = _isIptvBusy.asStateFlow()
+
+    private val _activeLiveIptvChannel = MutableStateFlow<IptvChannel?>(null)
+    val activeLiveIptvChannel: StateFlow<IptvChannel?> = _activeLiveIptvChannel.asStateFlow()
+
     private val _epgClockMs = MutableStateFlow(System.currentTimeMillis())
+
+    val iptvGuideRows: StateFlow<List<IptvChannelGuideRow>> = combine(
+        iptvChannels,
+        iptvEpgPrograms,
+        dvrRecordings,
+        _epgClockMs
+    ) { channels, programs, recordings, nowMs ->
+        val programsByTvgId = programs.groupBy { it.channelTvgId.trim().lowercase(java.util.Locale.US) }
+        val activeRecByChannel = recordings
+            .filter { it.status == DvrRecordingStatus.RECORDING }
+            .associateBy { it.channelId }
+
+        channels.map { ch ->
+            val keys = listOf(ch.tvgId, ch.tvgName, ch.name, ch.channelNumber)
+                .map { it.trim().lowercase(java.util.Locale.US) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val matched = keys.firstNotNullOfOrNull { k -> programsByTvgId[k] }
+                ?.sortedBy { it.startTimeMs }
+                .orEmpty()
+            val horizonEndMs = nowMs + 48L * 3600L * 1000L
+            val nowProg = matched.firstOrNull { nowMs in it.startTimeMs..it.endTimeMs }
+            val upcoming = matched
+                .filter { it.startTimeMs > nowMs && it.startTimeMs <= horizonEndMs && it.id != nowProg?.id }
+                .take(48)
+            IptvChannelGuideRow(
+                channel = ch,
+                nowPlaying = nowProg,
+                upcomingPrograms = upcoming,
+                activeRecording = activeRecByChannel[ch.id]
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private val _showTvGuideScreen = MutableStateFlow(false)
     val showTvGuideScreen: StateFlow<Boolean> = _showTvGuideScreen.asStateFlow()
@@ -436,6 +568,12 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     private val _showWatchStatisticsDialog = MutableStateFlow(false)
     val showWatchStatisticsDialog: StateFlow<Boolean> = _showWatchStatisticsDialog.asStateFlow()
 
+    private val _showConnectionHealthDialog = MutableStateFlow(false)
+    val showConnectionHealthDialog: StateFlow<Boolean> = _showConnectionHealthDialog.asStateFlow()
+
+    private val _isRunningSpeedTest = MutableStateFlow(false)
+    val isRunningSpeedTest: StateFlow<Boolean> = _isRunningSpeedTest.asStateFlow()
+
     private val _showInitialLanguageDialog = MutableStateFlow(!preferences.hasSelectedInitialLanguage)
     val showInitialLanguageDialog: StateFlow<Boolean> = _showInitialLanguageDialog.asStateFlow()
 
@@ -481,6 +619,9 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _playerResizeMode = MutableStateFlow(preferences.playerResizeMode)
     val playerResizeMode: StateFlow<PlayerResizeMode> = _playerResizeMode.asStateFlow()
+
+    private val _audioNightMode = MutableStateFlow(preferences.audioNightMode)
+    val audioNightMode: StateFlow<AudioNightModeLevel> = _audioNightMode.asStateFlow()
 
     private val _transcodeMode = MutableStateFlow(preferences.transcodeMode)
     val transcodeMode: StateFlow<TranscodeMode> = _transcodeMode.asStateFlow()
@@ -604,6 +745,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                     } else {
                         repository.probeServersStatus()
                     }
+                    repository.measureAllServersConnection(includeSpeedTest = true)
                 }
                 enrichMissingMetadata(silent = true)
             }
@@ -618,6 +760,17 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                     LootStreamHostClient.clearCachedRoutes()
                     if (repository.getAllServersOnce().isNotEmpty()) {
                         repository.probeServersStatus()
+                        repository.measureAllServersConnection(includeSpeedTest = true)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(30_000L)
+                if (!preferences.isOfflineModeEnabled && !_isRunningSpeedTest.value) {
+                    if (repository.getAllServersOnce().isNotEmpty()) {
+                        repository.measureAllServersConnection(includeSpeedTest = false)
                     }
                 }
             }
@@ -836,6 +989,38 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
     fun setShowFilterSheet(show: Boolean) { _showFilterSheet.value = show }
     fun setShowProfileDialog(show: Boolean) { _showProfileDialog.value = show }
     fun setShowWatchStatisticsDialog(show: Boolean) { _showWatchStatisticsDialog.value = show }
+    fun setShowConnectionHealthDialog(show: Boolean) {
+        _showConnectionHealthDialog.value = show
+        if (show && !preferences.isOfflineModeEnabled) {
+            val now = System.currentTimeMillis()
+            val healthMap = serverConnectionHealth.value
+            val needsFreshTest = servers.value.any { srv ->
+                val h = healthMap[srv.id]
+                h == null || h.speedMbps == null || (now - h.measuredAtMs) > 30_000L
+            }
+            if (needsFreshTest) {
+                runConnectionSpeedTest(includeSpeedTest = true)
+            }
+        }
+    }
+
+    fun runConnectionSpeedTest(serverId: String? = null, includeSpeedTest: Boolean = true) {
+        if (preferences.isOfflineModeEnabled) return
+        if (_isRunningSpeedTest.value) return
+        viewModelScope.launch {
+            _isRunningSpeedTest.value = true
+            try {
+                if (serverId.isNullOrBlank()) {
+                    repository.measureAllServersConnection(includeSpeedTest = includeSpeedTest)
+                } else {
+                    repository.measureServerConnection(serverId, includeSpeedTest = includeSpeedTest)
+                }
+            } finally {
+                _isRunningSpeedTest.value = false
+            }
+        }
+    }
+
     fun setStatsSelectedProfileKey(profileKey: String) {
         _statsSelectedProfileKey.value = profileKey.ifBlank { WatchStatisticsAggregator.ALL_PROFILES_KEY }
     }
@@ -923,6 +1108,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val effectiveQueue = queue ?: filteredLibraryItems.value.ifEmpty { listOf(item) }
+        _activeLiveIptvChannel.value = null
         playbackController.playMedia(
             item = item,
             queue = effectiveQueue,
@@ -931,9 +1117,18 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    fun playFromUnifiedSource(source: UnifiedMediaSource, startFromBeginning: Boolean = false) {
+        playMedia(
+            item = source.item,
+            queue = listOf(source.item),
+            startFromBeginning = startFromBeginning
+        )
+    }
+
     fun setShowTvGuideScreen(show: Boolean) {
-        _showTvGuideScreen.value = show
+        _showTvGuideScreen.value = false
         if (show) {
+            _selectedTab.value = MainTab.LIVE_TV
             _epgClockMs.value = System.currentTimeMillis()
         }
     }
@@ -985,6 +1180,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
             _errorMessage.value = "No matching media currently available for Ch ${channel.channelNumber}"
             return
         }
+        _activeLiveIptvChannel.value = null
         playbackController.playMedia(
             item = firstItem,
             queue = queue,
@@ -1000,7 +1196,388 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    fun tuneToIptvChannel(channel: IptvChannel, nowPlayingTitle: String? = null) {
+        if (!channel.hasPlayableStream) {
+            _errorMessage.value = "Channel \"${channel.name}\" does not have a playable stream URL"
+            return
+        }
+        playbackController.registerStreamHeaders(channel.streamUrl, channel.userAgent, channel.referer)
+        val mediaItem = channel.toPlayableMediaItem(nowPlayingTitle)
+        _activeLiveIptvChannel.value = channel
+        val numericChannel = channel.channelNumber.substringBefore('.').toIntOrNull()
+            ?: (channel.sortOrder + 1)
+        playbackController.playMedia(
+            item = mediaItem,
+            queue = listOf(mediaItem),
+            startFromBeginning = true,
+            expandPlayer = true,
+            liveChannel = LiveChannelPlaybackInfo(
+                channelId = channel.id,
+                channelNumber = numericChannel,
+                channelName = channel.name,
+                accentColorHex = if (channel.sourceType == com.example.data.model.IptvSourceType.HDHOMERUN) {
+                    "#00FF87"
+                } else {
+                    "#00E5FF"
+                }
+            )
+        )
+    }
+
+    fun importIptvFile(uri: Uri) {
+        if (_isIptvBusy.value) return
+        viewModelScope.launch {
+            _isIptvBusy.value = true
+            _errorMessage.value = null
+            val res = iptvRepository.importLocalFile(uri)
+            _isIptvBusy.value = false
+            res.onSuccess { info ->
+                _epgClockMs.value = System.currentTimeMillis()
+                val parts = buildList {
+                    if (info.channelsImported > 0) add("${info.channelsImported} channels")
+                    if (info.programsImported > 0) add("${info.programsImported} EPG programs")
+                }.joinToString(" & ")
+                _statusMessage.value = "Imported ${info.source.name}: $parts"
+            }.onFailure { err ->
+                _errorMessage.value = err.message ?: "Could not import M3U / XML file"
+            }
+        }
+    }
+
+    fun importIptvRemoteUrl(
+        name: String,
+        m3uUrl: String,
+        xmltvUrl: String = "",
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        if (_isIptvBusy.value) return
+        viewModelScope.launch {
+            _isIptvBusy.value = true
+            _errorMessage.value = null
+            val res = iptvRepository.importRemoteSource(name = name, m3uUrl = m3uUrl, xmltvUrl = xmltvUrl)
+            _isIptvBusy.value = false
+            res.onSuccess { info ->
+                _epgClockMs.value = System.currentTimeMillis()
+                val parts = buildList {
+                    if (info.channelsImported > 0) add("${info.channelsImported} channels")
+                    if (info.programsImported > 0) add("${info.programsImported} EPG programs")
+                }.joinToString(" & ")
+                _statusMessage.value = "Synced ${info.source.name}: $parts"
+                onComplete(true, null)
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to load IPTV / XMLTV URL"
+                _errorMessage.value = msg
+                onComplete(false, msg)
+            }
+        }
+    }
+
+    fun discoverNetworkTuners() {
+        if (_isDiscoveringTuners.value) return
+        viewModelScope.launch {
+            _isDiscoveringTuners.value = true
+            val found = runCatching { iptvRepository.discoverHdHomeRunTuners() }.getOrDefault(emptyList())
+            _discoveredTuners.value = found
+            _isDiscoveringTuners.value = false
+            if (found.isNotEmpty()) {
+                _statusMessage.value = "Found ${found.size} network tuner ${if (found.size == 1) "device" else "devices"}"
+            }
+        }
+    }
+
+    fun probeManualHdHomeRun(
+        hostOrUrl: String,
+        onComplete: (DiscoveredTunerDevice?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isDiscoveringTuners.value = true
+            val device = runCatching { iptvRepository.probeHdHomeRunHost(hostOrUrl) }.getOrNull()
+            _isDiscoveringTuners.value = false
+            if (device != null) {
+                _discoveredTuners.value = (_discoveredTuners.value.filterNot { it.deviceId == device.deviceId }) + device
+                onComplete(device, null)
+            } else {
+                onComplete(null, "No HDHomeRun /discover.json tuner found at \"$hostOrUrl\"")
+            }
+        }
+    }
+
+    fun addHdHomeRunDevice(
+        device: DiscoveredTunerDevice,
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        if (_isIptvBusy.value) return
+        viewModelScope.launch {
+            _isIptvBusy.value = true
+            val res = iptvRepository.addOrSyncHdHomeRunDevice(device)
+            _isIptvBusy.value = false
+            res.onSuccess { info ->
+                _statusMessage.value = "Added ${device.friendlyName} (${info.channelsImported} channels)"
+                onComplete(true, null)
+            }.onFailure { err ->
+                val msg = err.message ?: "Could not load HDHomeRun channel lineup"
+                _errorMessage.value = msg
+                onComplete(false, msg)
+            }
+        }
+    }
+
+    private fun resolveTargetUsbCoaxHost(): HostServerConfig? {
+        val srvList = servers.value
+        if (srvList.isEmpty()) return null
+        val online = serverOnlineStatus.value
+        val activeProfileSrv = activeHostProfile.value?.serverId
+        return srvList.firstOrNull { it.id == activeProfileSrv && online[it.id] == true }
+            ?: srvList.firstOrNull { online[it.id] == true }
+            ?: srvList.firstOrNull { it.id == activeProfileSrv }
+            ?: srvList.firstOrNull()
+    }
+
+    fun detectHostUsbCoaxTuners(silent: Boolean = false) {
+        val server = resolveTargetUsbCoaxHost()
+        if (server == null) {
+            if (!silent) {
+                _usbCoaxHostStatus.value = "Pair a Linux or Windows LootStream host first to scan USB coaxial tuners."
+            }
+            return
+        }
+        if (_isScanningUsbCoax.value) return
+        viewModelScope.launch {
+            _isScanningUsbCoax.value = true
+            val res = LootStreamHostClient.detectHostUsbCoaxTuners(getApplication(), server)
+            _isScanningUsbCoax.value = false
+            res.onSuccess { info: HostUsbCoaxDetectResult ->
+                _detectedUsbCoaxTuners.value = info.devices
+                val devWord = if (info.devices.size == 1) "USB coax tuner" else "USB coax tuners"
+                val baseMsg = if (info.devices.isNotEmpty()) {
+                    "${server.name} (${info.platform.ifBlank { "Host" }}): ${info.devices.size} $devWord ready"
+                } else {
+                    info.lastMessage.ifBlank {
+                        "Connected to ${server.name}. Plug in a USB coax antenna tuner or capture stick and tap Detect."
+                    }
+                }
+                _usbCoaxHostStatus.value = baseMsg
+                if (!silent && info.devices.isNotEmpty()) {
+                    _statusMessage.value = baseMsg
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _usbCoaxHostStatus.value = err.message ?: "Unable to reach host USB coax endpoint"
+                }
+            }
+        }
+    }
+
+    fun scanHostUsbCoaxToM3u(
+        deviceId: String,
+        standard: String,
+        country: String,
+        freqMhz: String,
+        channelName: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val server = resolveTargetUsbCoaxHost()
+        if (server == null) {
+            onComplete(false, "Connect a Linux or Windows LootStream host first.")
+            return
+        }
+        if (_isScanningUsbCoax.value || _isIptvBusy.value) return
+        viewModelScope.launch {
+            _isScanningUsbCoax.value = true
+            _isIptvBusy.value = true
+            _usbCoaxHostStatus.value = "Scanning USB coax static on ${server.name} & building .m3u..."
+            val res = LootStreamHostClient.scanHostUsbCoaxToM3u(
+                context = getApplication(),
+                server = server,
+                deviceId = deviceId,
+                standard = standard,
+                country = country,
+                freqMhz = freqMhz,
+                channelName = channelName,
+                fileName = "usb_coax_antenna.m3u",
+                autoImport = true
+            )
+            _isScanningUsbCoax.value = false
+            res.onSuccess { scanRes ->
+                scanRes.detectResult?.let { _detectedUsbCoaxTuners.value = it.devices }
+                val m3uBody = scanRes.m3uText
+                val plUrl = scanRes.playlist?.playlistUrl.orEmpty()
+                val plTitle = scanRes.playlist?.fileName
+                    ?.substringBeforeLast('.')
+                    ?.ifBlank { "USB Coax (${server.name})" }
+                    ?: "USB Coax (${server.name})"
+                if (m3uBody.isNotBlank()) {
+                    val importRes = iptvRepository.importRawM3uText(
+                        name = plTitle,
+                        m3uContent = m3uBody,
+                        playlistUrl = plUrl,
+                        sourceType = IptvSourceType.USB_COAX
+                    )
+                    _isIptvBusy.value = false
+                    importRes.onSuccess { imported ->
+                        _epgClockMs.value = System.currentTimeMillis()
+                        val msg = "Created ${scanRes.playlist?.fileName ?: "usb_coax.m3u"} (${imported.channelsImported} ch) & added to Live TV"
+                        _usbCoaxHostStatus.value = msg
+                        _statusMessage.value = msg
+                        onComplete(true, null)
+                    }.onFailure { err ->
+                        val msg = scanRes.message.ifBlank { err.message ?: "Generated .m3u had no playable channels" }
+                        _usbCoaxHostStatus.value = msg
+                        onComplete(false, msg)
+                    }
+                } else {
+                    _isIptvBusy.value = false
+                    val msg = scanRes.message.ifBlank { "No RF channels locked on antenna scan" }
+                    _usbCoaxHostStatus.value = msg
+                    onComplete(false, msg)
+                }
+            }.onFailure { err ->
+                _isIptvBusy.value = false
+                val msg = err.message ?: "USB coax scan failed on host"
+                _usbCoaxHostStatus.value = msg
+                onComplete(false, msg)
+            }
+        }
+    }
+
+    fun refreshIptvSource(sourceId: String) {
+        if (_isIptvBusy.value) return
+        viewModelScope.launch {
+            _isIptvBusy.value = true
+            val res = iptvRepository.refreshSource(sourceId)
+            _isIptvBusy.value = false
+            res.onSuccess { info ->
+                _epgClockMs.value = System.currentTimeMillis()
+                _statusMessage.value = "Refreshed ${info.source.name} (${info.channelsImported} channels)"
+            }.onFailure { err ->
+                _errorMessage.value = err.message ?: "Refresh failed"
+            }
+        }
+    }
+
+    fun deleteIptvSource(sourceId: String) {
+        viewModelScope.launch {
+            iptvRepository.deleteSource(sourceId)
+            _statusMessage.value = "Removed IPTV / tuner source"
+        }
+    }
+
+    fun toggleIptvChannelFavorite(channel: IptvChannel) {
+        viewModelScope.launch {
+            iptvRepository.toggleChannelFavorite(channel.id, !channel.isFavorite)
+        }
+    }
+
+    fun startInstantDvrRecording(
+        channel: IptvChannel,
+        programTitle: String? = null,
+        programSubtitle: String = "",
+        durationMinutes: Int = 60
+    ) {
+        viewModelScope.launch {
+            val active = dvrRecordings.value.firstOrNull {
+                it.channelId == channel.id && it.status == DvrRecordingStatus.RECORDING
+            }
+            if (active != null) {
+                _statusMessage.value = "Already recording ${channel.name}"
+                return@launch
+            }
+            val title = programTitle?.takeIf { it.isNotBlank() }
+                ?: iptvGuideRows.value.firstOrNull { it.channel.id == channel.id }?.nowPlaying?.title
+                ?: "${channel.name} Live"
+            iptvRepository.startInstantRecording(
+                channel = channel,
+                programTitle = title,
+                programSubtitle = programSubtitle,
+                durationMinutes = durationMinutes
+            )
+            _statusMessage.value = "DVR recording started: $title"
+        }
+    }
+
+    fun scheduleDvrRecording(
+        channel: IptvChannel,
+        programTitle: String,
+        programSubtitle: String = "",
+        startTimeMs: Long,
+        endTimeMs: Long
+    ) {
+        viewModelScope.launch {
+            val rec = iptvRepository.scheduleRecording(
+                channel = channel,
+                programTitle = programTitle,
+                programSubtitle = programSubtitle,
+                startTimeMs = startTimeMs,
+                endTimeMs = endTimeMs
+            )
+            _statusMessage.value = if (rec.status == DvrRecordingStatus.RECORDING) {
+                "DVR recording started: ${rec.programTitle}"
+            } else {
+                "Scheduled DVR: ${rec.programTitle}"
+            }
+        }
+    }
+
+    fun stopDvrRecording(recordingId: String) {
+        viewModelScope.launch {
+            iptvRepository.stopRecording(recordingId)
+            _statusMessage.value = "Stopping DVR recording and saving to library..."
+        }
+    }
+
+    fun cancelDvrRecording(recordingId: String) {
+        viewModelScope.launch {
+            iptvRepository.cancelScheduledRecording(recordingId)
+            _statusMessage.value = "Cancelled scheduled DVR recording"
+        }
+    }
+
+    fun deleteDvrRecording(recordingId: String) {
+        viewModelScope.launch {
+            iptvRepository.deleteRecording(recordingId)
+            _statusMessage.value = "Deleted DVR recording"
+            refreshStorageMetrics()
+        }
+    }
+
+    fun playDvrRecording(recording: DvrRecording) {
+        if (recording.filePath.isBlank() || !java.io.File(recording.filePath).exists()) {
+            _errorMessage.value = "Recording file not found on device"
+            return
+        }
+        val mediaItem = recording.toPlayableMediaItem()
+        _activeLiveIptvChannel.value = null
+        playbackController.playMedia(
+            item = mediaItem,
+            queue = listOf(mediaItem),
+            startFromBeginning = false,
+            expandPlayer = true
+        )
+    }
+
+    fun toggleRecordCurrentLiveChannel() {
+        val liveCh = _activeLiveIptvChannel.value ?: return
+        val existingRec = dvrRecordings.value.firstOrNull {
+            it.channelId == liveCh.id && it.status == DvrRecordingStatus.RECORDING
+        }
+        if (existingRec != null) {
+            stopDvrRecording(existingRec.id)
+        } else {
+            startInstantDvrRecording(liveCh, durationMinutes = 60)
+        }
+    }
+
     fun surfChannel(delta: Int) {
+        val currentLiveIptv = _activeLiveIptvChannel.value
+        if (currentLiveIptv != null) {
+            val rows = iptvGuideRows.value.filter { it.channel.hasPlayableStream }
+            if (rows.isEmpty()) return
+            val curIdx = rows.indexOfFirst { it.channel.id == currentLiveIptv.id }
+            val nextIdx = if (curIdx == -1) 0 else ((curIdx + delta) % rows.size + rows.size) % rows.size
+            val nextRow = rows[nextIdx]
+            tuneToIptvChannel(nextRow.channel, nextRow.nowPlaying?.title)
+            return
+        }
         val snapshots = channelGuideSnapshots.value.filter { it.nowPlaying != null }
         if (snapshots.isEmpty()) return
         val activeId = playbackState.value.activeChannel?.channelId
@@ -1023,10 +1600,20 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         if (_isDiscoveringHosts.value) return
         viewModelScope.launch {
             _isDiscoveringHosts.value = true
-            runCatching { repository.discoverLanHosts() }
+            runCatching { repository.discoverAllHosts() }
                 .onSuccess { hosts -> _discoveredHosts.value = hosts }
             _isDiscoveringHosts.value = false
         }
+    }
+
+    fun setUnifyMultiHostLibrary(enabled: Boolean) {
+        preferences.unifyMultiHostLibrary = enabled
+        _unifyMultiHostLibrary.value = enabled
+    }
+
+    fun setDedupeUnifiedTitles(enabled: Boolean) {
+        preferences.dedupeUnifiedTitles = enabled
+        _dedupeUnifiedTitles.value = enabled
     }
 
     fun setTailscaleRemoteEnabled(enabled: Boolean) {
@@ -1060,6 +1647,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _isTailscaleRemoteEnabled.value = preferences.isTailscaleRemoteEnabled
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
+                runConnectionSpeedTest(srv.id, includeSpeedTest = true)
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
@@ -1095,6 +1683,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _isTailscaleRemoteEnabled.value = preferences.isTailscaleRemoteEnabled
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
+                runConnectionSpeedTest(srv.id, includeSpeedTest = true)
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
@@ -1140,6 +1729,7 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
                 _isTailscaleRemoteEnabled.value = preferences.isTailscaleRemoteEnabled
                 _statusMessage.value = "Connected to ${srv.name} (${srv.itemCount} items synced)"
                 onComplete(true, null)
+                runConnectionSpeedTest(srv.id, includeSpeedTest = true)
                 refreshStorageMetrics()
                 enrichMissingMetadata(silent = true)
             }.onFailure { err ->
@@ -1644,6 +2234,18 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _playerResizeMode.value = mode
     }
 
+    fun setAudioNightMode(level: AudioNightModeLevel) {
+        preferences.audioNightMode = level
+        _audioNightMode.value = level
+        playbackController.setNightMode(level)
+    }
+
+    fun cycleAudioNightMode(): AudioNightModeLevel {
+        val next = playbackController.cycleNightMode()
+        _audioNightMode.value = next
+        return next
+    }
+
     fun setTranscodeMode(mode: TranscodeMode) {
         preferences.transcodeMode = mode
         _transcodeMode.value = mode
@@ -1901,6 +2503,8 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _showDurationBadge.value = preferences.showDurationBadge
         _showResumeBar.value = preferences.showResumeBar
         _playerResizeMode.value = preferences.playerResizeMode
+        _audioNightMode.value = preferences.audioNightMode
+        playbackController.setNightMode(preferences.audioNightMode)
         _transcodeMode.value = preferences.transcodeMode
         _transcodeQuality.value = preferences.transcodeQuality
         _transcodeCodec.value = preferences.transcodeCodec
@@ -1917,6 +2521,8 @@ class LootStreamViewModel(application: Application) : AndroidViewModel(applicati
         _lastUpdateCheckMs.value = preferences.lastUpdateCheckMs
         _dismissedUpdateVersion.value = preferences.dismissedUpdateVersion
         _activeHostProfileKey.value = preferences.activeHostProfileKey
+        _unifyMultiHostLibrary.value = preferences.unifyMultiHostLibrary
+        _dedupeUnifiedTitles.value = preferences.dedupeUnifiedTitles
         _retroArchConfig.value = readRetroArchConfigFromPrefs()
     }
 

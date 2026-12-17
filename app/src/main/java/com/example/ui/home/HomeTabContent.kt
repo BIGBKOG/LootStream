@@ -58,14 +58,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.minimumInteractiveComponentSize
 import coil.compose.AsyncImage
 import com.example.data.model.ChannelGuideSnapshot
+import com.example.data.model.HostConnectionHealth
 import com.example.data.model.HostServerConfig
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaLibraryStats
 import com.example.data.model.VirtualChannel
 import com.example.i18n.LocalAppStrings
 import com.example.ui.channels.HomeLiveTvChannelsBanner
+import com.example.ui.components.SignalStrengthBars
+import com.example.ui.components.connectionTierColor
 import com.example.ui.components.desktopPointerHand
 import com.example.ui.components.mediaTypeIcon
 import com.example.ui.components.rememberOptimizedImageRequest
@@ -81,6 +85,7 @@ fun HomeTabContent(
     continueWatchingItems: List<MediaItem>,
     servers: List<HostServerConfig>,
     serverOnlineStatus: Map<String, Boolean> = emptyMap(),
+    serverConnectionHealth: Map<String, HostConnectionHealth> = emptyMap(),
     stats: MediaLibraryStats,
     isSyncing: Boolean,
     listState: LazyListState,
@@ -89,10 +94,13 @@ fun HomeTabContent(
     onPlayClick: (MediaItem, List<MediaItem>) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenHostDialog: () -> Unit,
+    onOpenConnectionHealth: () -> Unit = {},
     onImportLocalMedia: () -> Unit,
     onOpenStreamUrlDialog: () -> Unit,
     onSyncAllServers: () -> Unit,
     channelGuideSnapshots: List<ChannelGuideSnapshot> = emptyList(),
+    iptvChannelCount: Int = 0,
+    activeDvrCount: Int = 0,
     onOpenTvGuide: () -> Unit = {},
     onTuneChannel: (VirtualChannel) -> Unit = {},
     modifier: Modifier = Modifier
@@ -133,7 +141,9 @@ fun HomeTabContent(
                         snapshots = channelGuideSnapshots,
                         totalLibraryPlayable = stats.totalItems - stats.gameCount,
                         onOpenTvGuide = onOpenTvGuide,
-                        onTuneChannel = onTuneChannel
+                        onTuneChannel = onTuneChannel,
+                        iptvChannelCount = iptvChannelCount,
+                        activeDvrCount = activeDvrCount
                     )
                 }
 
@@ -175,9 +185,11 @@ fun HomeTabContent(
                     HomeSourcesOverviewCard(
                         servers = servers,
                         serverOnlineStatus = serverOnlineStatus,
+                        serverConnectionHealth = serverConnectionHealth,
                         stats = stats,
                         isSyncing = isSyncing,
                         onOpenHostDialog = onOpenHostDialog,
+                        onOpenConnectionHealth = onOpenConnectionHealth,
                         onImportLocalMedia = onImportLocalMedia,
                         onOpenStreamUrlDialog = onOpenStreamUrlDialog,
                         onSyncAllServers = onSyncAllServers
@@ -439,9 +451,11 @@ private fun ContinueWatchingCarouselCard(
 private fun HomeSourcesOverviewCard(
     servers: List<HostServerConfig>,
     serverOnlineStatus: Map<String, Boolean>,
+    serverConnectionHealth: Map<String, HostConnectionHealth>,
     stats: MediaLibraryStats,
     isSyncing: Boolean,
     onOpenHostDialog: () -> Unit,
+    onOpenConnectionHealth: () -> Unit,
     onImportLocalMedia: () -> Unit,
     onOpenStreamUrlDialog: () -> Unit,
     onSyncAllServers: () -> Unit
@@ -495,7 +509,9 @@ private fun HomeSourcesOverviewCard(
             } else {
                 servers.forEach { srv ->
                     val onlineState = serverOnlineStatus[srv.id]
-                    val dotColor = when (onlineState) {
+                    val health = serverConnectionHealth[srv.id]
+                    val tierColor = health?.let { connectionTierColor(it.tier) }
+                    val dotColor = tierColor ?: when (onlineState) {
                         true -> NeonGreen
                         false -> Color(0xFFEF4444)
                         null -> MaterialTheme.colorScheme.outline
@@ -535,8 +551,39 @@ private fun HomeSourcesOverviewCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (health != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background((tierColor ?: NeonCyan).copy(alpha = 0.14f))
+                                            .clickable(onClick = onOpenConnectionHealth)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                            .testTag("home_source_health_badge_${srv.id}")
+                                    ) {
+                                        SignalStrengthBars(
+                                            bars = health.signalBars,
+                                            color = tierColor ?: NeonCyan,
+                                            isTesting = health.isTesting,
+                                            barWidth = 2.dp,
+                                            maxBarHeight = 9.dp
+                                        )
+                                        Text(
+                                            text = "${health.tierLabel} • ${health.compactBadgeText}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = tierColor ?: NeonCyan,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             "${srv.itemCount} items",
                             fontSize = 11.sp,

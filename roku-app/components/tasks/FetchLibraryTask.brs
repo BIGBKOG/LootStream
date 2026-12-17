@@ -146,6 +146,40 @@ sub RunFetch()
         end if
     end for
 
+    liveChannelsOut = []
+    dvrRecordingsOut = []
+    activeDvrCount = 0
+    dvrResp = LsHttpGetJsonResilient(localUrl, "/api/dvr/state", token, 5000)
+    if dvrResp.ok and dvrResp.data <> invalid and type(dvrResp.data) = "roAssociativeArray" then
+        activeDvrCount = LsToInt(dvrResp.data.Lookup("activeRecordingCount"), 0)
+        rawChannels = dvrResp.data.Lookup("channels")
+        if rawChannels <> invalid and type(rawChannels) = "roArray" then
+            for each rawCh in rawChannels
+                if type(rawCh) = "roAssociativeArray" then
+                    chObj = NormalizeLiveChannel(rawCh, localUrl, token)
+                    if chObj <> invalid then liveChannelsOut.Push(chObj)
+                end if
+            end for
+        end if
+
+        recordingCount = 0
+        rawRecs = dvrResp.data.Lookup("recordings")
+        if rawRecs <> invalid and type(rawRecs) = "roArray" then
+            for each rawRec in rawRecs
+                if type(rawRec) = "roAssociativeArray" then
+                    recStatus = UCase(LsAsString(rawRec.Lookup("status")))
+                    if recStatus = "RECORDING" then
+                        recordingCount = recordingCount + 1
+                    else if recStatus = "COMPLETED" then
+                        recObj = NormalizeDvrRecording(rawRec, localUrl, token)
+                        if recObj <> invalid then dvrRecordingsOut.Push(recObj)
+                    end if
+                end if
+            end for
+        end if
+        if recordingCount > activeDvrCount then activeDvrCount = recordingCount
+    end if
+
     m.top.result = {
         ok: true,
         hostUrl: localUrl,
@@ -156,9 +190,238 @@ sub RunFetch()
         activeProfileName: activeProfileName,
         activeMaxRating: activeMaxRating,
         items: itemsOut,
+        liveChannels: liveChannelsOut,
+        dvrRecordings: dvrRecordingsOut,
+        activeDvrCount: activeDvrCount,
         skippedGamesCount: skippedGamesCount
     }
 end sub
+
+function NormalizeLiveChannel(rawCh as object, localUrl as string, token as string) as object
+    chId = LsAsString(rawCh.Lookup("id"))
+    if chId = "" then return invalid
+
+    chNum = LsAsString(rawCh.Lookup("number"))
+    chName = LsAsString(rawCh.Lookup("name"))
+    if chName = "" then
+        if chNum <> "" then
+            chName = "Channel " + chNum
+        else
+            chName = "Live Channel"
+        end if
+    end if
+
+    groupTitle = LsAsString(rawCh.Lookup("groupTitle"))
+    if groupTitle = "" then groupTitle = "Live TV"
+    sourceName = LsAsString(rawCh.Lookup("sourceName"))
+    isFav = (rawCh.Lookup("isFavorite") = true)
+    isRec = (rawCh.Lookup("isRecording") = true)
+
+    logoUrl = LsAsString(rawCh.Lookup("logoUrl"))
+    if logoUrl <> "" then
+        posterUrl = LsBuildAuthedUrl(localUrl, logoUrl, token)
+    else
+        posterUrl = "pkg:/images/poster-placeholder.png"
+    end if
+
+    streamUrl = LsBuildAuthedUrl(localUrl, "/api/iptv/stream/" + LsUrlEncode(chId) + "?compat=roku", token)
+
+    nowTitle = ""
+    nowTime = ""
+    nowDesc = ""
+    nowProg = rawCh.Lookup("nowPlaying")
+    if nowProg <> invalid and type(nowProg) = "roAssociativeArray" then
+        nowTitle = LsAsString(nowProg.Lookup("title"))
+        nowDesc = LsAsString(nowProg.Lookup("description"))
+        sStr = LsFormatEpochTimeMs(nowProg.Lookup("startMs"))
+        eStr = LsFormatEpochTimeMs(nowProg.Lookup("endMs"))
+        if sStr <> "" and eStr <> "" then
+            nowTime = sStr + " - " + eStr
+        else if sStr <> "" then
+            nowTime = sStr
+        end if
+    end if
+
+    nextTitle = ""
+    nextTime = ""
+    upcomingParts = []
+    upArr = rawCh.Lookup("upcomingPrograms")
+    if upArr <> invalid and type(upArr) = "roArray" then
+        for each up in upArr
+            if type(up) = "roAssociativeArray" then
+                uTitle = LsAsString(up.Lookup("title"))
+                uStart = LsFormatEpochTimeMs(up.Lookup("startMs"))
+                if uTitle <> "" then
+                    if nextTitle = "" then
+                        nextTitle = uTitle
+                        nextTime = uStart
+                    end if
+                    if uStart <> "" then
+                        upcomingParts.Push(uStart + " " + uTitle)
+                    else
+                        upcomingParts.Push(uTitle)
+                    end if
+                    if upcomingParts.Count() >= 3 then exit for
+                end if
+            end if
+        end for
+    end if
+    upcomingText = LsJoin(upcomingParts, "   •   ")
+
+    subtitle = groupTitle
+    if nowTitle <> "" then subtitle = nowTitle
+
+    ovParts = []
+    if nowTitle <> "" then
+        nowLine = "NOW: " + nowTitle
+        if nowTime <> "" then nowLine = nowLine + " (" + nowTime + ")"
+        if nowDesc <> "" then nowLine = nowLine + " — " + nowDesc
+        ovParts.Push(nowLine)
+    end if
+    if upcomingText <> "" then
+        ovParts.Push("UP NEXT: " + upcomingText)
+    end if
+    overview = LsJoin(ovParts, "   |   ")
+    if overview = "" then
+        if sourceName <> "" then
+            overview = "Live TV channel from " + sourceName + " streamed via your local LootStream host."
+        else
+            overview = "Live TV channel streamed via your local LootStream host."
+        end if
+    end if
+
+    codecBadge = "LIVE"
+    if isRec then
+        codecBadge = "REC • LIVE"
+    else if chNum <> "" then
+        codecBadge = "LIVE • " + chNum
+    end if
+
+    genreParts = []
+    if groupTitle <> "" then genreParts.Push(groupTitle)
+    if sourceName <> "" and LCase(sourceName) <> LCase(groupTitle) then genreParts.Push(sourceName)
+    genresText = LsJoin(genreParts, "  •  ")
+
+    return {
+        id: chId,
+        channelId: chId,
+        channelNumber: chNum,
+        title: chName,
+        subtitle: subtitle,
+        overview: overview,
+        mediaType: "LIVE_TV",
+        isLiveChannel: true,
+        isDvrRecording: false,
+        groupTitle: groupTitle,
+        sourceName: sourceName,
+        nowPlayingTitle: nowTitle,
+        nowPlayingTime: nowTime,
+        nowPlayingDesc: nowDesc,
+        nextProgramTitle: nextTitle,
+        nextProgramTime: nextTime,
+        upcomingText: upcomingText,
+        isRecording: isRec,
+        romSystem: "",
+        syncKey: "",
+        seriesName: "",
+        seasonNumber: 0,
+        episodeNumber: 0,
+        episodeBadge: "",
+        codecBadge: codecBadge,
+        streamUrl: streamUrl,
+        streamFormat: "mp4",
+        posterUrl: posterUrl,
+        backdropUrl: posterUrl,
+        hasSubtitles: false,
+        subtitleUrl: "",
+        subtitleLabel: "",
+        durationMs: 0,
+        playbackPositionMs: 0,
+        releaseYear: 0,
+        communityRating: "",
+        contentRating: "",
+        genresText: genresText,
+        castText: "",
+        director: "",
+        isFavorite: isFav,
+        watchStatus: "UNWATCHED",
+        playCount: 0,
+        addedAt: 0,
+        lastPlayedAt: 0
+    }
+end function
+
+function NormalizeDvrRecording(rawRec as object, localUrl as string, token as string) as object
+    recId = LsAsString(rawRec.Lookup("id"))
+    if recId = "" then return invalid
+
+    recTitle = LsAsString(rawRec.Lookup("title"))
+    chName = LsAsString(rawRec.Lookup("channelName"))
+    if recTitle = "" then
+        if chName <> "" then
+            recTitle = chName + " Recording"
+        else
+            recTitle = "DVR Recording"
+        end if
+    end if
+
+    subtitle = "DVR Recording"
+    if chName <> "" then subtitle = "Recorded from " + chName
+    recTime = LsFormatEpochTimeMs(rawRec.Lookup("actualStartMs"))
+    if recTime = "" then recTime = LsFormatEpochTimeMs(rawRec.Lookup("scheduledStartMs"))
+    if recTime <> "" then subtitle = subtitle + "  •  " + recTime
+
+    streamUrl = LsBuildAuthedUrl(localUrl, "/api/dvr/recordings/" + LsUrlEncode(recId) + "/stream", token)
+
+    return {
+        id: "dvr:" + recId,
+        recordingId: recId,
+        channelId: LsAsString(rawRec.Lookup("channelId")),
+        channelNumber: "",
+        title: recTitle,
+        subtitle: subtitle,
+        overview: subtitle + ". Saved on your local LootStream host DVR.",
+        mediaType: "DVR_RECORDING",
+        isLiveChannel: false,
+        isDvrRecording: true,
+        groupTitle: "DVR Recordings",
+        sourceName: chName,
+        nowPlayingTitle: "",
+        nowPlayingTime: "",
+        nowPlayingDesc: "",
+        nextProgramTitle: "",
+        nextProgramTime: "",
+        upcomingText: "",
+        isRecording: false,
+        romSystem: "",
+        syncKey: "",
+        seriesName: chName,
+        seasonNumber: 0,
+        episodeNumber: 0,
+        episodeBadge: "",
+        codecBadge: "DVR",
+        streamUrl: streamUrl,
+        streamFormat: "mp4",
+        posterUrl: "pkg:/images/poster-placeholder.png",
+        backdropUrl: "pkg:/images/poster-placeholder.png",
+        hasSubtitles: false,
+        subtitleUrl: "",
+        subtitleLabel: "",
+        durationMs: 0,
+        playbackPositionMs: 0,
+        releaseYear: 0,
+        communityRating: "",
+        contentRating: "",
+        genresText: "DVR Recording",
+        castText: "",
+        director: "",
+        isFavorite: false,
+        watchStatus: "UNWATCHED",
+        playCount: 0,
+        addedAt: 0,
+        lastPlayedAt: 0
+    }
+end function
 
 function NormalizeMediaItem(raw as object, mType as string, localUrl as string, token as string) as object
     id = LsAsString(raw.Lookup("id"))

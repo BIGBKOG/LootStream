@@ -3,6 +3,7 @@ package com.example.preferences
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.ui.graphics.Color
+import com.example.data.model.AudioNightModeLevel
 import com.example.data.model.CollectionsFilter
 import com.example.data.model.MainTab
 import com.example.data.model.MediaSourceType
@@ -429,6 +430,9 @@ class AppPreferences(context: Context) {
         private const val KEY_TRANSCODE_MODE = "key_transcode_mode"
         private const val KEY_TRANSCODE_QUALITY = "key_transcode_quality"
         private const val KEY_TRANSCODE_CODEC = "key_transcode_codec"
+        private const val KEY_UNIFY_MULTI_HOST_LIBRARY = "key_unify_multi_host_library"
+        private const val KEY_DEDUPE_UNIFIED_TITLES = "key_dedupe_unified_titles"
+        private const val KEY_AUDIO_NIGHT_MODE = "key_audio_night_mode"
     }
 
     var themeMode: ThemeMode
@@ -479,7 +483,11 @@ class AppPreferences(context: Context) {
     var defaultTab: MainTab
         get() {
             val saved = prefs.getString(KEY_DEFAULT_TAB, MainTab.HOME.name)
-            return runCatching { MainTab.valueOf(saved ?: MainTab.HOME.name) }.getOrDefault(MainTab.HOME)
+            return if (saved == "UP_NEXT") {
+                MainTab.LIVE_TV
+            } else {
+                runCatching { MainTab.valueOf(saved ?: MainTab.HOME.name) }.getOrDefault(MainTab.HOME)
+            }
         }
         set(value) = prefs.edit().putString(KEY_DEFAULT_TAB, value.name).apply()
 
@@ -693,4 +701,20 @@ class AppPreferences(context: Context) {
                 .getOrDefault(TranscodeCodec.H264)
         }
         set(value) = prefs.edit().putString(KEY_TRANSCODE_CODEC, value.name).apply()
+
+    var unifyMultiHostLibrary: Boolean
+        get() = prefs.getBoolean(KEY_UNIFY_MULTI_HOST_LIBRARY, true)
+        set(value) = prefs.edit().putBoolean(KEY_UNIFY_MULTI_HOST_LIBRARY, value).apply()
+
+    var dedupeUnifiedTitles: Boolean
+        get() = prefs.getBoolean(KEY_DEDUPE_UNIFIED_TITLES, true)
+        set(value) = prefs.edit().putBoolean(KEY_DEDUPE_UNIFIED_TITLES, value).apply()
+
+    var audioNightMode: AudioNightModeLevel
+        get() {
+            val saved = prefs.getString(KEY_AUDIO_NIGHT_MODE, AudioNightModeLevel.OFF.name)
+            return runCatching { AudioNightModeLevel.valueOf(saved ?: AudioNightModeLevel.OFF.name) }
+                .getOrDefault(AudioNightModeLevel.OFF)
+        }
+        set(value) = prefs.edit().putString(KEY_AUDIO_NIGHT_MODE, value.name).apply()
 }

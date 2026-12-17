@@ -26,8 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Badge
@@ -54,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MainTab
 import com.example.i18n.LocalAppStrings
+import com.example.ui.channels.AnimatedDvrRecordingBeacon
 import com.example.ui.theme.ExpressiveMotion
 import com.example.util.LocalLowEndOptimization
 import kotlin.math.abs
@@ -63,7 +63,8 @@ fun ExpressiveFloatingNavBar(
     selectedTab: MainTab,
     onTabSelected: (MainTab) -> Unit,
     vaultCount: Int = 0,
-    upNextCount: Int = 0,
+    liveTvCount: Int = 0,
+    isDvrRecording: Boolean = false,
     isLowEndOptimization: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -76,7 +77,7 @@ fun ExpressiveFloatingNavBar(
     val targetIndex = when (selectedTab) {
         MainTab.HOME -> 0
         MainTab.LIBRARY -> 1
-        MainTab.UP_NEXT -> 2
+        MainTab.LIVE_TV -> 2
         MainTab.COLLECTIONS -> 3
         MainTab.SETTINGS -> 4
     }
@@ -222,14 +223,15 @@ fun ExpressiveFloatingNavBar(
                 )
 
                 ExpressiveNavTab(
-                    tab = MainTab.UP_NEXT,
-                    title = s.tabUpNext,
-                    icon = Icons.Default.PlaylistPlay,
-                    isSelected = selectedTab == MainTab.UP_NEXT,
+                    tab = MainTab.LIVE_TV,
+                    title = s.tabLiveTv,
+                    icon = Icons.Default.LiveTv,
+                    isSelected = selectedTab == MainTab.LIVE_TV,
                     activeColor = themePrimary,
-                    onClick = { onTabSelected(MainTab.UP_NEXT) },
-                    testTag = "nav_tab_up_next",
-                    badgeCount = if (upNextCount > 0) upNextCount else null,
+                    onClick = { onTabSelected(MainTab.LIVE_TV) },
+                    testTag = "nav_tab_live_tv",
+                    badgeCount = if (liveTvCount > 0) liveTvCount else null,
+                    isDvrRecording = isDvrRecording,
                     isLowEndOptimization = effectiveLowEnd,
                     modifier = Modifier.weight(1f).fillMaxHeight()
                 )
@@ -274,6 +276,7 @@ private fun ExpressiveNavTab(
     testTag: String,
     modifier: Modifier = Modifier,
     badgeCount: Int? = null,
+    isDvrRecording: Boolean = false,
     isLowEndOptimization: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -340,7 +343,20 @@ private fun ExpressiveNavTab(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            if (badgeCount != null && badgeCount > 0) {
+            if (isDvrRecording) {
+                BadgedBox(
+                    badge = {
+                        AnimatedDvrRecordingBeacon(dotSize = 7.dp)
+                    }
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = contentColor,
+                        modifier = iconModifier
+                    )
+                }
+            } else if (badgeCount != null && badgeCount > 0) {
                 BadgedBox(
                     badge = {
                         Badge(

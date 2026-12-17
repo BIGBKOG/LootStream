@@ -149,6 +149,7 @@ fun MediaLibraryTabContent(
     retroArchConfig: RetroArchConfig = RetroArchConfig(),
     onSelectEngineMode: (EmulationEngineMode) -> Unit = {},
     onOpenRetroArchLoader: (MediaItem?) -> Unit = {},
+    onJoinMultiplayerRoom: () -> Unit = {},
     onCreateSubtitles: (MediaItem) -> Unit = {},
     activeDownloads: Map<String, DownloadTaskProgress> = emptyMap(),
     isOfflineModeEnabled: Boolean = false,
@@ -157,6 +158,7 @@ fun MediaLibraryTabContent(
     onDownloadSeason: (List<MediaItem>) -> Unit = {},
     onCancelDownload: (MediaItem) -> Unit = {},
     onRemoveDownload: (MediaItem) -> Unit = {},
+    unifiedSourcesByItemId: Map<String, List<UnifiedMediaSource>> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -336,7 +338,8 @@ fun MediaLibraryTabContent(
             GamesRetroArchLoaderBanner(
                 config = retroArchConfig,
                 onSelectEngine = onSelectEngineMode,
-                onOpenCoreLoader = { onOpenRetroArchLoader(null) }
+                onOpenCoreLoader = { onOpenRetroArchLoader(null) },
+                onJoinMultiplayerRoom = onJoinMultiplayerRoom
             )
         }
 
@@ -557,7 +560,8 @@ fun MediaLibraryTabContent(
                             onDownloadClick = { target ->
                                 if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
                             },
-                            onCancelDownload = onCancelDownload
+                            onCancelDownload = onCancelDownload,
+                            unifiedSourceCount = unifiedSourcesByItemId[item.id]?.size ?: 1
                         )
                     }
                 }
@@ -594,7 +598,8 @@ fun MediaLibraryTabContent(
                                 onDownloadClick = { target ->
                                     if (target.isDownloadedOffline) onRemoveDownload(target) else onDownloadItem(target)
                                 },
-                                onCancelDownload = onCancelDownload
+                                onCancelDownload = onCancelDownload,
+                                unifiedSourceCount = unifiedSourcesByItemId[item.id]?.size ?: 1
                             )
                             CardDensity.COMPACT_CARDS -> CompactMediaCard(
                                 item = item,

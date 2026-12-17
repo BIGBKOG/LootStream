@@ -365,7 +365,7 @@ object ApiClient {
                 val builder = originalRequest.newBuilder()
                     .url(effectiveUrl)
                     .removeHeader(HEADER_DIRECT_HOST_PROBE)
-                    .header("User-Agent", "LootStream-Android/2.1.0")
+                    .header("User-Agent", "LootStream-Android/2.2.0")
 
                 if (originalRequest.header("Authorization").isNullOrBlank() &&
                     effectiveUrl.encodedPath.startsWith("/api/")

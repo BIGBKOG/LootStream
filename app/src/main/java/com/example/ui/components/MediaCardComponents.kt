@@ -112,6 +112,7 @@ fun RichMediaCard(
     downloadProgress: DownloadTaskProgress? = null,
     onDownloadClick: ((MediaItem) -> Unit)? = null,
     onCancelDownload: ((MediaItem) -> Unit)? = null,
+    unifiedSourceCount: Int = 1,
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -240,10 +241,18 @@ fun RichMediaCard(
                         border = BorderStroke(1.dp, sourceColor.copy(alpha = 0.6f))
                     ) {
                         Text(
-                            text = item.sourceType.localizedLabel(language).uppercase(),
+                            text = if (unifiedSourceCount > 1) {
+                                "${unifiedSourceCount} HOSTS"
+                            } else if (item.sourceType == MediaSourceType.PC_HOST && item.originServerName.isNotBlank()) {
+                                item.originServerName.uppercase()
+                            } else {
+                                item.sourceType.localizedLabel(language).uppercase()
+                            },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = sourceColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

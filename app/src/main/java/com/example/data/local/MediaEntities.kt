@@ -51,7 +51,11 @@ data class MediaItemEntity(
     val offlineFilePath: String = "",
     val offlineSubtitlePath: String = "",
     val downloadedBytes: Long = 0L,
-    val downloadedAt: Long = 0L
+    val downloadedAt: Long = 0L,
+    val originServerId: String = "",
+    val originServerName: String = "",
+    val originItemId: String = "",
+    val isFederatedPeer: Boolean = false
 ) {
     fun toDomain(): MediaItem {
         return MediaItem(
@@ -91,7 +95,11 @@ data class MediaItemEntity(
             offlineFilePath = offlineFilePath,
             offlineSubtitlePath = offlineSubtitlePath,
             downloadedBytes = downloadedBytes,
-            downloadedAt = downloadedAt
+            downloadedAt = downloadedAt,
+            originServerId = originServerId,
+            originServerName = originServerName,
+            originItemId = originItemId,
+            isFederatedPeer = isFederatedPeer
         )
     }
 
@@ -134,7 +142,11 @@ data class MediaItemEntity(
                 offlineFilePath = item.offlineFilePath,
                 offlineSubtitlePath = item.offlineSubtitlePath,
                 downloadedBytes = item.downloadedBytes,
-                downloadedAt = item.downloadedAt
+                downloadedAt = item.downloadedAt,
+                originServerId = item.originServerId,
+                originServerName = item.originServerName,
+                originItemId = item.originItemId,
+                isFederatedPeer = item.isFederatedPeer
             )
         }
     }

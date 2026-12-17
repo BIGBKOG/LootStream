@@ -97,6 +97,8 @@ fun HomeLiveTvChannelsBanner(
     totalLibraryPlayable: Int,
     onOpenTvGuide: () -> Unit,
     onTuneChannel: (VirtualChannel) -> Unit,
+    iptvChannelCount: Int = 0,
+    activeDvrCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val activeSnapshots = remember(snapshots) {
@@ -154,30 +156,40 @@ fun HomeLiveTvChannelsBanner(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Auto TV Channels",
+                                text = "Live TV, IPTV & DVR",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFFEF4444)
-                            ) {
-                                Text(
-                                    text = "${activeSnapshots.size} LIVE",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            val totalLiveCount = activeSnapshots.size + iptvChannelCount
+                            if (activeDvrCount > 0) {
+                                AnimatedDvrRecordingPill(
+                                    label = "REC ($activeDvrCount)",
+                                    containerColor = Color(0xFFDC2626),
+                                    borderColor = Color(0xFFFCA5A5),
+                                    beaconColor = Color.White,
+                                    testTagName = "home_banner_dvr_rec_pill"
                                 )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFEF4444)
+                                ) {
+                                    Text(
+                                        text = "$totalLiveCount LIVE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                         Text(
-                            text = if (activeSnapshots.isNotEmpty()) {
-                                "24/7 virtual broadcasts generated from your library"
-                            } else if (totalLibraryPlayable > 0) {
-                                "Preparing automatic 24/7 channels from your library..."
-                            } else {
-                                "Sync a host or add videos to auto-create TV stations"
+                            text = when {
+                                activeDvrCount > 0 -> "Recording $activeDvrCount live broadcast • Tap TV & DVR to manage"
+                                iptvChannelCount > 0 -> "$iptvChannelCount IPTV / HDHomeRun channels + ${activeSnapshots.size} Auto TV stations"
+                                activeSnapshots.isNotEmpty() -> "24/7 Auto TV + built-in M3U/XML IPTV, HDHomeRun & DVR"
+                                else -> "Import .m3u / .xml channels, find HDHomeRun tuners, or record DVR"
                             },
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -192,11 +204,11 @@ fun HomeLiveTvChannelsBanner(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("home_open_tv_guide_btn")
                 ) {
                     Text(
-                        text = "TV Guide",
+                        text = "TV & DVR",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )

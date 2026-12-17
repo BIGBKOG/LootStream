@@ -73,12 +73,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.example.data.model.DvrRecordingStatus
 import com.example.data.model.MainTab
 import com.example.data.model.MediaSortOption
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.i18n.LocalAppStrings
 import com.example.emulator.GameEmulatorOverlay
+import com.example.emulator.JoinNetplayRoomDialog
+import com.example.emulator.NetplayGuestOverlay
+import com.example.emulator.NetplayGuestSession
 import com.example.player.LootStreamPlayerOverlay
 import com.example.player.MiniPlayerBar
 import com.example.ui.channels.TvGuideScreen
@@ -114,8 +118,6 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
 
     val filteredLibraryItems by viewModel.filteredLibraryItems.collectAsState()
     val continueWatchingItems by viewModel.continueWatchingItems.collectAsState()
-    val upNextQueueItems by viewModel.upNextQueueItems.collectAsState()
-    val recentlyWatchedItems by viewModel.recentlyWatchedItems.collectAsState()
     val collectionsItems by viewModel.collectionsItems.collectAsState()
 
     val servers by viewModel.servers.collectAsState()
@@ -124,6 +126,8 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val activeEmulatorItem by viewModel.activeEmulatorItem.collectAsState()
     val activeEmulatorEngineOverride by viewModel.activeEmulatorEngineOverride.collectAsState()
     val retroArchConfig by viewModel.retroArchConfig.collectAsState()
+    var showJoinMultiplayerDialog by remember { mutableStateOf(false) }
+    var activeNetplayGuestSession by remember { mutableStateOf<NetplayGuestSession?>(null) }
 
     val isSyncing by viewModel.isSyncing.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
@@ -146,6 +150,8 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val hostProfiles by viewModel.hostProfiles.collectAsState()
     val activeHostProfile by viewModel.activeHostProfile.collectAsState()
     val serverOnlineStatus by viewModel.serverOnlineStatus.collectAsState()
+    val serverConnectionHealth by viewModel.serverConnectionHealth.collectAsState()
+    val primaryConnectionHealth by viewModel.primaryConnectionHealth.collectAsState()
     val isProfileActionBusy by viewModel.isProfileActionBusy.collectAsState()
     val profileDialogError by viewModel.profileDialogError.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
@@ -154,8 +160,22 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val isOfflineModeEnabled by viewModel.isOfflineModeEnabled.collectAsState()
     val activeDownloads by viewModel.activeDownloads.collectAsState()
     val channelGuideSnapshots by viewModel.channelGuideSnapshots.collectAsState()
-    val showTvGuideScreen by viewModel.showTvGuideScreen.collectAsState()
+    val iptvSources by viewModel.iptvSources.collectAsState()
+    val iptvGuideRows by viewModel.iptvGuideRows.collectAsState()
+    val dvrRecordings by viewModel.dvrRecordings.collectAsState()
+    val discoveredTuners by viewModel.discoveredTuners.collectAsState()
+    val isDiscoveringTuners by viewModel.isDiscoveringTuners.collectAsState()
+    val detectedUsbCoaxTuners by viewModel.detectedUsbCoaxTuners.collectAsState()
+    val isScanningUsbCoax by viewModel.isScanningUsbCoax.collectAsState()
+    val usbCoaxHostStatus by viewModel.usbCoaxHostStatus.collectAsState()
+    val isIptvBusy by viewModel.isIptvBusy.collectAsState()
+    val activeLiveIptvChannel by viewModel.activeLiveIptvChannel.collectAsState()
+    val activeDvrCount = remember(dvrRecordings) {
+        dvrRecordings.count { it.status == DvrRecordingStatus.RECORDING }
+    }
     val allMediaItems by viewModel.allMediaItems.collectAsState()
+    val unifiedLibraryResult by viewModel.unifiedLibraryResult.collectAsState()
+    val unifiedSourcesByItemId by viewModel.unifiedSourcesByItemId.collectAsState()
     val availableChannelGenres = remember(allMediaItems) {
         allMediaItems.flatMap { it.genres }
             .map { it.trim() }
@@ -258,7 +278,6 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
 
     val homeListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
-    val upNextListState = rememberLazyListState()
     val collectionsListState = rememberLazyListState()
     val libraryGridState = rememberLazyGridState()
     val collectionsGridState = rememberLazyGridState()
@@ -273,7 +292,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         } else {
             libraryListState.canScrollForward || libraryListState.canScrollBackward
         }
-        MainTab.UP_NEXT -> upNextListState.canScrollForward || upNextListState.canScrollBackward
+        MainTab.LIVE_TV -> false
         MainTab.COLLECTIONS -> if (screenDensityInfo.gridColumns > 1) {
             collectionsGridState.canScrollForward || collectionsGridState.canScrollBackward
         } else {
@@ -300,6 +319,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
     val subtitleDialogItem by viewModel.subtitleDialogItem.collectAsState()
     val showRetroArchDialog by viewModel.showRetroArchDialog.collectAsState()
     val showWatchStatisticsDialog by viewModel.showWatchStatisticsDialog.collectAsState()
+    val showConnectionHealthDialog by viewModel.showConnectionHealthDialog.collectAsState()
 
     val isAnyModalOpen = showInitialLanguageDialog ||
         showOnboardingDialog ||
@@ -311,6 +331,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         subtitleDialogItem != null ||
         showRetroArchDialog ||
         showWatchStatisticsDialog ||
+        showConnectionHealthDialog ||
         (!useDockedInspector && selectedMediaDetail != null)
 
     LaunchedEffect(isSearchVisible) {
@@ -358,8 +379,8 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             showAddMediaSheet -> { viewModel.setShowAddMediaSheet(false); true }
                             showStreamUrlDialog -> { viewModel.setShowStreamUrlDialog(false); true }
                             showHostDialog -> { viewModel.setShowHostDialog(false); true }
+                            showConnectionHealthDialog -> { viewModel.setShowConnectionHealthDialog(false); true }
                             showProfileDialog -> { viewModel.setShowProfileDialog(false); true }
-                            showTvGuideScreen -> { viewModel.setShowTvGuideScreen(false); true }
                             selectedMediaDetail != null -> { viewModel.dismissMediaDetail(); true }
                             isSearchVisible -> { viewModel.setSearchVisible(false); true }
                             currentTab == MainTab.LIBRARY && selectedShowKey != null -> { viewModel.selectShowKey(null); true }
@@ -394,7 +415,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             val tab = when (keyEvent.key) {
                                 Key.One -> MainTab.HOME
                                 Key.Two -> MainTab.LIBRARY
-                                Key.Three -> MainTab.UP_NEXT
+                                Key.Three -> MainTab.LIVE_TV
                                 Key.Four -> MainTab.COLLECTIONS
                                 Key.Five -> MainTab.SETTINGS
                                 else -> currentTab
@@ -469,11 +490,13 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                             )
                         }
 
+                        val liveTvChannelCount = channelGuideSnapshots.count { it.nowPlaying != null } + iptvGuideRows.size
                         ExpressiveFloatingNavBar(
                             selectedTab = currentTab,
                             onTabSelected = { viewModel.selectTab(it) },
                             vaultCount = stats.favoritesCount,
-                            upNextCount = stats.continueWatchingCount,
+                            liveTvCount = liveTvChannelCount,
+                            isDvrRecording = activeDvrCount > 0,
                             isLowEndOptimization = isLowEndOptimization
                         )
                     }
@@ -482,25 +505,21 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isDesktopMode) {
+                    val liveTvChannelCount = channelGuideSnapshots.count { it.nowPlaying != null } + iptvGuideRows.size
                     DesktopNavigationRail(
                         selectedTab = currentTab,
                         isExpanded = isDesktopRailExpanded,
                         onToggleExpanded = { isDesktopRailExpanded = !isDesktopRailExpanded },
-                        onTabSelected = {
-                            viewModel.setShowTvGuideScreen(false)
-                            viewModel.selectTab(it)
-                        },
+                        onTabSelected = { viewModel.selectTab(it) },
                         activeHostProfile = activeHostProfile,
                         connectedServersCount = stats.connectedServersCount,
                         isSyncing = isSyncing,
                         vaultCount = stats.favoritesCount,
-                        upNextCount = stats.continueWatchingCount,
+                        liveTvCount = liveTvChannelCount,
+                        isDvrRecording = activeDvrCount > 0,
                         onOpenProfile = { viewModel.setShowProfileDialog(true) },
                         onOpenHosts = { viewModel.setShowHostDialog(true) },
-                        onSyncAll = { viewModel.syncAllServers() },
-                        tvChannelCount = channelGuideSnapshots.count { it.nowPlaying != null },
-                        isTvGuideOpen = showTvGuideScreen,
-                        onOpenTvGuide = { viewModel.setShowTvGuideScreen(true) }
+                        onSyncAll = { viewModel.syncAllServers() }
                     )
                 }
 
@@ -559,7 +578,13 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                         onDismissUpdateBanner = { tag -> viewModel.dismissAvailableUpdate(tag) },
                         isOfflineModeEnabled = isOfflineModeEnabled,
                         downloadedCount = stats.downloadedCount,
-                        onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) }
+                        onToggleOfflineMode = { viewModel.setOfflineModeEnabled(!isOfflineModeEnabled) },
+                        primaryConnectionHealth = primaryConnectionHealth,
+                        onConnectionHealthClick = { viewModel.setShowConnectionHealthDialog(true) },
+                        unifiedHostCount = unifiedLibraryResult.combinedHostCount,
+                        onUnifiedHostsClick = { viewModel.setShowHostDialog(true) },
+                        activeDvrCount = activeDvrCount,
+                        onActiveDvrClick = { viewModel.selectTab(MainTab.LIVE_TV) }
                     )
 
                     AnimatedVisibility(
@@ -650,6 +675,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 continueWatchingItems = continueWatchingItems,
                                 servers = servers,
                                 serverOnlineStatus = serverOnlineStatus,
+                                serverConnectionHealth = serverConnectionHealth,
                                 stats = stats,
                                 isSyncing = isSyncing,
                                 listState = homeListState,
@@ -660,10 +686,13 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 },
                                 onOpenLibrary = { viewModel.selectTab(MainTab.LIBRARY) },
                                 onOpenHostDialog = { viewModel.setShowHostDialog(true) },
+                                onOpenConnectionHealth = { viewModel.setShowConnectionHealthDialog(true) },
                                 onImportLocalMedia = { viewModel.setShowAddMediaSheet(true) },
                                 onOpenStreamUrlDialog = { viewModel.setShowStreamUrlDialog(true) },
                                 onSyncAllServers = { viewModel.syncAllServers() },
                                 channelGuideSnapshots = channelGuideSnapshots,
+                                iptvChannelCount = iptvGuideRows.size,
+                                activeDvrCount = activeDvrCount,
                                 onOpenTvGuide = { viewModel.setShowTvGuideScreen(true) },
                                 onTuneChannel = { viewModel.tuneToChannel(it) }
                             )
@@ -706,6 +735,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 retroArchConfig = retroArchConfig,
                                 onSelectEngineMode = { viewModel.setEmulatorEngineMode(it) },
                                 onOpenRetroArchLoader = { viewModel.openRetroArchCoreLoader(it) },
+                                onJoinMultiplayerRoom = { showJoinMultiplayerDialog = true },
                                 onCreateSubtitles = { viewModel.openCreateSubtitles(it) },
                                 activeDownloads = activeDownloads,
                                 isOfflineModeEnabled = isOfflineModeEnabled,
@@ -713,32 +743,55 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 onDownloadItem = { viewModel.downloadMediaItem(it) },
                                 onDownloadSeason = { viewModel.downloadMediaItems(it, "episodes") },
                                 onCancelDownload = { viewModel.cancelMediaDownload(it.id) },
-                                onRemoveDownload = { viewModel.removeOfflineDownload(it) }
+                                onRemoveDownload = { viewModel.removeOfflineDownload(it) },
+                                unifiedSourcesByItemId = unifiedSourcesByItemId
                             )
 
-                            MainTab.UP_NEXT -> UpNextTimelineTabContent(
-                                continueWatchingItems = continueWatchingItems,
-                                queueItems = upNextQueueItems,
-                                recentlyWatchedItems = recentlyWatchedItems,
-                                cardDensity = cardDensity,
-                                showDurationBadge = showDurationBadge,
-                                showResumeBar = showResumeBar,
-                                isSyncing = isSyncing,
-                                isAnimationsEnabled = isAnimationsEnabled,
-                                isLowEndOptimization = isLowEndOptimization,
-                                beamAngle = borderBeamAngle,
-                                listState = upNextListState,
-                                onRefresh = { viewModel.syncAllServers() },
-                                onItemClick = { viewModel.openMediaDetail(it) },
-                                onPlayClick = { item, queue ->
-                                    viewModel.playMedia(item = item, queue = queue)
+                            MainTab.LIVE_TV -> TvGuideScreen(
+                                snapshots = channelGuideSnapshots,
+                                activeChannelId = playbackState.activeChannel?.channelId,
+                                availableGenres = availableChannelGenres,
+                                embeddedInTab = true,
+                                onClose = { viewModel.selectTab(MainTab.HOME) },
+                                onSaveChannel = { viewModel.saveCustomVirtualChannel(it) },
+                                onTogglePin = { viewModel.togglePinVirtualChannel(it) },
+                                onDeleteChannel = { viewModel.deleteVirtualChannel(it) },
+                                onTuneChannel = { viewModel.tuneToChannel(it) },
+                                onBuildM3uExport = { viewModel.buildChannelM3uPlaylist() },
+                                onBuildXmltvExport = { viewModel.buildChannelXmltvGuide() },
+                                iptvSources = iptvSources,
+                                iptvGuideRows = iptvGuideRows,
+                                dvrRecordings = dvrRecordings,
+                                discoveredTuners = discoveredTuners,
+                                isDiscoveringTuners = isDiscoveringTuners,
+                                isIptvBusy = isIptvBusy,
+                                onScanTuners = { viewModel.discoverNetworkTuners() },
+                                onProbeManualTuner = { host, cb -> viewModel.probeManualHdHomeRun(host, cb) },
+                                onAddTunerDevice = { dev, cb -> viewModel.addHdHomeRunDevice(dev, cb) },
+                                onImportIptvFile = { uri -> viewModel.importIptvFile(uri) },
+                                onImportIptvRemoteUrl = { name, m3uUrl, xmltvUrl, cb ->
+                                    viewModel.importIptvRemoteUrl(name, m3uUrl, xmltvUrl, cb)
                                 },
-                                onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                onToggleWatchlist = { viewModel.toggleWatchlist(it) },
-                                activeDownloads = activeDownloads,
-                                onDownloadItem = { viewModel.downloadMediaItem(it) },
-                                onCancelDownload = { viewModel.cancelMediaDownload(it.id) },
-                                onRemoveDownload = { viewModel.removeOfflineDownload(it) }
+                                onRefreshIptvSource = { viewModel.refreshIptvSource(it) },
+                                onDeleteIptvSource = { viewModel.deleteIptvSource(it) },
+                                onTuneIptvChannel = { ch, nowTitle -> viewModel.tuneToIptvChannel(ch, nowTitle) },
+                                onToggleIptvFavorite = { viewModel.toggleIptvChannelFavorite(it) },
+                                onRecordIptvNow = { ch, nowTitle -> viewModel.startInstantDvrRecording(ch, nowTitle) },
+                                onScheduleDvr = { ch, title, subtitle, startMs, endMs ->
+                                    viewModel.scheduleDvrRecording(ch, title, subtitle, startMs, endMs)
+                                },
+                                onStopDvr = { viewModel.stopDvrRecording(it) },
+                                onCancelDvr = { viewModel.cancelDvrRecording(it) },
+                                onDeleteDvr = { viewModel.deleteDvrRecording(it) },
+                                onPlayDvr = { viewModel.playDvrRecording(it) },
+                                usbCoaxTuners = detectedUsbCoaxTuners,
+                                isScanningUsbCoax = isScanningUsbCoax,
+                                usbCoaxStatus = usbCoaxHostStatus,
+                                onDetectUsbCoaxTuners = { viewModel.detectHostUsbCoaxTuners() },
+                                onScanUsbCoaxToM3u = { devId, std, country, freq, chName, cb ->
+                                    viewModel.scanHostUsbCoaxToM3u(devId, std, country, freq, chName, cb)
+                                },
+                                modifier = Modifier.fillMaxSize()
                             )
 
                             MainTab.COLLECTIONS -> CollectionsTabContent(
@@ -819,6 +872,11 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                                 onDownloadOffline = { viewModel.downloadMediaItem(inspected) },
                                 onCancelDownload = { viewModel.cancelMediaDownload(inspected.id) },
                                 onRemoveOfflineDownload = { viewModel.removeOfflineDownload(inspected) },
+                                unifiedSources = unifiedSourcesByItemId[inspected.id].orEmpty(),
+                                onPlayUnifiedSource = { source ->
+                                    viewModel.dismissMediaDetail()
+                                    viewModel.playFromUnifiedSource(source)
+                                },
                                 isDockedSidePane = true,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -827,26 +885,6 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                 }
             }
         }
-        }
-
-        AnimatedVisibility(
-            visible = !isTelevisionMode && showTvGuideScreen,
-            enter = fadeIn() + slideInVertically { it / 8 },
-            exit = fadeOut() + slideOutVertically { it / 8 }
-        ) {
-            TvGuideScreen(
-                snapshots = channelGuideSnapshots,
-                activeChannelId = playbackState.activeChannel?.channelId,
-                availableGenres = availableChannelGenres,
-                embeddedInTv = false,
-                onClose = { viewModel.setShowTvGuideScreen(false) },
-                onSaveChannel = { viewModel.saveCustomVirtualChannel(it) },
-                onTogglePin = { viewModel.togglePinVirtualChannel(it) },
-                onDeleteChannel = { viewModel.deleteVirtualChannel(it) },
-                onTuneChannel = { viewModel.tuneToChannel(it) },
-                onBuildM3uExport = { viewModel.buildChannelM3uPlaylist() },
-                onBuildXmltvExport = { viewModel.buildChannelXmltvGuide() }
-            )
         }
 
         HomeDialogsOverlay(
@@ -894,6 +932,7 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                 onSkipPrevious = { viewModel.playbackController.skipPrevious() },
                 onCycleSpeed = { viewModel.playbackController.cyclePlaybackSpeed() },
                 onCycleResizeMode = { viewModel.playbackController.cycleResizeMode() },
+                onCycleNightMode = { viewModel.cycleAudioNightMode() },
                 onCycleTranscodePreset = { viewModel.cyclePlayerTranscodePreset() },
                 onSwitchToHardwareTranscode = { viewModel.fallbackToHardwareTranscode() },
                 onRetry = { viewModel.playbackController.retryCurrent() },
@@ -904,7 +943,35 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                     }
                 },
                 onChannelUp = { viewModel.surfChannel(1) },
-                onChannelDown = { viewModel.surfChannel(-1) }
+                onChannelDown = { viewModel.surfChannel(-1) },
+                canRecordLiveChannel = activeLiveIptvChannel != null,
+                isRecordingLiveChannel = activeLiveIptvChannel?.let { liveCh ->
+                    dvrRecordings.any {
+                        it.channelId == liveCh.id && it.status == DvrRecordingStatus.RECORDING
+                    }
+                } == true,
+                onToggleRecordLiveChannel = { viewModel.toggleRecordCurrentLiveChannel() },
+                iptvGuideRows = iptvGuideRows,
+                dvrRecordings = dvrRecordings,
+                activeIptvChannelId = activeLiveIptvChannel?.id,
+                onTuneIptvChannel = { ch, nowTitle -> viewModel.tuneToIptvChannel(ch, nowTitle) },
+                onToggleIptvFavorite = { viewModel.toggleIptvChannelFavorite(it) },
+                onRecordIptvNow = { ch, nowTitle -> viewModel.startInstantDvrRecording(ch, nowTitle) },
+                onScheduleDvr = { ch, title, subtitle, startMs, endMs ->
+                    viewModel.scheduleDvrRecording(ch, title, subtitle, startMs, endMs)
+                },
+                onStopDvr = { viewModel.stopDvrRecording(it) },
+                onOpenFullTvGuide = {
+                    viewModel.playbackController.minimizePlayer()
+                    viewModel.selectTab(MainTab.LIVE_TV)
+                },
+                connectionHealth = playbackState.currentItem?.serverId?.let { srvId ->
+                    serverConnectionHealth[srvId]
+                } ?: primaryConnectionHealth,
+                onRefreshConnectionHealth = {
+                    val srvId = playbackState.currentItem?.serverId
+                    viewModel.runConnectionSpeedTest(serverId = srvId, includeSpeedTest = true)
+                }
             )
         }
 
@@ -924,6 +991,36 @@ fun HomeScreen(viewModel: LootStreamViewModel) {
                     onClose = { viewModel.closeEmulator() }
                 )
             }
+        }
+
+        val guestSession = activeNetplayGuestSession
+        val activeHostForGuest = servers.firstOrNull { it.isActive } ?: servers.firstOrNull()
+        AnimatedVisibility(
+            visible = guestSession != null && activeHostForGuest != null,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 }
+        ) {
+            if (guestSession != null && activeHostForGuest != null) {
+                NetplayGuestOverlay(
+                    session = guestSession,
+                    server = activeHostForGuest,
+                    hapticsEnabled = viewModel.preferences.emulatorHapticsEnabled,
+                    touchOpacity = viewModel.preferences.emulatorTouchOpacity,
+                    onClose = { activeNetplayGuestSession = null }
+                )
+            }
+        }
+
+        if (showJoinMultiplayerDialog) {
+            val primaryHost = servers.firstOrNull { it.isActive } ?: servers.firstOrNull()
+            JoinNetplayRoomDialog(
+                server = primaryHost,
+                onJoined = { joinedSession ->
+                    showJoinMultiplayerDialog = false
+                    activeNetplayGuestSession = joinedSession
+                },
+                onDismiss = { showJoinMultiplayerDialog = false }
+            )
         }
     }
 }

@@ -21,6 +21,7 @@ import com.example.emulator.RomSystem
 import com.example.i18n.AppLanguage
 import com.example.ui.components.AddMediaActionSheet
 import com.example.ui.components.AddStreamUrlDialog
+import com.example.ui.components.ConnectionHealthDialog
 import com.example.ui.components.CreateSubtitlesDialog
 import com.example.ui.components.HostProfilesDialog
 import com.example.ui.components.HostServerDialog
@@ -79,7 +80,8 @@ internal fun HomeDialogsOverlay(
             onPickGalleryVideos = onPickGalleryVideos,
             onImportDocumentFiles = onImportDocumentFiles,
             onAddStreamUrl = { viewModel.setShowStreamUrlDialog(true) },
-            onConnectHost = { viewModel.setShowHostDialog(true) }
+            onConnectHost = { viewModel.setShowHostDialog(true) },
+            onOpenIptvDvr = { viewModel.setShowTvGuideScreen(true) }
         )
     }
 
@@ -89,20 +91,31 @@ internal fun HomeDialogsOverlay(
         val tailscaleRemoteEnabled by viewModel.isTailscaleRemoteEnabled.collectAsState()
         val savedRemoteTailscaleUrl by viewModel.remoteTailscaleUrl.collectAsState()
         val hostTranscodeCaps by viewModel.hostTranscodeCapabilities.collectAsState()
+        val serverConnectionHealth by viewModel.serverConnectionHealth.collectAsState()
+        val unifiedLibraryResult by viewModel.unifiedLibraryResult.collectAsState()
+        val unifyMultiHostLibrary by viewModel.unifyMultiHostLibrary.collectAsState()
+        val dedupeUnifiedTitles by viewModel.dedupeUnifiedTitles.collectAsState()
         HostServerDialog(
             servers = servers,
             serverOnlineStatus = serverOnlineStatus,
+            serverConnectionHealth = serverConnectionHealth,
             hostTranscodeCapabilities = hostTranscodeCaps,
             discoveredHosts = discoveredHosts,
             isDiscoveringHosts = isDiscoveringHosts,
             isSyncing = isSyncing,
             initialTailscaleEnabled = tailscaleRemoteEnabled,
             initialRemoteUrl = savedRemoteTailscaleUrl,
+            unifiedHostCount = unifiedLibraryResult.combinedHostCount,
+            unifyMultiHostLibrary = unifyMultiHostLibrary,
+            dedupeUnifiedTitles = dedupeUnifiedTitles,
+            onToggleUnifyMultiHost = { viewModel.setUnifyMultiHostLibrary(it) },
+            onToggleDedupeUnified = { viewModel.setDedupeUnifiedTitles(it) },
             onTailscaleToggleChanged = { viewModel.setTailscaleRemoteEnabled(it) },
             onRemoteUrlChanged = { viewModel.setRemoteTailscaleUrl(it) },
             onDismiss = { viewModel.setShowHostDialog(false) },
             onDiscoverHosts = { viewModel.discoverWifiHosts() },
             onProbeServersStatus = { viewModel.probeServersStatus() },
+            onRunSpeedTest = { serverId -> viewModel.runConnectionSpeedTest(serverId, includeSpeedTest = true) },
             onConnectQuickCode = { code, preferredUrl, remoteUrl, onDone ->
                 viewModel.connectWithSixDigitCode(code, preferredUrl, remoteUrl, onDone)
             },
@@ -133,6 +146,7 @@ internal fun HomeDialogsOverlay(
     }
 
     if (renderMediaDetailModal) {
+        val unifiedSourcesByItemId by viewModel.unifiedSourcesByItemId.collectAsState()
         selectedMediaDetail?.let { item ->
         val enrichingItemId by viewModel.enrichingItemId.collectAsState()
         val activeDownloads by viewModel.activeDownloads.collectAsState()
@@ -161,7 +175,12 @@ internal fun HomeDialogsOverlay(
             downloadProgress = activeDownloads[item.id],
             onDownloadOffline = { viewModel.downloadMediaItem(item) },
             onCancelDownload = { viewModel.cancelMediaDownload(item.id) },
-            onRemoveOfflineDownload = { viewModel.removeOfflineDownload(item) }
+            onRemoveOfflineDownload = { viewModel.removeOfflineDownload(item) },
+            unifiedSources = unifiedSourcesByItemId[item.id].orEmpty(),
+            onPlayUnifiedSource = { source ->
+                viewModel.dismissMediaDetail()
+                viewModel.playFromUnifiedSource(source)
+            }
         )
         }
     }
@@ -286,6 +305,23 @@ internal fun HomeDialogsOverlay(
             selectedProfileKey = selectedStatsProfileKey,
             onSelectProfileKey = { viewModel.setStatsSelectedProfileKey(it) },
             onDismiss = { viewModel.setShowWatchStatisticsDialog(false) }
+        )
+    }
+
+    val showConnectionHealthDialog by viewModel.showConnectionHealthDialog.collectAsState()
+    if (showConnectionHealthDialog) {
+        val healthByServer by viewModel.serverConnectionHealth.collectAsState()
+        val isRunningSpeedTest by viewModel.isRunningSpeedTest.collectAsState()
+        ConnectionHealthDialog(
+            servers = servers,
+            healthByServer = healthByServer,
+            isRunningSpeedTest = isRunningSpeedTest,
+            onRunSpeedTestAll = { viewModel.runConnectionSpeedTest(includeSpeedTest = true) },
+            onRunSpeedTestServer = { serverId ->
+                viewModel.runConnectionSpeedTest(serverId = serverId, includeSpeedTest = true)
+            },
+            onOpenHostServers = { viewModel.setShowHostDialog(true) },
+            onDismiss = { viewModel.setShowConnectionHealthDialog(false) }
         )
     }
 }

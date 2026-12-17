@@ -679,6 +679,9 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         "retroarch_cores_dir": tk.StringVar(value=str(getattr(store, "retroarch_cores_dir", "") or "")),
         "prefer_native_retroarch": tk.BooleanVar(value=bool(getattr(store, "prefer_native_retroarch", False))),
         "remote_access_tailscale": tk.BooleanVar(value=bool(getattr(store, "remote_access_tailscale_enabled", False))),
+        "idle_optimize_enabled": tk.BooleanVar(value=bool(getattr(store, "idle_optimize_enabled", False))),
+        "idle_optimize_codec": tk.StringVar(value=str(getattr(store, "idle_optimize_codec", "auto") or "auto")),
+        "idle_optimize_allow_cpu": tk.BooleanVar(value=bool(getattr(store, "idle_optimize_allow_cpu", True))),
         "tmdb_key": tk.StringVar(value=""),
         "omdb_key": tk.StringVar(value=""),
         "now_playing_proc": None,
@@ -986,6 +989,20 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     )
     btn_updates_hdr.pack(side=tk.RIGHT, padx=4)
 
+    btn_idle_opt_hdr = PillButton(
+        header,
+        text="BG AV1/HEVC: Off",
+        command=lambda: switch_tab("settings"),
+        bg_color=SURFACE_ALT,
+        fg_color=MUTED,
+        parent_bg=SIDEBAR_BG,
+        border_color=BORDER,
+        width=154,
+        height=32,
+        radius=16,
+    )
+    btn_idle_opt_hdr.pack(side=tk.RIGHT, padx=4)
+
     btn_profile_hdr = PillButton(
         header,
         text="Main (NC-17)",
@@ -1000,6 +1017,80 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
     )
     btn_profile_hdr.pack(side=tk.RIGHT, padx=4)
     update_profile_header_button()
+
+    def refresh_idle_opt_header_pill(schedule_next: bool = False) -> None:
+        try:
+            opt = store.get_idle_optimize_status() if hasattr(store, "get_idle_optimize_status") else {}
+            st = str(opt.get("state") or "disabled")
+            enc_name = str(opt.get("resolvedEncoder") or "").lower()
+            r_kind = str(opt.get("resolvedKind") or "").upper()
+            is_cpu = (
+                r_kind == "CPU"
+                or enc_name.startswith("libx265")
+                or "svtav1" in enc_name
+                or "rav1e" in enc_name
+                or "libaom" in enc_name
+            )
+            kind_lbl = "CPU" if is_cpu else (r_kind or "GPU")
+            r_codec = str(opt.get("resolvedCodec") or "").upper()
+            if not r_codec:
+                tc_choice = str(opt.get("targetCodec") or "auto").upper()
+                r_codec = tc_choice if tc_choice in ("AV1", "HEVC") else "AV1/HEVC"
+            pct = int(opt.get("progressPct") or 0)
+            if st == "transcoding":
+                btn_idle_opt_hdr.set_style(
+                    text=f"{kind_lbl}->{r_codec} {pct}%",
+                    bg_color=SURFACE_TINT_GREEN,
+                    fg_color=GREEN,
+                    border_color=GREEN,
+                )
+            elif st == "streaming_paused":
+                btn_idle_opt_hdr.set_style(
+                    text="BG Paused",
+                    bg_color=SURFACE_TINT_GOLD,
+                    fg_color=GOLD,
+                    border_color=GOLD,
+                )
+            elif st == "cooldown":
+                rem = int(opt.get("cooldownRemainingSec") or 0)
+                btn_idle_opt_hdr.set_style(
+                    text=f"Cooldown {rem}s" if rem > 0 else "BG Cooldown",
+                    bg_color=SURFACE_TINT_GOLD,
+                    fg_color=GOLD,
+                    border_color=GOLD,
+                )
+            elif st == "scanning":
+                btn_idle_opt_hdr.set_style(
+                    text="Scanning H.264",
+                    bg_color=SURFACE_TINT_CYAN,
+                    fg_color=CYAN,
+                    border_color=CYAN,
+                )
+            elif st == "unsupported" or not opt.get("supported", True):
+                btn_idle_opt_hdr.set_style(
+                    text="AV1/HEVC N/A",
+                    bg_color=SURFACE_TINT_CORAL,
+                    fg_color=CORAL,
+                    border_color=BORDER,
+                )
+            elif opt.get("configuredEnabled") or opt.get("enabled"):
+                btn_idle_opt_hdr.set_style(
+                    text=f"{kind_lbl} {r_codec}: Idle",
+                    bg_color=SURFACE_TINT_CYAN,
+                    fg_color=CYAN,
+                    border_color=CYAN,
+                )
+            else:
+                btn_idle_opt_hdr.set_style(
+                    text="BG AV1/HEVC: Off",
+                    bg_color=SURFACE_ALT,
+                    fg_color=MUTED,
+                    border_color=BORDER,
+                )
+        except Exception:
+            pass
+        if schedule_next:
+            root.after(2500, lambda: refresh_idle_opt_header_pill(True))
 
     # Dismissible GitHub Update Banner Strip
     update_banner_outer = tk.Frame(right_col, bg=BG, padx=20, pady=(10, 0))
@@ -2521,7 +2612,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
         upd_cfg.pack(fill=tk.X)
         tk.Label(
             upd_cfg,
-            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '2.1.0')} ({upd_info.get('installKind', 'run')})",
+            text=f"App Updates (GitHub Releases)   ·   Installed v{upd_info.get('currentVersion', '2.2.0')} ({upd_info.get('installKind', 'run')})",
             bg=SURFACE,
             fg=GREEN if not upd_info.get("updateAvailable") else GOLD,
             font=("Sans", 10, "bold"),
@@ -2621,6 +2712,150 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
                 height=30,
                 radius=15,
             ).pack(side=tk.LEFT, padx=(0, 6))
+
+        # Card 7: Idle Library Optimizer (H.264 -> AV1 / HEVC)
+        tc_snap = store.get_transcode_payload(refresh=False) if hasattr(store, "get_transcode_payload") else {}
+        opt_snap = tc_snap.get("idleOptimize") or {}
+        eff_supported = bool(tc_snap.get("efficiencySupported", False))
+        cpu_model_txt = tc_snap.get("cpuModel") or "Detected CPU"
+        cpu_cores_txt = tc_snap.get("cpuCores") or 0
+        hevc_encs_txt = ", ".join(tc_snap.get("hevcEncoders") or []) or "Unavailable"
+        av1_encs_txt = ", ".join(tc_snap.get("av1Encoders") or []) or "Unavailable"
+        state_ui["idle_optimize_enabled"].set(bool(opt_snap.get("configuredEnabled", False)))
+        state_ui["idle_optimize_codec"].set(str(opt_snap.get("targetCodec") or "auto"))
+        state_ui["idle_optimize_allow_cpu"].set(bool(opt_snap.get("allowCpu", True)))
+
+        opt_shell = tk.Frame(scroll_inner, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        opt_shell.pack(fill=tk.X, pady=(0, 12))
+        opt_cfg = tk.Frame(opt_shell, bg=SURFACE, padx=18, pady=14)
+        opt_cfg.pack(fill=tk.X)
+
+        opt_badge = "SUPPORTED" if eff_supported else "UNSUPPORTED"
+        tk.Label(
+            opt_cfg,
+            text=f"Idle Library Optimizer (H.264 -> AV1 / HEVC)   ·   {opt_badge}",
+            bg=SURFACE,
+            fg=GREEN if eff_supported else CORAL,
+            font=("Sans", 10.5, "bold"),
+        ).pack(anchor="w", pady=(0, 4))
+        tk.Label(
+            opt_cfg,
+            text=f"CPU: {cpu_model_txt} ({cpu_cores_txt} threads)   |   HEVC: {hevc_encs_txt}   |   AV1: {av1_encs_txt}",
+            bg=SURFACE,
+            fg=MUTED,
+            font=("Sans", 8.5),
+            wraplength=760,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 6))
+
+        if not eff_supported:
+            tk.Label(
+                opt_cfg,
+                text=tc_snap.get("efficiencyDisabledReason") or "Install FFmpeg + FFprobe with HEVC or AV1 encoder support to enable.",
+                bg=SURFACE,
+                fg=CORAL,
+                font=("Sans", 9),
+                wraplength=760,
+                justify="left",
+            ).pack(anchor="w", pady=(0, 6))
+
+        tk.Checkbutton(
+            opt_cfg,
+            text="Auto-convert H.264 library videos to AV1 / HEVC while nobody is streaming",
+            variable=state_ui["idle_optimize_enabled"],
+            state=tk.NORMAL if eff_supported else tk.DISABLED,
+            bg=SURFACE,
+            fg=TEXT,
+            disabledforeground=MUTED,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).pack(anchor="w")
+
+        tk.Checkbutton(
+            opt_cfg,
+            text="Allow CPU software encoding (libsvtav1 / libx265) when GPU encoder unavailable",
+            variable=state_ui["idle_optimize_allow_cpu"],
+            state=tk.NORMAL if eff_supported else tk.DISABLED,
+            bg=SURFACE,
+            fg=TEXT,
+            disabledforeground=MUTED,
+            selectcolor=SURFACE_ALT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+        ).pack(anchor="w", pady=(2, 6))
+
+        codec_row = tk.Frame(opt_cfg, bg=SURFACE)
+        codec_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(codec_row, text="Target Codec:", bg=SURFACE, fg=MUTED).pack(side=tk.LEFT, padx=(0, 8))
+        for c_val, c_lbl, c_ok in (
+            ("auto", "Auto (Best Supported)", eff_supported),
+            ("av1", "AV1", bool(tc_snap.get("supportsAv1"))),
+            ("hevc", "HEVC (H.265)", bool(tc_snap.get("supportsHevc"))),
+        ):
+            tk.Radiobutton(
+                codec_row,
+                text=c_lbl,
+                value=c_val,
+                variable=state_ui["idle_optimize_codec"],
+                state=tk.NORMAL if c_ok else tk.DISABLED,
+                bg=SURFACE,
+                fg=TEXT,
+                disabledforeground=MUTED,
+                selectcolor=SURFACE_ALT,
+                activebackground=SURFACE,
+                activeforeground=TEXT,
+            ).pack(side=tk.LEFT, padx=(0, 10))
+
+        saved_b = int(opt_snap.get("savedBytes") or 0)
+        saved_str = f"{saved_b / (1024 * 1024 * 1024):.2f} GB" if saved_b >= 1024 ** 3 else f"{round(saved_b / (1024 * 1024))} MB"
+        enc_str = f"{opt_snap.get('resolvedKind') or ''} {opt_snap.get('resolvedEncoder') or 'None'}".strip()
+        cur_item = opt_snap.get("currentItemTitle") or ""
+        cur_pct = float(opt_snap.get("progressPct") or 0.0)
+        status_line = (
+            f"State: {opt_snap.get('state', 'disabled')}   ·   Encoder: {enc_str}   ·   "
+            f"Converted: {opt_snap.get('convertedCount', 0)}   ·   Saved: {saved_str}   ·   "
+            f"H.264 Queue: {opt_snap.get('h264QueuedCount', 0)}"
+        )
+        if cur_item:
+            status_line += f"\nActive: {cur_item} ({cur_pct:.1f}%)"
+        elif opt_snap.get("lastError") or opt_snap.get("lastMessage"):
+            status_line += f"\n{opt_snap.get('lastError') or opt_snap.get('lastMessage')}"
+
+        tk.Label(
+            opt_cfg,
+            text=status_line,
+            bg=SURFACE,
+            fg=CORAL if opt_snap.get("lastError") else CYAN,
+            font=("Sans", 8.5),
+            justify="left",
+            wraplength=760,
+        ).pack(anchor="w", pady=(2, 8))
+
+        def save_optimizer_cfg() -> None:
+            want_on = bool(state_ui["idle_optimize_enabled"].get())
+            res_opt = store.update_config(
+                idle_optimize_enabled=want_on,
+                idle_optimize_codec=state_ui["idle_optimize_codec"].get(),
+                idle_optimize_allow_cpu=bool(state_ui["idle_optimize_allow_cpu"].get()),
+            )
+            if res_opt.get("ok") is False:
+                state_ui["idle_optimize_enabled"].set(False)
+                messagebox.showerror("Idle Library Optimizer", res_opt.get("error") or "Unsupported CPU/GPU codecs.")
+            else:
+                messagebox.showinfo("Idle Library Optimizer", "Saved Idle Library Optimizer settings.")
+            refresh_current_tab()
+
+        def scan_optimizer_queue() -> None:
+            if hasattr(store, "wake_idle_optimizer"):
+                store.wake_idle_optimizer(clear_skip=True)
+            refresh_current_tab()
+
+        opt_btns = tk.Frame(opt_cfg, bg=SURFACE)
+        opt_btns.pack(fill=tk.X)
+        PillButton(opt_btns, text="Save Optimizer", command=save_optimizer_cfg, bg_color=CYAN, fg_color=BG, parent_bg=SURFACE, border_color=CYAN, width=132, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 8))
+        PillButton(opt_btns, text="Scan H.264 Queue", command=scan_optimizer_queue, bg_color=SURFACE_ALT, fg_color=TEXT, parent_bg=SURFACE, border_color=BORDER, width=148, height=30, radius=15).pack(side=tk.LEFT, padx=(0, 8))
+        PillButton(opt_btns, text="Re-Probe & Refresh", command=lambda: (store.get_transcode_payload(refresh=True) if hasattr(store, "get_transcode_payload") else None, refresh_current_tab()), bg_color=SURFACE_ALT, fg_color=GREEN, parent_bg=SURFACE, border_color=BORDER, width=152, height=30, radius=15).pack(side=tk.LEFT)
 
     nav_buttons: Dict[str, PillButton] = {}
     nav_accents: Dict[str, Tuple[str, str]] = {
@@ -2869,6 +3104,7 @@ def _try_launch_tk_desktop_app(store, lan_urls: List[str]) -> Optional[bool]:
 
     refresh_current_tab()
     refresh_update_ui()
+    refresh_idle_opt_header_pill(True)
     root.after(2800, refresh_update_ui)
     if getattr(store, "remote_access_tailscale_enabled", False):
         root.after(900, lambda: refresh_tailscale_ui_async(trigger_up=False))

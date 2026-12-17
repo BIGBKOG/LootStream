@@ -62,7 +62,7 @@
       },
       {
         icon: '📱',
-        title: 'Five-Platform Coverage (v2.1.0)',
+        title: 'Five-Platform Coverage (v2.2.0)',
         desc: 'Stream across Android phones/tablets, Android TV, Windows 10/11, Linux (Debian/Ubuntu/AppImage-free .run), and Roku devices.'
       }
     ]
@@ -175,8 +175,8 @@
   async function hydrateLootStreamReleases() {
     const fallbackRows = [
       {
-        label: '🤖 LootStream-Android-TV-v2.1.0.apk',
-        meta: 'Android Mobile & Android TV • v2.1.0',
+        label: '🤖 LootStream-Android-TV-v2.2.0.apk',
+        meta: 'Android Mobile & Android TV • v2.2.0',
         url: 'https://github.com/BIGBKOG/LootStream/releases',
         cta: 'Releases'
       },
@@ -209,7 +209,7 @@
       if (!Array.isArray(releases) || releases.length === 0) throw new Error('No releases');
 
       const allAssets = [];
-      let newestTag = 'v2.1.0';
+      let newestTag = 'v2.2.0';
       let newestDate = '';
 
       const taggedRelease = releases.find(r => !r.draft && /^v?\d+\.\d+/i.test(r.tag_name || ''));
@@ -217,7 +217,7 @@
       const primary = taggedRelease || hostRelease || releases[0];
 
       if (primary) {
-        newestTag = primary.tag_name || 'v2.1.0';
+        newestTag = primary.tag_name || 'v2.2.0';
         newestDate = formatDate(primary.published_at);
       }
 

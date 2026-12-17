@@ -8,7 +8,8 @@ BrightScript + SceneGraph channel for Roku TV and Roku streaming players that co
 
 - **Automatic LAN Discovery:** Broadcasts `LOOTSTREAM_DISCOVER` over UDP port `8766` (broadcast, subnet broadcast, and multicast `239.255.87.66`) to find running Windows and Linux LootStream Hosts on your home network.
 - **Easy Local Pairing:** Pair with a single click on open LAN hosts, enter a **6-Digit Easy Connect** code, or enter your host pairing PIN.
-- **Full Local Media Hub:** Browse **Continue Watching**, **Movies**, **TV Shows & Episodes**, **Videos**, **Music & Audio**, and **Favorites**, plus search by title, series, genre, director, or cast.
+- **Full Local Media Hub:** Browse **Continue Watching**, **Live TV**, **Movies**, **TV Shows & Episodes**, **Videos**, **Music & Audio**, and **Favorites**, plus search by title, series, channel, genre, director, or cast.
+- **Live TV & DVR from Windows / Linux Host:** Stream IPTV/M3U8 playlists, HDHomeRun network tuners, USB-to-Coax antenna channels, and completed DVR recordings hosted by your local Windows or Linux LootStream Host, complete with Now/Next EPG guide details, channel favorites, and **UP / DOWN** channel surfing during playback.
 - **Direct Streaming & Subtitles:** Plays video streams directly via Roku's native `Video` player with resume support and `.srt` subtitles served from `/api/items/{id}/subtitles?format=srt`, plus a dedicated Now Playing UI for music (`Audio` node).
 - **Live Progress & Profile Sync:** Automatically syncs playback timestamps, watch status (`IN_PROGRESS` / `WATCHED`), favorites, and host profile content-rating filters back to your PC host.
 

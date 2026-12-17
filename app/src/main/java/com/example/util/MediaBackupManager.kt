@@ -75,6 +75,7 @@ object MediaBackupManager {
             put("showDurationBadge", preferences.showDurationBadge)
             put("showResumeBar", preferences.showResumeBar)
             put("playerResizeMode", preferences.playerResizeMode.name)
+            put("audioNightMode", preferences.audioNightMode.name)
             put("collectionsFilter", preferences.collectionsFilter.name)
             put("isAnimationsEnabled", preferences.isAnimationsEnabled)
             put("isLowEndOptimization", preferences.isLowEndOptimization)
@@ -209,8 +210,8 @@ object MediaBackupManager {
                 p.optString("cardDensity").takeIf { it.isNotBlank() }?.let {
                     preferences.cardDensity = CardDensity.valueOf(it)
                 }
-                p.optString("defaultTab").takeIf { it.isNotBlank() }?.let {
-                    preferences.defaultTab = MainTab.valueOf(it)
+                p.optString("defaultTab").takeIf { it.isNotBlank() }?.let { tabName ->
+                    preferences.defaultTab = if (tabName == "UP_NEXT") MainTab.LIVE_TV else MainTab.valueOf(tabName)
                 }
                 p.optString("defaultSourceFilter").takeIf { it.isNotBlank() }?.let {
                     preferences.defaultSourceFilter = MediaSourceType.valueOf(it)
@@ -224,6 +225,9 @@ object MediaBackupManager {
                 if (p.has("showResumeBar")) preferences.showResumeBar = p.optBoolean("showResumeBar", true)
                 p.optString("playerResizeMode").takeIf { it.isNotBlank() }?.let {
                     preferences.playerResizeMode = PlayerResizeMode.valueOf(it)
+                }
+                p.optString("audioNightMode").takeIf { it.isNotBlank() }?.let {
+                    preferences.audioNightMode = com.example.data.model.AudioNightModeLevel.valueOf(it)
                 }
                 p.optString("collectionsFilter").takeIf { it.isNotBlank() }?.let {
                     preferences.collectionsFilter = CollectionsFilter.valueOf(it)

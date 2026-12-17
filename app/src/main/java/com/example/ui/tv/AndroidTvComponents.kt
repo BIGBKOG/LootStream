@@ -62,6 +62,7 @@ import com.example.ui.ShowGroup
 import com.example.ui.components.mediaTypeIcon
 import com.example.ui.components.rememberOptimizedImageRequest
 import com.example.ui.components.sourceAccentColor
+import com.example.ui.channels.AnimatedDvrRecordingBeacon
 import com.example.ui.components.tvFocusRing
 import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.NeonCyan
@@ -74,6 +75,7 @@ fun TvSidebarNavItem(
     icon: ImageVector,
     selected: Boolean,
     badgeCount: Int? = null,
+    isDvrRecording: Boolean = false,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
@@ -155,7 +157,9 @@ fun TvSidebarNavItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (badgeCount != null && badgeCount > 0) {
+            if (isDvrRecording) {
+                AnimatedDvrRecordingBeacon(dotSize = 9.dp)
+            } else if (badgeCount != null && badgeCount > 0) {
                 Surface(
                     shape = CircleShape,
                     color = primary.copy(alpha = 0.22f)

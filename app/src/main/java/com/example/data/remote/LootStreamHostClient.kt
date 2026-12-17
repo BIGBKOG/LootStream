@@ -5,11 +5,18 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Base64
+import com.example.data.model.ConnectionQualityTier
+import com.example.data.model.ConnectionRouteType
 import com.example.data.model.ContentRatingLimit
+import com.example.data.model.HostConnectionHealth
 import com.example.data.model.HostGpuDevice
 import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.HostTranscodeCapabilities
+import com.example.data.model.HostUsbCoaxDetectResult
+import com.example.data.model.HostUsbCoaxPlaylist
+import com.example.data.model.HostUsbCoaxScanResult
+import com.example.data.model.HostUsbCoaxTunerDevice
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
@@ -67,7 +74,11 @@ data class DiscoveredHost(
     val port: Int,
     val urls: List<String>,
     val requiresPin: Boolean,
-    val quickCodeActive: Boolean
+    val quickCodeActive: Boolean,
+    val routeLabel: String = "Wi-Fi LAN",
+    val tailscaleUrl: String = "",
+    val viaServerName: String = "",
+    val itemCount: Int = 0
 ) {
     val primaryUrl: String get() = urls.firstOrNull().orEmpty()
 }
@@ -299,6 +310,19 @@ object LootStreamHostClient {
             if (o1 == 100 && o2 != null && o2 in 64..127) return true
         }
         return false
+    }
+
+    fun classifyConnectionRoute(rawUrlOrHost: String): ConnectionRouteType {
+        val candidate = rawUrlOrHost.trim()
+        if (candidate.isBlank()) return ConnectionRouteType.UNKNOWN
+        if (isTailscaleAddress(candidate)) return ConnectionRouteType.TAILSCALE
+        val normalized = runCatching { normalizeServerUrl(candidate) }.getOrNull() ?: candidate
+        val host = (runCatching { URI(normalized).host }.getOrNull()
+            ?: candidate.substringAfter("://").substringBefore('/').substringBefore(':')).lowercase()
+        if (host == "localhost" || host == "127.0.0.1" || host.endsWith(".local") || host.endsWith(".lan") || isPrivateIpv4(host)) {
+            return ConnectionRouteType.LOCAL_LAN
+        }
+        return ConnectionRouteType.REMOTE
     }
 
     fun parsePairQrPayload(rawText: String): QuickPairPayload? {
@@ -682,6 +706,7 @@ object LootStreamHostClient {
                             }
                         }
                         val prioritizedUrls = prioritizeUrlsForLocalSubnets(rawUrls, localIps)
+                        val tsUrl = prioritizedUrls.firstOrNull { isTailscaleAddress(it) }.orEmpty()
                         val host = DiscoveredHost(
                             serverId = json.optString("serverId").ifBlank { prioritizedUrls.firstOrNull().orEmpty() },
                             serverName = json.optString("serverName").ifBlank { "LootStream Host" },
@@ -689,7 +714,10 @@ object LootStreamHostClient {
                             port = port,
                             urls = prioritizedUrls,
                             requiresPin = json.optBoolean("requiresPin", false),
-                            quickCodeActive = json.optBoolean("quickCodeActive", true)
+                            quickCodeActive = json.optBoolean("quickCodeActive", true),
+                            routeLabel = if (senderIp != null && isTailscaleAddress(senderIp)) "Tailscale" else "Wi-Fi LAN",
+                            tailscaleUrl = tsUrl,
+                            itemCount = json.optInt("itemCount", 0)
                         )
                         if (host.urls.isNotEmpty()) {
                             found[host.serverId] = host
@@ -739,9 +767,8 @@ object LootStreamHostClient {
                 found[h.serverId] = h
             }
             for (h in savedDeferred.awaitAll().filterNotNull()) {
-                if (!found.containsKey(h.serverId)) {
-                    found[h.serverId] = h
-                }
+                val existing = found[h.serverId]
+                found[h.serverId] = if (existing != null) mergeDiscoveredHosts(existing, h) else h
             }
         }
 
@@ -786,6 +813,138 @@ object LootStreamHostClient {
         found.values.toList()
     }
 
+    private fun mergeDiscoveredHosts(a: DiscoveredHost, b: DiscoveredHost): DiscoveredHost {
+        val mergedUrls = (a.urls + b.urls).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val tsUrl = a.tailscaleUrl.ifBlank { b.tailscaleUrl }
+            .ifBlank { mergedUrls.firstOrNull { isTailscaleAddress(it) }.orEmpty() }
+        val hasLan = mergedUrls.any { !isTailscaleAddress(it) }
+        val hasTs = tsUrl.isNotBlank() || mergedUrls.any { isTailscaleAddress(it) }
+        val route = when {
+            hasLan && hasTs -> "LAN + Tailscale"
+            hasTs -> "Tailscale"
+            a.viaServerName.isNotBlank() -> a.routeLabel
+            else -> b.routeLabel.ifBlank { a.routeLabel }
+        }
+        return a.copy(
+            serverName = a.serverName.ifBlank { b.serverName },
+            hostPlatform = a.hostPlatform.ifBlank { b.hostPlatform },
+            urls = mergedUrls,
+            tailscaleUrl = tsUrl,
+            routeLabel = route,
+            viaServerName = a.viaServerName.ifBlank { b.viaServerName },
+            itemCount = maxOf(a.itemCount, b.itemCount),
+            quickCodeActive = a.quickCodeActive || b.quickCodeActive
+        )
+    }
+
+    suspend fun discoverPeerHostsFromConnectedServer(
+        context: Context,
+        server: HostServerConfig
+    ): List<DiscoveredHost> = withContext(Dispatchers.IO) {
+        runCatching {
+            executeWithFallback(
+                context = context,
+                server = server,
+                customReadTimeoutMs = 4_500L
+            ) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/peers/discover")
+                    .withHostAuth(server)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use emptyList()
+                    val body = res.body?.string().orEmpty()
+                    if (body.isBlank()) return@use emptyList()
+                    val json = JSONObject(body)
+                    val arr = json.optJSONArray("peers") ?: return@use emptyList()
+                    val out = mutableListOf<DiscoveredHost>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val peerId = obj.optString("serverId").trim()
+                        if (peerId.isBlank() || peerId == server.id) continue
+                        val rawUrls = buildList {
+                            val uArr = obj.optJSONArray("urls")
+                            if (uArr != null) {
+                                for (k in 0 until uArr.length()) {
+                                    val u = normalizeEndpointUrlOrBlank(uArr.optString(k))
+                                    if (u.isNotBlank() && !contains(u)) add(u)
+                                }
+                            }
+                            val pUrl = normalizeEndpointUrlOrBlank(obj.optString("primaryUrl"))
+                            if (pUrl.isNotBlank() && !contains(pUrl)) add(0, pUrl)
+                            val ts = normalizeEndpointUrlOrBlank(obj.optString("tailscaleUrl"))
+                            if (ts.isNotBlank() && !contains(ts)) add(ts)
+                        }
+                        if (rawUrls.isEmpty()) continue
+                        val tsUrl = normalizeEndpointUrlOrBlank(obj.optString("tailscaleUrl"))
+                            .ifBlank { rawUrls.firstOrNull { isTailscaleAddress(it) }.orEmpty() }
+                        val routeType = obj.optString("routeType").trim()
+                        val routeLabel = when {
+                            routeType.equals("TAILSCALE", ignoreCase = true) || tsUrl.isNotBlank() -> "Tailscale • Via ${server.name}"
+                            else -> "LAN • Via ${server.name}"
+                        }
+                        out.add(
+                            DiscoveredHost(
+                                serverId = peerId,
+                                serverName = obj.optString("serverName").ifBlank { "LootStream Peer" },
+                                hostPlatform = obj.optString("hostPlatform", "PC"),
+                                port = obj.optInt("port", DEFAULT_HTTP_PORT),
+                                urls = rawUrls,
+                                requiresPin = obj.optBoolean("requiresPin", false),
+                                quickCodeActive = obj.optBoolean("quickCodeActive", true),
+                                routeLabel = routeLabel,
+                                tailscaleUrl = tsUrl,
+                                viaServerName = server.name,
+                                itemCount = obj.optInt("itemCount", 0)
+                            )
+                        )
+                    }
+                    out
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun discoverAllHosts(
+        context: Context,
+        connectedServers: List<HostServerConfig>
+    ): List<DiscoveredHost> = withContext(Dispatchers.IO) {
+        val found = linkedMapOf<String, DiscoveredHost>()
+        val probeClient = ApiClient.getNoCacheOkHttpClient(context).newBuilder()
+            .connectTimeout(900, TimeUnit.MILLISECONDS)
+            .readTimeout(1200, TimeUnit.MILLISECONDS)
+            .build()
+
+        val savedRemoteUrls = connectedServers
+            .flatMap { listOf(it.serverUrl, it.remoteUrl) }
+            .mapNotNull { raw -> normalizeEndpointUrlOrBlank(raw).takeIf { it.isNotBlank() } }
+            .distinct()
+
+        coroutineScope {
+            val lanDeferred = async(Dispatchers.IO) { discoverLanHosts(context) }
+            val peerQueries = connectedServers.filter { it.isActive }.map { srv ->
+                async(Dispatchers.IO) { discoverPeerHostsFromConnectedServer(context, srv) }
+            }
+            val savedProbeQueries = savedRemoteUrls.map { url ->
+                async(Dispatchers.IO) { probeHostInfo(probeClient, url) }
+            }
+
+            for (h in lanDeferred.await()) {
+                found[h.serverId] = found[h.serverId]?.let { mergeDiscoveredHosts(it, h) } ?: h
+            }
+            for (peerList in peerQueries.awaitAll()) {
+                for (h in peerList) {
+                    found[h.serverId] = found[h.serverId]?.let { mergeDiscoveredHosts(it, h) } ?: h
+                }
+            }
+            for (h in savedProbeQueries.awaitAll().filterNotNull()) {
+                found[h.serverId] = found[h.serverId]?.let { mergeDiscoveredHosts(it, h) } ?: h
+            }
+        }
+        found.values.toList()
+    }
+
     private fun probeHostInfo(client: OkHttpClient, baseUrl: String): DiscoveredHost? {
         return runCatching {
             val req = Request.Builder()
@@ -800,14 +959,31 @@ object LootStreamHostClient {
                 val serverName = json.optString("serverName")
                 val serverId = json.optString("serverId")
                 if (serverName.isBlank() && serverId.isBlank()) return null
+                val remoteUrlsArr = json.optJSONArray("remoteUrls")
+                var tsUrl = normalizeEndpointUrlOrBlank(json.optString("remoteUrl"))
+                if (tsUrl.isBlank() && remoteUrlsArr != null) {
+                    for (i in 0 until remoteUrlsArr.length()) {
+                        val candidate = normalizeEndpointUrlOrBlank(remoteUrlsArr.optString(i))
+                        if (isTailscaleAddress(candidate)) {
+                            tsUrl = candidate
+                            break
+                        }
+                    }
+                }
+                if (tsUrl.isBlank() && isTailscaleAddress(baseUrl)) {
+                    tsUrl = baseUrl
+                }
                 DiscoveredHost(
                     serverId = serverId.ifBlank { "host_${baseUrl.hashCode()}" },
                     serverName = serverName.ifBlank { "LootStream Host" },
                     hostPlatform = json.optString("hostPlatform", "PC"),
                     port = json.optInt("port", DEFAULT_HTTP_PORT),
-                    urls = listOf(baseUrl),
+                    urls = listOfNotNull(baseUrl, tsUrl.takeIf { it.isNotBlank() && it != baseUrl }).distinct(),
                     requiresPin = json.optBoolean("requiresPin", false),
-                    quickCodeActive = true
+                    quickCodeActive = true,
+                    routeLabel = if (isTailscaleAddress(baseUrl)) "Tailscale" else "Wi-Fi LAN",
+                    tailscaleUrl = tsUrl,
+                    itemCount = json.optInt("itemCount", 0)
                 )
             }
         }.getOrNull()
@@ -1078,6 +1254,147 @@ object LootStreamHostClient {
                 }
             }
         }.recoverCatching { throw mapHostError(it) }
+    }
+
+    /**
+     * Measures real connection health between this client device and the host server:
+     * - Resolves the active working route (Local Wi-Fi LAN vs Tailscale VPN)
+     * - Measures 3 rapid RTT samples for median Ping (ms) and Jitter (ms)
+     * - Optionally downloads a 256 KiB - 512 KiB RAM burst from /api/network/probe to measure real Mbps
+     */
+    suspend fun measureServerConnection(
+        context: Context,
+        server: HostServerConfig,
+        includeSpeedTest: Boolean = true
+    ): HostConnectionHealth = withContext(Dispatchers.IO) {
+        val initialActiveUrl = getActiveBaseUrl(server)
+        val result = runCatching {
+            executeWithFallback(context, server, customReadTimeoutMs = 12_000L) { baseUrl, client ->
+                var useProbeEndpoint = true
+                val rttSamplesMs = ArrayList<Long>(3)
+
+                for (attempt in 0 until 3) {
+                    val targetPath = if (useProbeEndpoint) "/api/network/probe?bytes=0" else "/api/info"
+                    val req = Request.Builder()
+                        .url("$baseUrl$targetPath")
+                        .withHostAuth(server)
+                        .header("Cache-Control", "no-cache")
+                        .get()
+                        .build()
+                    val t0 = System.nanoTime()
+                    client.newCall(req).execute().use { resp ->
+                        val elapsedMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                        if (resp.code == 404 && useProbeEndpoint) {
+                            useProbeEndpoint = false
+                            // Retry this sample against /api/info for older hosts
+                            val fbReq = Request.Builder()
+                                .url("$baseUrl/api/info")
+                                .withHostAuth(server)
+                                .header("Cache-Control", "no-cache")
+                                .get()
+                                .build()
+                            val fbT0 = System.nanoTime()
+                            client.newCall(fbReq).execute().use { fbResp ->
+                                val fbMs = ((System.nanoTime() - fbT0) / 1_000_000L).coerceAtLeast(1L)
+                                if (!fbResp.isSuccessful) error("Host probe failed (HTTP ${fbResp.code})")
+                                fbResp.body?.string()
+                                rttSamplesMs.add(fbMs)
+                            }
+                        } else if (!resp.isSuccessful) {
+                            error("Host probe failed (HTTP ${resp.code})")
+                        } else {
+                            resp.body?.string()
+                            rttSamplesMs.add(elapsedMs)
+                        }
+                    }
+                }
+
+                val sortedRtt = rttSamplesMs.sorted()
+                val medianPingMs = sortedRtt[sortedRtt.size / 2].toInt()
+                val jitterMs = if (rttSamplesMs.size >= 2) {
+                    var diffSum = 0L
+                    for (i in 1 until rttSamplesMs.size) {
+                        diffSum += kotlin.math.abs(rttSamplesMs[i] - rttSamplesMs[i - 1])
+                    }
+                    (diffSum / (rttSamplesMs.size - 1)).toInt()
+                } else {
+                    0
+                }
+
+                var measuredMbps: Double? = null
+                if (includeSpeedTest && useProbeEndpoint) {
+                    val burstBytes = when {
+                        medianPingMs <= 60 -> 524_288
+                        medianPingMs <= 160 -> 262_144
+                        else -> 131_072
+                    }
+                    val speedReq = Request.Builder()
+                        .url("$baseUrl/api/network/probe?bytes=$burstBytes")
+                        .withHostAuth(server)
+                        .header("Cache-Control", "no-cache")
+                        .get()
+                        .build()
+                    val tStart = System.nanoTime()
+                    client.newCall(speedReq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val stream = resp.body?.byteStream()
+                            if (stream != null) {
+                                val buf = ByteArray(16_384)
+                                var totalRead = 0L
+                                while (true) {
+                                    val n = stream.read(buf)
+                                    if (n <= 0) break
+                                    totalRead += n
+                                }
+                                val elapsedNs = (System.nanoTime() - tStart).coerceAtLeast(1_000_000L)
+                                if (totalRead >= 16_384L) {
+                                    val elapsedSec = elapsedNs / 1_000_000_000.0
+                                    measuredMbps = (totalRead * 8.0) / (elapsedSec * 1_000_000.0)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val routeType = classifyConnectionRoute(baseUrl)
+                val tier = HostConnectionHealth.evaluateTier(
+                    pingMs = medianPingMs,
+                    speedMbps = measuredMbps,
+                    isOnline = true
+                )
+                HostConnectionHealth(
+                    serverId = server.id,
+                    serverName = server.name,
+                    activeUrl = baseUrl,
+                    routeType = routeType,
+                    tier = tier,
+                    pingMs = medianPingMs,
+                    jitterMs = jitterMs,
+                    speedMbps = measuredMbps,
+                    measuredAtMs = System.currentTimeMillis(),
+                    isTesting = false,
+                    errorMessage = null
+                )
+            }
+        }
+
+        result.getOrElse { err ->
+            val mapped = mapHostError(err)
+            val fallbackRoute = classifyConnectionRoute(initialActiveUrl)
+            HostConnectionHealth(
+                serverId = server.id,
+                serverName = server.name,
+                activeUrl = initialActiveUrl,
+                routeType = fallbackRoute,
+                tier = ConnectionQualityTier.OFFLINE,
+                pingMs = null,
+                jitterMs = null,
+                speedMbps = null,
+                measuredAtMs = System.currentTimeMillis(),
+                isTesting = false,
+                errorMessage = mapped.message ?: "Host unreachable"
+            )
+        }
     }
 
     suspend fun fetchLibraryItems(
@@ -1505,11 +1822,16 @@ object LootStreamHostClient {
                 else -> "$baseUrl${if (rawSub.startsWith("/")) rawSub else "/$rawSub"}"
             }
 
+            val isFedPeer = obj.optBoolean("isFederatedPeer", false)
+            val originSrvId = obj.optString("originServerId").trim().ifBlank { server.id }
+            val originSrvName = obj.optString("originServerName").trim().ifBlank { server.name }
+            val origItemId = obj.optString("originItemId").trim().ifBlank { remoteId }
+
             results.add(
                 MediaItem(
                     id = "host_${server.id}_$remoteId",
                     title = obj.optString("title").ifBlank { "Untitled Media" },
-                    subtitle = obj.optString("subtitle").ifBlank { server.name },
+                    subtitle = obj.optString("subtitle").ifBlank { originSrvName },
                     overview = obj.optString("overview", ""),
                     mediaType = mediaType,
                     sourceType = MediaSourceType.PC_HOST,
@@ -1539,11 +1861,28 @@ object LootStreamHostClient {
                     lastPlayedAt = obj.optLong("lastPlayedAt", 0L),
                     addedAt = obj.optLong("addedAt", now - i),
                     fileSizeBytes = obj.optLong("fileSizeBytes", 0L),
-                    subtitleUrl = fullSubUrl
+                    subtitleUrl = fullSubUrl,
+                    originServerId = originSrvId,
+                    originServerName = originSrvName,
+                    originItemId = origItemId,
+                    isFederatedPeer = isFedPeer
                 )
             )
         }
         return results
+    }
+
+    private fun itemApiPrefix(
+        remoteItemId: String,
+        originServerId: String = "",
+        originItemId: String = "",
+        isFederatedPeer: Boolean = false
+    ): String {
+        if (isFederatedPeer && originServerId.isNotBlank()) {
+            val targetId = originItemId.ifBlank { remoteItemId }
+            return "/api/peer/${Uri.encode(originServerId)}/items/${Uri.encode(targetId)}"
+        }
+        return "/api/items/${Uri.encode(remoteItemId)}"
     }
 
     suspend fun reportPlaybackProgress(
@@ -1561,7 +1900,10 @@ object LootStreamHostClient {
         clientEventId: String = "",
         genres: List<String> = emptyList(),
         mediaTitle: String = "",
-        mediaType: String = ""
+        mediaType: String = "",
+        originServerId: String = "",
+        originItemId: String = "",
+        isFederatedPeer: Boolean = false
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject().apply {
@@ -1578,9 +1920,10 @@ object LootStreamHostClient {
                 if (mediaTitle.isNotBlank()) put("title", mediaTitle)
                 if (mediaType.isNotBlank()) put("mediaType", mediaType)
             }
+            val apiPrefix = itemApiPrefix(remoteItemId, originServerId, originItemId, isFederatedPeer)
             executeWithFallback(context, server) { baseUrl, client ->
                 val req = Request.Builder()
-                    .url("$baseUrl/api/items/$remoteItemId/progress")
+                    .url("$baseUrl$apiPrefix/progress")
                     .withHostAuth(server)
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
@@ -1593,13 +1936,17 @@ object LootStreamHostClient {
         context: Context,
         server: HostServerConfig,
         remoteItemId: String,
-        favorite: Boolean
+        favorite: Boolean,
+        originServerId: String = "",
+        originItemId: String = "",
+        isFederatedPeer: Boolean = false
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject().apply { put("isFavorite", favorite) }
+            val apiPrefix = itemApiPrefix(remoteItemId, originServerId, originItemId, isFederatedPeer)
             executeWithFallback(context, server) { baseUrl, client ->
                 val req = Request.Builder()
-                    .url("$baseUrl/api/items/$remoteItemId/favorite")
+                    .url("$baseUrl$apiPrefix/favorite")
                     .withHostAuth(server)
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
@@ -1612,13 +1959,17 @@ object LootStreamHostClient {
         context: Context,
         server: HostServerConfig,
         remoteItemId: String,
-        watchStatus: WatchStatus
+        watchStatus: WatchStatus,
+        originServerId: String = "",
+        originItemId: String = "",
+        isFederatedPeer: Boolean = false
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject().apply { put("watchStatus", watchStatus.name) }
+            val apiPrefix = itemApiPrefix(remoteItemId, originServerId, originItemId, isFederatedPeer)
             executeWithFallback(context, server) { baseUrl, client ->
                 val req = Request.Builder()
-                    .url("$baseUrl/api/items/$remoteItemId/watched")
+                    .url("$baseUrl$apiPrefix/watched")
                     .withHostAuth(server)
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
@@ -1991,5 +2342,179 @@ object LootStreamHostClient {
                 }
             }
         }.recoverCatching { throw mapHostError(it) }
+    }
+
+    suspend fun detectHostUsbCoaxTuners(
+        context: Context,
+        server: HostServerConfig
+    ): Result<HostUsbCoaxDetectResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            executeWithFallback(context, server, customReadTimeoutMs = 20_000L) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl/api/dvr/usb-tuner/detect")
+                    .withHostAuth(server)
+                    .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!res.isSuccessful) {
+                        val err = json?.optString("error").orEmpty()
+                        error(err.ifBlank { "Host USB coax detection failed (HTTP ${res.code})" })
+                    }
+                    parseUsbCoaxDetectPayload(json, baseUrl)
+                }
+            }
+        }.recoverCatching { throw mapHostError(it) }
+    }
+
+    suspend fun scanHostUsbCoaxToM3u(
+        context: Context,
+        server: HostServerConfig,
+        deviceId: String = "",
+        standard: String = "ATSC",
+        country: String = "US",
+        freqMhz: String = "",
+        channelName: String = "",
+        fileName: String = "usb_coax_antenna.m3u",
+        scanOutput: String = "",
+        autoImport: Boolean = true
+    ): Result<HostUsbCoaxScanResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val isConvert = scanOutput.isNotBlank()
+            val endpoint = if (isConvert) "/api/dvr/usb-tuner/convert" else "/api/dvr/usb-tuner/scan"
+            val payload = JSONObject().apply {
+                if (deviceId.isNotBlank()) put("deviceId", deviceId)
+                put("standard", standard.ifBlank { "ATSC" })
+                put("country", country.ifBlank { "US" })
+                if (freqMhz.isNotBlank()) put("freqMhz", freqMhz)
+                if (channelName.isNotBlank()) put("channelName", channelName)
+                put("fileName", fileName.ifBlank { "usb_coax_antenna.m3u" })
+                if (isConvert) put("scanOutput", scanOutput)
+                put("autoImport", autoImport)
+            }
+            executeWithFallback(
+                context = context,
+                server = server,
+                customReadTimeoutMs = 95_000L,
+                customWriteTimeoutMs = 20_000L
+            ) { baseUrl, client ->
+                val req = Request.Builder()
+                    .url("$baseUrl$endpoint")
+                    .withHostAuth(server)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!res.isSuccessful && json == null) {
+                        error("Host USB antenna scan failed (HTTP ${res.code})")
+                    }
+                    val plJson = json?.optJSONObject("playlist")
+                    val playlist = parseUsbCoaxPlaylist(plJson, baseUrl)
+                    var m3uText = json?.optString("m3uContent").orEmpty()
+                        .ifBlank { json?.optString("m3uText").orEmpty() }
+                    if (m3uText.isBlank() && playlist != null && playlist.playlistUrl.isNotBlank()) {
+                        val dlReq = Request.Builder()
+                            .url(playlist.playlistUrl)
+                            .withHostAuth(server)
+                            .get()
+                            .build()
+                        m3uText = runCatching {
+                            client.newCall(dlReq).execute().use { dlRes ->
+                                if (dlRes.isSuccessful) dlRes.body?.string().orEmpty() else ""
+                            }
+                        }.getOrDefault("")
+                    }
+                    HostUsbCoaxScanResult(
+                        ok = json?.optBoolean("ok", res.isSuccessful) ?: res.isSuccessful,
+                        message = json?.optString("error").orEmpty()
+                            .ifBlank { json?.optString("message").orEmpty() }
+                            .ifBlank { json?.optString("scanLog").orEmpty() },
+                        m3uText = m3uText,
+                        playlist = playlist,
+                        detectResult = json?.optJSONObject("usbTuner")?.let { parseUsbCoaxDetectPayload(it, baseUrl) }
+                    )
+                }
+            }
+        }.recoverCatching { throw mapHostError(it) }
+    }
+
+    private fun parseUsbCoaxDetectPayload(json: JSONObject?, baseUrl: String): HostUsbCoaxDetectResult {
+        if (json == null) return HostUsbCoaxDetectResult()
+        val devArr = json.optJSONArray("tuners") ?: json.optJSONArray("devices") ?: JSONArray()
+        val devices = buildList {
+            for (i in 0 until devArr.length()) {
+                val obj = devArr.optJSONObject(i) ?: continue
+                val capsArr = obj.optJSONArray("supportedStandards")
+                    ?: obj.optJSONArray("capabilities")
+                    ?: JSONArray()
+                val caps = buildList {
+                    for (j in 0 until capsArr.length()) {
+                        val v = capsArr.optString(j).trim()
+                        if (v.isNotEmpty()) add(v)
+                    }
+                }
+                val defStd = obj.optString("defaultStandard")
+                    .ifBlank { caps.firstOrNull().orEmpty() }
+                    .ifBlank { "ATSC" }
+                add(
+                    HostUsbCoaxTunerDevice(
+                        id = obj.optString("id"),
+                        name = obj.optString("name", obj.optString("id")),
+                        platform = obj.optString("platform", json.optString("platform")),
+                        kind = obj.optString("kind", "USB_COAX"),
+                        driver = obj.optString("detail", obj.optString("driver")),
+                        deviceNode = obj.optString("deviceNode", obj.optString("videoDevice")),
+                        defaultStandard = defStd,
+                        capabilities = caps
+                    )
+                )
+            }
+        }
+        val plArr = json.optJSONArray("playlists") ?: JSONArray()
+        val playlists = buildList {
+            for (i in 0 until plArr.length()) {
+                parseUsbCoaxPlaylist(plArr.optJSONObject(i), baseUrl)?.let { add(it) }
+            }
+        }
+        val tools = json.optJSONObject("tools")
+        val scanReady = tools?.let {
+            it.optString("w_scan2").isNotBlank() ||
+                it.optString("w_scan").isNotBlank() ||
+                it.optString("dvbv5Scan").isNotBlank() ||
+                it.optString("ffmpeg").isNotBlank() ||
+                it.optBoolean("w_scan2") ||
+                it.optBoolean("dvbv5_scan") ||
+                it.optBoolean("ffmpeg")
+        } ?: false
+        return HostUsbCoaxDetectResult(
+            devices = devices,
+            playlists = playlists,
+            platform = tools?.optString("platform").orEmpty().ifBlank { json.optString("platform") },
+            ffmpegAvailable = tools?.optString("ffmpeg").orEmpty().isNotBlank() || (tools?.optBoolean("ffmpeg") ?: false),
+            scanToolReady = scanReady,
+            lastMessage = json.optString("lastError").ifBlank { json.optString("lastMessage") }
+        )
+    }
+
+    private fun parseUsbCoaxPlaylist(obj: JSONObject?, baseUrl: String): HostUsbCoaxPlaylist? {
+        if (obj == null) return null
+        val id = obj.optString("id")
+        if (id.isBlank()) return null
+        val rawUrl = obj.optString("downloadUrl")
+            .ifBlank { obj.optString("playlistUrl") }
+            .ifBlank { "/api/dvr/usb-tuner/playlist.m3u?id=${Uri.encode(id)}" }
+        val absUrl = resolveSubtitleEndpointUrl(baseUrl, rawUrl, id)
+        return HostUsbCoaxPlaylist(
+            id = id,
+            fileName = obj.optString("fileName", "$id.m3u"),
+            filePath = obj.optString("m3uPath").ifBlank { obj.optString("filePath") },
+            playlistUrl = absUrl,
+            channelCount = obj.optInt("channelCount", 0),
+            standard = obj.optString("standard", "ATSC"),
+            country = obj.optString("country", "US"),
+            updatedAtMs = obj.optLong("createdAtMs", obj.optLong("updatedAtMs", 0L))
+        )
     }
 }

@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.QueuePlayNext
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -220,7 +220,7 @@ fun AppearanceSettingsCategoryContent(
         listOf(
             Triple(MainTab.HOME, Icons.Default.Home, s.subtitleHome),
             Triple(MainTab.LIBRARY, Icons.Default.VideoLibrary, s.subtitleLibrary),
-            Triple(MainTab.UP_NEXT, Icons.Default.QueuePlayNext, s.subtitleUpNext),
+            Triple(MainTab.LIVE_TV, Icons.Default.LiveTv, s.subtitleLiveTv),
             Triple(MainTab.COLLECTIONS, Icons.Default.Bookmarks, s.subtitleVault),
             Triple(MainTab.SETTINGS, Icons.Default.Settings, s.subtitleSettings)
         ).forEach { (tab, icon, description) ->

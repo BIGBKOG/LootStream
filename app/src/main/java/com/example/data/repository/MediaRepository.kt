@@ -12,7 +12,9 @@ import com.example.data.local.MediaItemEntity
 import com.example.data.local.MediaServerEntity
 import com.example.data.local.VirtualChannelEntity
 import com.example.data.local.WatchSessionEntity
+import com.example.data.model.ConnectionQualityTier
 import com.example.data.model.ContentRatingLimit
+import com.example.data.model.HostConnectionHealth
 import com.example.data.model.HostProfile
 import com.example.data.model.HostServerConfig
 import com.example.data.model.HostTranscodeCapabilities
@@ -94,6 +96,9 @@ class MediaRepository(private val context: Context) {
 
     private val _hostTranscodeCapabilities = MutableStateFlow<Map<String, HostTranscodeCapabilities>>(emptyMap())
     val hostTranscodeCapabilities: StateFlow<Map<String, HostTranscodeCapabilities>> = _hostTranscodeCapabilities.asStateFlow()
+
+    private val _serverConnectionHealth = MutableStateFlow<Map<String, HostConnectionHealth>>(emptyMap())
+    val serverConnectionHealth: StateFlow<Map<String, HostConnectionHealth>> = _serverConnectionHealth.asStateFlow()
 
     init {
         LootStreamHostClient.onServerRouteHealed = { serverId, newLocalUrl, newRemoteUrl ->
@@ -237,6 +242,9 @@ class MediaRepository(private val context: Context) {
     suspend fun discoverLanHosts(): List<com.example.data.remote.DiscoveredHost> =
         LootStreamHostClient.discoverLanHosts(context)
 
+    suspend fun discoverAllHosts(): List<com.example.data.remote.DiscoveredHost> =
+        LootStreamHostClient.discoverAllHosts(context, getAllServersOnce())
+
     suspend fun connectHostServer(
         rawUrl: String,
         pin: String,
@@ -358,9 +366,36 @@ class MediaRepository(private val context: Context) {
                 async(Dispatchers.IO) {
                     val server = entity.toDomain()
                     ApiClient.registerHostCredentials(server.serverUrl, server.remoteUrl, server.accessToken)
+                    val t0 = System.nanoTime()
                     val res = LootStreamHostClient.probeServerStatus(context, server)
+                    val probeMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L).toInt()
+                    val activeUrl = LootStreamHostClient.getActiveBaseUrl(server)
+                    val routeType = LootStreamHostClient.classifyConnectionRoute(activeUrl)
                     res.onSuccess { payload ->
                         _serverOnlineStatus.update { it + (server.id to true) }
+                        val prev = _serverConnectionHealth.value[server.id]
+                        val keepSpeed = prev?.takeIf { it.activeUrl == activeUrl && it.isOnline }?.speedMbps
+                        val keepJitter = prev?.takeIf { it.activeUrl == activeUrl && it.isOnline }?.jitterMs
+                        _serverConnectionHealth.update { map ->
+                            map + (
+                                server.id to HostConnectionHealth(
+                                    serverId = server.id,
+                                    serverName = server.name,
+                                    activeUrl = activeUrl,
+                                    routeType = routeType,
+                                    tier = HostConnectionHealth.evaluateTier(
+                                        pingMs = probeMs,
+                                        speedMbps = keepSpeed,
+                                        isOnline = true
+                                    ),
+                                    pingMs = probeMs,
+                                    jitterMs = keepJitter,
+                                    speedMbps = keepSpeed,
+                                    measuredAtMs = System.currentTimeMillis(),
+                                    isTesting = false
+                                )
+                            )
+                        }
                         payload.transcodeCapabilities?.let { caps ->
                             _hostTranscodeCapabilities.update { it + (server.id to caps) }
                         }
@@ -370,8 +405,79 @@ class MediaRepository(private val context: Context) {
                     }.onFailure { err ->
                         if (err.isOfflineHostError()) {
                             _serverOnlineStatus.update { it + (server.id to false) }
+                            _serverConnectionHealth.update { map ->
+                                map + (
+                                    server.id to HostConnectionHealth(
+                                        serverId = server.id,
+                                        serverName = server.name,
+                                        activeUrl = activeUrl,
+                                        routeType = routeType,
+                                        tier = ConnectionQualityTier.OFFLINE,
+                                        measuredAtMs = System.currentTimeMillis(),
+                                        isTesting = false,
+                                        errorMessage = err.message ?: "Host offline"
+                                    )
+                                )
+                            }
                         }
                     }
+                }
+            }.awaitAll()
+        }
+    }
+
+    suspend fun measureServerConnection(
+        serverId: String,
+        includeSpeedTest: Boolean = true
+    ): HostConnectionHealth? = withContext(Dispatchers.IO) {
+        val server = serverDao.getById(serverId)?.toDomain() ?: return@withContext null
+        ApiClient.registerHostCredentials(server.serverUrl, server.remoteUrl, server.accessToken)
+        val previous = _serverConnectionHealth.value[server.id]
+        _serverConnectionHealth.update { map ->
+            map + (
+                server.id to (previous?.copy(isTesting = true) ?: HostConnectionHealth(
+                    serverId = server.id,
+                    serverName = server.name,
+                    activeUrl = LootStreamHostClient.getActiveBaseUrl(server),
+                    routeType = LootStreamHostClient.classifyConnectionRoute(LootStreamHostClient.getActiveBaseUrl(server)),
+                    tier = ConnectionQualityTier.CHECKING,
+                    isTesting = true
+                ))
+            )
+        }
+        val measured = LootStreamHostClient.measureServerConnection(
+            context = context,
+            server = server,
+            includeSpeedTest = includeSpeedTest
+        )
+        // If we did a lightweight ping-only check on the same route, preserve recent speed sample
+        val finalHealth = if (!includeSpeedTest && measured.isOnline && previous != null &&
+            previous.activeUrl == measured.activeUrl && previous.speedMbps != null &&
+            (System.currentTimeMillis() - previous.measuredAtMs) < 10 * 60_000L
+        ) {
+            measured.copy(
+                speedMbps = previous.speedMbps,
+                tier = HostConnectionHealth.evaluateTier(
+                    pingMs = measured.pingMs,
+                    speedMbps = previous.speedMbps,
+                    isOnline = true
+                )
+            )
+        } else {
+            measured
+        }
+        _serverOnlineStatus.update { it + (server.id to finalHealth.isOnline) }
+        _serverConnectionHealth.update { it + (server.id to finalHealth) }
+        finalHealth
+    }
+
+    suspend fun measureAllServersConnection(includeSpeedTest: Boolean = true) = withContext(Dispatchers.IO) {
+        val servers = serverDao.getAllOnce().filter { it.isActive }
+        if (servers.isEmpty()) return@withContext
+        coroutineScope {
+            servers.map { entity ->
+                async(Dispatchers.IO) {
+                    measureServerConnection(entity.id, includeSpeedTest = includeSpeedTest)
                 }
             }.awaitAll()
         }
@@ -648,6 +754,7 @@ class MediaRepository(private val context: Context) {
         serverDao.deleteById(serverId)
         _serverOnlineStatus.update { it - serverId }
         _hostTranscodeCapabilities.update { it - serverId }
+        _serverConnectionHealth.update { it - serverId }
     }
 
     suspend fun importLocalMedia(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
@@ -1020,7 +1127,10 @@ class MediaRepository(private val context: Context) {
                     clientEventId = clientEventId,
                     genres = current.genres,
                     mediaTitle = current.title,
-                    mediaType = current.mediaType.name
+                    mediaType = current.mediaType.name,
+                    originServerId = current.originServerId,
+                    originItemId = current.originItemId,
+                    isFederatedPeer = current.isFederatedPeer
                 )
             }
         }
@@ -1032,7 +1142,15 @@ class MediaRepository(private val context: Context) {
         if (item.sourceType == MediaSourceType.PC_HOST && !item.serverId.isNullOrBlank() && !item.remoteItemId.isNullOrBlank()) {
             val server = serverDao.getById(item.serverId)?.toDomain()
             if (server != null) {
-                LootStreamHostClient.markFavorite(context, server, item.remoteItemId, next)
+                LootStreamHostClient.markFavorite(
+                    context = context,
+                    server = server,
+                    remoteItemId = item.remoteItemId,
+                    favorite = next,
+                    originServerId = item.originServerId,
+                    originItemId = item.originItemId,
+                    isFederatedPeer = item.isFederatedPeer
+                )
             }
         }
         item.copy(isFavorite = next)
@@ -1049,7 +1167,15 @@ class MediaRepository(private val context: Context) {
         if (item.sourceType == MediaSourceType.PC_HOST && !item.serverId.isNullOrBlank() && !item.remoteItemId.isNullOrBlank()) {
             val server = serverDao.getById(item.serverId)?.toDomain()
             if (server != null && (status == WatchStatus.WATCHED || status == WatchStatus.UNWATCHED)) {
-                LootStreamHostClient.markWatchStatus(context, server, item.remoteItemId, status)
+                LootStreamHostClient.markWatchStatus(
+                    context = context,
+                    server = server,
+                    remoteItemId = item.remoteItemId,
+                    watchStatus = status,
+                    originServerId = item.originServerId,
+                    originItemId = item.originItemId,
+                    isFederatedPeer = item.isFederatedPeer
+                )
             }
         }
         item.copy(watchStatus = status)

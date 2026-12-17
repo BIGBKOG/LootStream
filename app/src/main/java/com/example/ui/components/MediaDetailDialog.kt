@@ -78,6 +78,8 @@ import com.example.data.remote.DownloadTaskProgress
 import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.localizedLabel
+import com.example.ui.UnifiedMediaSource
+import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGold
 import com.example.ui.theme.NeonGreen
 import java.util.Locale
@@ -100,7 +102,9 @@ fun MediaDetailDialog(
     downloadProgress: DownloadTaskProgress? = null,
     onDownloadOffline: (() -> Unit)? = null,
     onCancelDownload: (() -> Unit)? = null,
-    onRemoveOfflineDownload: (() -> Unit)? = null
+    onRemoveOfflineDownload: (() -> Unit)? = null,
+    unifiedSources: List<UnifiedMediaSource> = emptyList(),
+    onPlayUnifiedSource: ((UnifiedMediaSource) -> Unit)? = null
 ) {
     val screenDensityInfo = LocalScreenDensityInfo.current
 
@@ -127,6 +131,8 @@ fun MediaDetailDialog(
             onDownloadOffline = onDownloadOffline,
             onCancelDownload = onCancelDownload,
             onRemoveOfflineDownload = onRemoveOfflineDownload,
+            unifiedSources = unifiedSources,
+            onPlayUnifiedSource = onPlayUnifiedSource,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = screenDensityInfo.maxDialogWidth)
@@ -154,6 +160,8 @@ fun MediaDetailInspectorPanel(
     onDownloadOffline: (() -> Unit)? = null,
     onCancelDownload: (() -> Unit)? = null,
     onRemoveOfflineDownload: (() -> Unit)? = null,
+    unifiedSources: List<UnifiedMediaSource> = emptyList(),
+    onPlayUnifiedSource: ((UnifiedMediaSource) -> Unit)? = null,
     isDockedSidePane: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -464,6 +472,88 @@ fun MediaDetailInspectorPanel(
                                     .testTag("detail_restart_button")
                             ) {
                                 Icon(Icons.Default.Replay, contentDescription = s.actionReplay, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    if (unifiedSources.size > 1 && onPlayUnifiedSource != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_unified_sources_card")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Text(
+                                    text = "${s.unifiedSourcesTitle} (${unifiedSources.size})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonCyan
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    unifiedSources.forEach { src ->
+                                        val isCurrent = src.item.id == item.id
+                                        val sz = formatByteSize(src.fileSizeBytes)
+                                        val badgeParts = listOfNotNull(
+                                            src.routeLabel.takeIf { it.isNotBlank() },
+                                            src.codecBadge.takeIf { it.isNotBlank() },
+                                            sz.takeIf { it.isNotBlank() }
+                                        ).joinToString(" • ")
+                                        Surface(
+                                            onClick = { onPlayUnifiedSource(src) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isCurrent) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                            ),
+                                            modifier = Modifier
+                                                .testTag("detail_host_source_${src.serverId}")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (src.isOnline) NeonGreen else MaterialTheme.colorScheme.error)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = src.serverName,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    if (badgeParts.isNotBlank()) {
+                                                        Text(
+                                                            text = badgeParts,
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -862,6 +952,12 @@ fun MediaDetailInspectorPanel(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             DetailInfoRow(s.detailServer, item.sourceType.localizedLabel(language))
+                            if (item.originServerName.isNotBlank()) {
+                                DetailInfoRow(
+                                    s.unifiedOriginLabel,
+                                    if (item.isFederatedPeer) "${item.originServerName} (Peer)" else item.originServerName
+                                )
+                            }
                             if (item.contentRating.isNotBlank()) {
                                 val ratingLabel = when (language) {
                                     com.example.i18n.AppLanguage.SPANISH -> "Clasificación"

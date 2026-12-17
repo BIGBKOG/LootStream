@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -67,6 +66,7 @@ import com.example.R
 import com.example.data.model.HostProfile
 import com.example.data.model.MainTab
 import com.example.i18n.LocalAppStrings
+import com.example.ui.channels.AnimatedDvrRecordingBeacon
 import com.example.ui.theme.ExpressiveMotion
 import com.example.ui.theme.NeonGreen
 
@@ -80,13 +80,11 @@ fun DesktopNavigationRail(
     connectedServersCount: Int,
     isSyncing: Boolean,
     vaultCount: Int,
-    upNextCount: Int,
+    liveTvCount: Int,
+    isDvrRecording: Boolean = false,
     onOpenProfile: () -> Unit,
     onOpenHosts: () -> Unit,
     onSyncAll: () -> Unit,
-    tvChannelCount: Int = 0,
-    isTvGuideOpen: Boolean = false,
-    onOpenTvGuide: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -239,14 +237,15 @@ fun DesktopNavigationRail(
                     testTag = "nav_tab_library"
                 )
                 DesktopRailNavItem(
-                    title = s.tabUpNext,
-                    icon = Icons.Default.PlaylistPlay,
+                    title = s.tabLiveTv,
+                    icon = Icons.Default.LiveTv,
                     shortcutHint = "3",
-                    badgeCount = upNextCount.takeIf { it > 0 },
-                    isSelected = selectedTab == MainTab.UP_NEXT,
+                    badgeCount = liveTvCount.takeIf { it > 0 },
+                    isDvrRecording = isDvrRecording,
+                    isSelected = selectedTab == MainTab.LIVE_TV,
                     isExpanded = isExpanded,
-                    onClick = { onTabSelected(MainTab.UP_NEXT) },
-                    testTag = "nav_tab_up_next"
+                    onClick = { onTabSelected(MainTab.LIVE_TV) },
+                    testTag = "nav_tab_live_tv"
                 )
                 DesktopRailNavItem(
                     title = s.tabVault,
@@ -259,20 +258,10 @@ fun DesktopNavigationRail(
                     testTag = "nav_tab_vault"
                 )
                 DesktopRailNavItem(
-                    title = "Live TV",
-                    icon = Icons.Default.LiveTv,
-                    shortcutHint = "TV",
-                    badgeCount = tvChannelCount.takeIf { it > 0 },
-                    isSelected = isTvGuideOpen,
-                    isExpanded = isExpanded,
-                    onClick = onOpenTvGuide,
-                    testTag = "nav_tab_live_tv"
-                )
-                DesktopRailNavItem(
                     title = s.tabSettings,
                     icon = Icons.Default.Settings,
                     shortcutHint = "5",
-                    isSelected = selectedTab == MainTab.SETTINGS && !isTvGuideOpen,
+                    isSelected = selectedTab == MainTab.SETTINGS,
                     isExpanded = isExpanded,
                     onClick = { onTabSelected(MainTab.SETTINGS) },
                     testTag = "nav_tab_settings"
@@ -425,7 +414,8 @@ private fun DesktopRailNavItem(
     isExpanded: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    badgeCount: Int? = null
+    badgeCount: Int? = null,
+    isDvrRecording: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
@@ -496,7 +486,10 @@ private fun DesktopRailNavItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (badgeCount != null && badgeCount > 0) {
+                if (isDvrRecording) {
+                    AnimatedDvrRecordingBeacon(dotSize = 8.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                } else if (badgeCount != null && badgeCount > 0) {
                     Surface(
                         shape = CircleShape,
                         color = themePrimary
@@ -530,7 +523,11 @@ private fun DesktopRailNavItem(
                         tint = contentColor,
                         modifier = Modifier.size(22.dp)
                     )
-                    if (badgeCount != null && badgeCount > 0) {
+                    if (isDvrRecording) {
+                        Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                            AnimatedDvrRecordingBeacon(dotSize = 7.dp)
+                        }
+                    } else if (badgeCount != null && badgeCount > 0) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)

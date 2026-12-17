@@ -43,7 +43,7 @@
     },
     reliability: {
       title: '🛰️ Reliable Host Discovery, Hardware Transcoding & Tailscale',
-      desc: 'LootStream v2.1.0 is engineered for rock-solid host connections without manual IP juggling, paired with GPU-accelerated transcoding for smooth playback on any screen.',
+      desc: 'LootStream v2.2.0 is engineered for rock-solid host connections without manual IP juggling, paired with GPU-accelerated transcoding for smooth playback on any screen.',
       bullets: [
         '🔍 Multi-layer auto-discovery: UDP port 8766 broadcast, /24 subnet sweep fallback, and automatic DHCP IP change recovery.',
         '🌐 Tailscale remote support lets you stream your entire home library securely from anywhere.',
@@ -137,7 +137,7 @@
 
       const tagEl = document.getElementById('hero-latest-tag');
       const updatedEl = document.getElementById('hero-latest-updated');
-      if (tagEl) tagEl.textContent = tagged?.tag_name || rolling?.tag_name || 'v2.1.0';
+      if (tagEl) tagEl.textContent = tagged?.tag_name || rolling?.tag_name || 'v2.2.0';
       if (updatedEl) updatedEl.textContent = formatDate((tagged || rolling || releases[0])?.published_at) || 'Ready';
 
       if (apk) {
@@ -170,7 +170,7 @@
       }
     } catch (_) {
       const updatedEl = document.getElementById('hero-latest-updated');
-      if (updatedEl) updatedEl.textContent = 'v2.1.0 Ready';
+      if (updatedEl) updatedEl.textContent = 'v2.2.0 Ready';
     }
   }
 

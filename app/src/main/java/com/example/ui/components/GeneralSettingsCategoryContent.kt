@@ -87,6 +87,9 @@ fun GeneralSettingsCategoryContent(
     val servers by viewModel.servers.collectAsState()
     val serverOnlineStatus by viewModel.serverOnlineStatus.collectAsState()
     val isProfileActionBusy by viewModel.isProfileActionBusy.collectAsState()
+    val unifyMultiHostLibrary by viewModel.unifyMultiHostLibrary.collectAsState()
+    val dedupeUnifiedTitles by viewModel.dedupeUnifiedTitles.collectAsState()
+    val unifiedLibraryResult by viewModel.unifiedLibraryResult.collectAsState()
 
     var selectedEditingKey by remember(activeHostProfile?.compositeKey, hostProfiles) {
         mutableStateOf(activeHostProfile?.compositeKey ?: hostProfiles.firstOrNull()?.compositeKey.orEmpty())
@@ -273,6 +276,49 @@ fun GeneralSettingsCategoryContent(
             Spacer(modifier = Modifier.width(8.dp))
             Text(s.watchStatsButtonLabel, fontWeight = FontWeight.SemiBold)
         }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    SectionHeader(title = s.unifiedLibraryTitle.uppercase(), icon = Icons.Default.Tune)
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag("settings_unified_library_section")
+    ) {
+        SimpleSettingSwitchRow(
+            title = "${s.unifiedLibraryTitle} (${unifiedLibraryResult.combinedHostCount})",
+            subtitle = s.unifiedLibraryDesc,
+            checked = unifyMultiHostLibrary,
+            switchModifier = Modifier.testTag("settings_switch_unify_library"),
+            onCheckedChange = { viewModel.setUnifyMultiHostLibrary(it) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+        SimpleSettingSwitchRow(
+            title = s.unifiedDedupeTitle,
+            subtitle = s.unifiedDedupeDesc,
+            checked = dedupeUnifiedTitles,
+            switchModifier = Modifier.testTag("settings_switch_dedupe_titles"),
+            onCheckedChange = { viewModel.setDedupeUnifiedTitles(it) }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = { viewModel.setShowHostDialog(true) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("settings_manage_unified_hosts_btn")
+        ) {
+            Text(s.unifiedManageClusterBtn, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
     }
 
     Spacer(modifier = Modifier.height(20.dp))

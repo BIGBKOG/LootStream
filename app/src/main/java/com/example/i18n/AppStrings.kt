@@ -4,17 +4,17 @@ data class AppStrings(
     // Tabs & Chrome
     val tabHome: String,
     val tabLibrary: String,
-    val tabUpNext: String,
+    val tabLiveTv: String,
     val tabVault: String,
     val tabSettings: String,
     val navHomeShort: String,
     val navLibraryShort: String,
-    val navUpNextShort: String,
+    val navLiveTvShort: String,
     val navVaultShort: String,
     val navSettingsShort: String,
     val subtitleHome: String,
     val subtitleLibrary: String,
-    val subtitleUpNext: String,
+    val subtitleLiveTv: String,
     val subtitleVault: String,
     val subtitleSettings: String,
     val searchPlaceholder: String,
@@ -247,5 +247,15 @@ data class AppStrings(
     val watchStatsEmptySubtitle: String,
     val watchStatsBaselineNote: String,
     val watchStatsButtonLabel: String,
-    val closeAction: String
+    val closeAction: String,
+
+    // Unified Multi-Host Library
+    val unifiedLibraryTitle: String,
+    val unifiedLibraryDesc: String,
+    val unifiedDedupeTitle: String,
+    val unifiedDedupeDesc: String,
+    val unifiedManageClusterBtn: String,
+    val unifiedHostsConnectedBadge: String,
+    val unifiedSourcesTitle: String,
+    val unifiedOriginLabel: String
 )

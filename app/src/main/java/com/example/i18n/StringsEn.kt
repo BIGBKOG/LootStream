@@ -3,17 +3,17 @@ package com.example.i18n
 val StringsEn = AppStrings(
     tabHome = "Home",
     tabLibrary = "Library",
-    tabUpNext = "Up Next",
+    tabLiveTv = "Live TV",
     tabVault = "Vault",
     tabSettings = "Settings",
     navHomeShort = "HOME",
     navLibraryShort = "LIBRARY",
-    navUpNextShort = "QUEUE",
+    navLiveTvShort = "LIVE TV",
     navVaultShort = "VAULT",
     navSettingsShort = "SETTINGS",
     subtitleHome = "Your Personal Media Hub",
     subtitleLibrary = "Movies, Shows, Audio & Streams",
-    subtitleUpNext = "Continue Watching & Watchlist",
+    subtitleLiveTv = "Auto Channels, IPTV & DVR",
     subtitleVault = "Favorites, Watched & Collections",
     subtitleSettings = "Player, Hosts & Appearance",
     searchPlaceholder = "Search movies, shows, tracks...",
@@ -234,5 +234,14 @@ val StringsEn = AppStrings(
     watchStatsEmptySubtitle = "Play movies, episodes, music, or games to populate viewing charts for this profile.",
     watchStatsBaselineNote = "Includes existing watched history baseline",
     watchStatsButtonLabel = "Watch Statistics",
-    closeAction = "Close"
+    closeAction = "Close",
+
+    unifiedLibraryTitle = "Unified Multi-Host Library",
+    unifiedLibraryDesc = "Combine libraries from multiple LAN & Tailscale LootStream hosts into one library",
+    unifiedDedupeTitle = "Merge Duplicate Titles",
+    unifiedDedupeDesc = "Group matching movies & episodes across machines with host source switching",
+    unifiedManageClusterBtn = "Manage Connected & Tailscale Hosts",
+    unifiedHostsConnectedBadge = "Unified Hosts",
+    unifiedSourcesTitle = "Available Host Sources",
+    unifiedOriginLabel = "Host Origin"
 )

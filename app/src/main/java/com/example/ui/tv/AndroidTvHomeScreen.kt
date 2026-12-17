@@ -32,7 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
@@ -102,8 +101,6 @@ fun AndroidTvHomeScreen(
     val filteredLibraryItems by viewModel.filteredLibraryItems.collectAsState()
     val continueWatchingItems by viewModel.continueWatchingItems.collectAsState()
     val recentlyAddedItems by viewModel.recentlyAddedItems.collectAsState()
-    val upNextQueueItems by viewModel.upNextQueueItems.collectAsState()
-    val recentlyWatchedItems by viewModel.recentlyWatchedItems.collectAsState()
     val collectionsItems by viewModel.collectionsItems.collectAsState()
     val mediaTypeFilter by viewModel.mediaTypeFilter.collectAsState()
     val collectionsFilter by viewModel.collectionsFilter.collectAsState()
@@ -117,6 +114,18 @@ fun AndroidTvHomeScreen(
     val statusMessage by viewModel.statusMessage.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val channelGuideSnapshots by viewModel.channelGuideSnapshots.collectAsState()
+    val iptvSources by viewModel.iptvSources.collectAsState()
+    val iptvGuideRows by viewModel.iptvGuideRows.collectAsState()
+    val dvrRecordings by viewModel.dvrRecordings.collectAsState()
+    val activeDvrCount = remember(dvrRecordings) {
+        dvrRecordings.count { it.status == com.example.data.model.DvrRecordingStatus.RECORDING }
+    }
+    val discoveredTuners by viewModel.discoveredTuners.collectAsState()
+    val isDiscoveringTuners by viewModel.isDiscoveringTuners.collectAsState()
+    val detectedUsbCoaxTuners by viewModel.detectedUsbCoaxTuners.collectAsState()
+    val isScanningUsbCoax by viewModel.isScanningUsbCoax.collectAsState()
+    val usbCoaxHostStatus by viewModel.usbCoaxHostStatus.collectAsState()
+    val isIptvBusy by viewModel.isIptvBusy.collectAsState()
     val availableChannelGenres = remember(allMediaItems) {
         allMediaItems.flatMap { it.genres }
             .map { it.trim() }
@@ -125,7 +134,6 @@ fun AndroidTvHomeScreen(
             .sorted()
     }
 
-    var showChannelsGuide by remember { mutableStateOf(false) }
     var spotlightItem by remember { mutableStateOf<MediaItem?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
@@ -147,13 +155,11 @@ fun AndroidTvHomeScreen(
 
     BackHandler(
         enabled = isSearchVisible ||
-            showChannelsGuide ||
             (selectedTab == MainTab.LIBRARY && selectedShowKey != null) ||
             selectedTab != MainTab.HOME
     ) {
         when {
             isSearchVisible -> viewModel.setSearchVisible(false)
-            showChannelsGuide -> showChannelsGuide = false
             selectedTab == MainTab.LIBRARY && selectedShowKey != null -> viewModel.selectShowKey(null)
             selectedTab != MainTab.HOME -> viewModel.selectTab(MainTab.HOME)
         }
@@ -280,28 +286,16 @@ fun AndroidTvHomeScreen(
                     TvSidebarNavItem(
                         label = s.tabHome,
                         icon = Icons.Default.Home,
-                        selected = selectedTab == MainTab.HOME && !showChannelsGuide,
-                        onClick = {
-                            showChannelsGuide = false
-                            viewModel.selectTab(MainTab.HOME)
-                        },
+                        selected = selectedTab == MainTab.HOME,
+                        onClick = { viewModel.selectTab(MainTab.HOME) },
                         testTag = "tv_nav_home"
-                    )
-                    TvSidebarNavItem(
-                        label = "TV Channels",
-                        icon = Icons.Default.LiveTv,
-                        selected = showChannelsGuide,
-                        badgeCount = channelGuideSnapshots.count { it.nowPlaying != null }.takeIf { it > 0 },
-                        onClick = { showChannelsGuide = true },
-                        testTag = "tv_nav_channels"
                     )
                     TvSidebarNavItem(
                         label = s.tabLibrary,
                         icon = Icons.Default.VideoLibrary,
-                        selected = selectedTab == MainTab.LIBRARY && mediaTypeFilter != MediaType.GAME && !showChannelsGuide,
+                        selected = selectedTab == MainTab.LIBRARY && mediaTypeFilter != MediaType.GAME,
                         badgeCount = stats.totalItems.takeIf { it > 0 },
                         onClick = {
-                            showChannelsGuide = false
                             if (mediaTypeFilter == MediaType.GAME) {
                                 viewModel.setMediaTypeFilter(MediaType.ALL)
                             }
@@ -315,10 +309,9 @@ fun AndroidTvHomeScreen(
                     TvSidebarNavItem(
                         label = "Retro Games",
                         icon = Icons.Default.Gamepad,
-                        selected = selectedTab == MainTab.LIBRARY && mediaTypeFilter == MediaType.GAME && !showChannelsGuide,
+                        selected = selectedTab == MainTab.LIBRARY && mediaTypeFilter == MediaType.GAME,
                         badgeCount = tvGamesCount.takeIf { it > 0 },
                         onClick = {
-                            showChannelsGuide = false
                             viewModel.selectShowKey(null)
                             viewModel.setMediaTypeFilter(MediaType.GAME)
                             viewModel.selectTab(MainTab.LIBRARY)
@@ -326,35 +319,38 @@ fun AndroidTvHomeScreen(
                         testTag = "tv_nav_games"
                     )
                     TvSidebarNavItem(
-                        label = s.tabUpNext,
-                        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
-                        selected = selectedTab == MainTab.UP_NEXT && !showChannelsGuide,
-                        badgeCount = stats.continueWatchingCount.takeIf { it > 0 },
-                        onClick = {
-                            showChannelsGuide = false
-                            viewModel.selectTab(MainTab.UP_NEXT)
-                        },
-                        testTag = "tv_nav_up_next"
+                        label = s.tabLiveTv,
+                        icon = Icons.Default.LiveTv,
+                        selected = selectedTab == MainTab.LIVE_TV,
+                        badgeCount = (channelGuideSnapshots.count { it.nowPlaying != null } + iptvGuideRows.size).takeIf { it > 0 },
+                        isDvrRecording = activeDvrCount > 0,
+                        onClick = { viewModel.selectTab(MainTab.LIVE_TV) },
+                        testTag = "tv_nav_live_tv"
                     )
+                    if (activeDvrCount > 0) {
+                        com.example.ui.channels.AnimatedDvrRecordingPill(
+                            label = if (activeDvrCount > 1) "DVR REC ($activeDvrCount)" else "DVR RECORDING",
+                            onClick = { viewModel.selectTab(MainTab.LIVE_TV) },
+                            containerColor = Color(0xCCDC2626),
+                            borderColor = Color(0xFFFCA5A5),
+                            beaconColor = Color.White,
+                            testTagName = "tv_sidebar_dvr_rec_pill",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     TvSidebarNavItem(
                         label = s.tabVault,
                         icon = Icons.Default.Bookmarks,
-                        selected = selectedTab == MainTab.COLLECTIONS && !showChannelsGuide,
+                        selected = selectedTab == MainTab.COLLECTIONS,
                         badgeCount = stats.favoritesCount.takeIf { it > 0 },
-                        onClick = {
-                            showChannelsGuide = false
-                            viewModel.selectTab(MainTab.COLLECTIONS)
-                        },
+                        onClick = { viewModel.selectTab(MainTab.COLLECTIONS) },
                         testTag = "tv_nav_collections"
                     )
                     TvSidebarNavItem(
                         label = s.tabSettings,
                         icon = Icons.Default.Settings,
-                        selected = selectedTab == MainTab.SETTINGS && !showChannelsGuide,
-                        onClick = {
-                            showChannelsGuide = false
-                            viewModel.selectTab(MainTab.SETTINGS)
-                        },
+                        selected = selectedTab == MainTab.SETTINGS,
+                        onClick = { viewModel.selectTab(MainTab.SETTINGS) },
                         testTag = "tv_nav_settings"
                     )
                 }
@@ -447,22 +443,7 @@ fun AndroidTvHomeScreen(
                 )
             }
 
-            if (showChannelsGuide) {
-                TvGuideScreen(
-                    snapshots = channelGuideSnapshots,
-                    activeChannelId = playbackState.activeChannel?.channelId,
-                    availableGenres = availableChannelGenres,
-                    embeddedInTv = true,
-                    onClose = { showChannelsGuide = false },
-                    onSaveChannel = { viewModel.saveCustomVirtualChannel(it) },
-                    onTogglePin = { viewModel.togglePinVirtualChannel(it) },
-                    onDeleteChannel = { viewModel.deleteVirtualChannel(it) },
-                    onTuneChannel = { viewModel.tuneToChannel(it) },
-                    onBuildM3uExport = { viewModel.buildChannelM3uPlaylist() },
-                    onBuildXmltvExport = { viewModel.buildChannelXmltvGuide() },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else when (selectedTab) {
+            when (selectedTab) {
                 MainTab.HOME -> TvHomeDashboardContent(
                     spotlightItem = spotlightItem,
                     continueWatching = continueWatchingItems,
@@ -490,11 +471,51 @@ fun AndroidTvHomeScreen(
                     onPlayQueue = { item, queue -> viewModel.playMedia(item = item, queue = queue) }
                 )
 
-                MainTab.UP_NEXT -> TvUpNextContent(
-                    continueWatching = continueWatchingItems,
-                    queueItems = upNextQueueItems,
-                    recentlyWatched = recentlyWatchedItems,
-                    onOpenDetails = { viewModel.openMediaDetail(it) }
+                MainTab.LIVE_TV -> TvGuideScreen(
+                    snapshots = channelGuideSnapshots,
+                    activeChannelId = playbackState.activeChannel?.channelId,
+                    availableGenres = availableChannelGenres,
+                    embeddedInTv = true,
+                    onClose = { viewModel.selectTab(MainTab.HOME) },
+                    onSaveChannel = { viewModel.saveCustomVirtualChannel(it) },
+                    onTogglePin = { viewModel.togglePinVirtualChannel(it) },
+                    onDeleteChannel = { viewModel.deleteVirtualChannel(it) },
+                    onTuneChannel = { viewModel.tuneToChannel(it) },
+                    onBuildM3uExport = { viewModel.buildChannelM3uPlaylist() },
+                    onBuildXmltvExport = { viewModel.buildChannelXmltvGuide() },
+                    iptvSources = iptvSources,
+                    iptvGuideRows = iptvGuideRows,
+                    dvrRecordings = dvrRecordings,
+                    discoveredTuners = discoveredTuners,
+                    isDiscoveringTuners = isDiscoveringTuners,
+                    isIptvBusy = isIptvBusy,
+                    onScanTuners = { viewModel.discoverNetworkTuners() },
+                    onProbeManualTuner = { host, cb -> viewModel.probeManualHdHomeRun(host, cb) },
+                    onAddTunerDevice = { dev, cb -> viewModel.addHdHomeRunDevice(dev, cb) },
+                    onImportIptvFile = { uri -> viewModel.importIptvFile(uri) },
+                    onImportIptvRemoteUrl = { name, m3uUrl, xmltvUrl, cb ->
+                        viewModel.importIptvRemoteUrl(name, m3uUrl, xmltvUrl, cb)
+                    },
+                    onRefreshIptvSource = { viewModel.refreshIptvSource(it) },
+                    onDeleteIptvSource = { viewModel.deleteIptvSource(it) },
+                    onTuneIptvChannel = { ch, nowTitle -> viewModel.tuneToIptvChannel(ch, nowTitle) },
+                    onToggleIptvFavorite = { viewModel.toggleIptvChannelFavorite(it) },
+                    onRecordIptvNow = { ch, nowTitle -> viewModel.startInstantDvrRecording(ch, nowTitle) },
+                    onScheduleDvr = { ch, title, subtitle, startMs, endMs ->
+                        viewModel.scheduleDvrRecording(ch, title, subtitle, startMs, endMs)
+                    },
+                    onStopDvr = { viewModel.stopDvrRecording(it) },
+                    onCancelDvr = { viewModel.cancelDvrRecording(it) },
+                    onDeleteDvr = { viewModel.deleteDvrRecording(it) },
+                    onPlayDvr = { viewModel.playDvrRecording(it) },
+                    usbCoaxTuners = detectedUsbCoaxTuners,
+                    isScanningUsbCoax = isScanningUsbCoax,
+                    usbCoaxStatus = usbCoaxHostStatus,
+                    onDetectUsbCoaxTuners = { viewModel.detectHostUsbCoaxTuners() },
+                    onScanUsbCoaxToM3u = { devId, std, country, freq, chName, cb ->
+                        viewModel.scanHostUsbCoaxToM3u(devId, std, country, freq, chName, cb)
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 MainTab.COLLECTIONS -> TvCollectionsGridContent(
@@ -811,63 +832,6 @@ private fun TvLibraryGridContent(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvUpNextContent(
-    continueWatching: List<MediaItem>,
-    queueItems: List<MediaItem>,
-    recentlyWatched: List<MediaItem>,
-    onOpenDetails: (MediaItem) -> Unit
-) {
-    val s = LocalAppStrings.current
-    if (continueWatching.isEmpty() && queueItems.isEmpty() && recentlyWatched.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = s.upNextEmptyTitle,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        return
-    }
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        if (continueWatching.isNotEmpty()) {
-            item(key = "upnext_continue") {
-                TvCarouselSection(
-                    title = s.upNextContinueSection,
-                    items = continueWatching,
-                    onFocusItem = {},
-                    onClickItem = onOpenDetails
-                )
-            }
-        }
-        if (queueItems.isNotEmpty()) {
-            item(key = "upnext_queue") {
-                TvCarouselSection(
-                    title = s.upNextQueueSection,
-                    items = queueItems,
-                    onFocusItem = {},
-                    onClickItem = onOpenDetails
-                )
-            }
-        }
-        if (recentlyWatched.isNotEmpty()) {
-            item(key = "upnext_watched") {
-                TvCarouselSection(
-                    title = s.upNextWatchedSection,
-                    items = recentlyWatched,
-                    onFocusItem = {},
-                    onClickItem = onOpenDetails
-                )
             }
         }
     }

@@ -11,14 +11,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
+data class ControllerSlotInfo(
+    val deviceId: Int,
+    val name: String,
+    val playerIndex: Int
+)
+
 /**
- * Coordinates hardware Bluetooth / USB wired controllers AND customizable hardware keyboards
- * directly from MainActivity dispatch hooks into the active GameEmulatorOverlay.
+ * Coordinates hardware Bluetooth / USB wired controllers (with automatic 2-Player slot assignment:
+ * Controller #1 -> Player 1, Controller #2 -> Player 2) AND customizable hardware keyboards
+ * directly from MainActivity dispatch hooks into the active GameEmulatorOverlay or NetplayGuestOverlay.
  */
 object ControllerInputDispatcher {
 
     interface Target {
-        fun onEmulatorButtonState(button: EmuButton, pressed: Boolean)
+        fun onEmulatorButtonState(button: EmuButton, pressed: Boolean, playerIndex: Int = 0)
         fun onCaptureKeyBind(keyCode: Int): Boolean
     }
 
@@ -32,20 +39,51 @@ object ControllerInputDispatcher {
     var swapNintendoAB: Boolean = false
 
     @Volatile
+    var enablePlayer2Keyboard: Boolean = false
+
+    @Volatile
     var keyBinds: Map<EmuButton, Int> = EmuButton.defaultKeyBinds()
+
+    @Volatile
+    var player2KeyBinds: Map<EmuButton, Int> = defaultPlayer2KeyBinds()
 
     private val _connectedControllers = MutableStateFlow<List<String>>(emptyList())
     val connectedControllers: StateFlow<List<String>> = _connectedControllers.asStateFlow()
 
-    // Tracks analog/hat button state so MotionEvent only fires deltas
-    private val motionState = ConcurrentHashMap<Int, Boolean>()
+    private val _connectedControllerSlots = MutableStateFlow<List<ControllerSlotInfo>>(emptyList())
+    val connectedControllerSlots: StateFlow<List<ControllerSlotInfo>> = _connectedControllerSlots.asStateFlow()
+
+    // Explicit deviceId -> playerIndex (0 = P1, 1 = P2) assignment map
+    private val devicePlayerSlotMap = ConcurrentHashMap<Int, Int>()
+
+    // Tracks analog/hat button state per (deviceId, retroId) so P1 & P2 axes never collide
+    private val motionState = ConcurrentHashMap<Long, Boolean>()
 
     private var registeredManager: InputManager? = null
     private val deviceListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = refreshConnectedControllers(registeredManager)
-        override fun onInputDeviceRemoved(deviceId: Int) = refreshConnectedControllers(registeredManager)
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            devicePlayerSlotMap.remove(deviceId)
+            clearMotionStateForDevice(deviceId)
+            refreshConnectedControllers(registeredManager)
+        }
         override fun onInputDeviceChanged(deviceId: Int) = refreshConnectedControllers(registeredManager)
     }
+
+    fun defaultPlayer2KeyBinds(): Map<EmuButton, Int> = mapOf(
+        EmuButton.UP to KeyEvent.KEYCODE_I,
+        EmuButton.DOWN to KeyEvent.KEYCODE_K,
+        EmuButton.LEFT to KeyEvent.KEYCODE_J,
+        EmuButton.RIGHT to KeyEvent.KEYCODE_L,
+        EmuButton.A to KeyEvent.KEYCODE_O,
+        EmuButton.B to KeyEvent.KEYCODE_U,
+        EmuButton.X to KeyEvent.KEYCODE_P,
+        EmuButton.Y to KeyEvent.KEYCODE_Y,
+        EmuButton.L to KeyEvent.KEYCODE_7,
+        EmuButton.R to KeyEvent.KEYCODE_8,
+        EmuButton.SELECT to KeyEvent.KEYCODE_N,
+        EmuButton.START to KeyEvent.KEYCODE_M
+    )
 
     fun startMonitoring(context: Context) {
         if (registeredManager != null) {
@@ -72,8 +110,55 @@ object ControllerInputDispatcher {
         }
     }
 
+    fun assignControllerToPlayer(deviceId: Int, playerIndex: Int) {
+        val clamped = playerIndex.coerceIn(0, 1)
+        devicePlayerSlotMap[deviceId] = clamped
+        val current = _connectedControllerSlots.value
+        if (current.isNotEmpty()) {
+            _connectedControllerSlots.value = current.map { slot ->
+                if (slot.deviceId == deviceId) slot.copy(playerIndex = clamped) else slot
+            }
+        }
+    }
+
+    fun swapControllerPlayers() {
+        val current = _connectedControllerSlots.value
+        if (current.isEmpty()) return
+        val updated = current.map { slot ->
+            val flipped = if (slot.playerIndex == 0) 1 else 0
+            devicePlayerSlotMap[slot.deviceId] = flipped
+            slot.copy(playerIndex = flipped)
+        }
+        _connectedControllerSlots.value = updated
+    }
+
+    internal fun resolvePlayerIndexForDevice(deviceId: Int): Int {
+        devicePlayerSlotMap[deviceId]?.let { return it }
+        val usedByOthers = devicePlayerSlotMap.values.toSet()
+        val assigned = if (0 !in usedByOthers) 0 else if (1 !in usedByOthers) 1 else 0
+        devicePlayerSlotMap[deviceId] = assigned
+        return assigned
+    }
+
+    internal fun resetAssignmentsForTesting() {
+        devicePlayerSlotMap.clear()
+        motionState.clear()
+        _connectedControllerSlots.value = emptyList()
+        _connectedControllers.value = emptyList()
+    }
+
+    private fun clearMotionStateForDevice(deviceId: Int) {
+        val prefix = deviceId.toLong() shl 16
+        val keysToRemove = motionState.keys.filter { (it and (-1L shl 16)) == prefix }
+        for (k in keysToRemove) {
+            motionState.remove(k)
+        }
+    }
+
     private fun refreshConnectedControllers(manager: InputManager?) {
         if (manager == null) return
+        val activeIds = mutableSetOf<Int>()
+        val slots = mutableListOf<ControllerSlotInfo>()
         val names = mutableListOf<String>()
         for (id in manager.inputDeviceIds) {
             val dev = manager.getInputDevice(id) ?: continue
@@ -81,10 +166,19 @@ object ControllerInputDispatcher {
             val isController = (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
                 (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
             if (isController && !dev.isVirtual) {
+                activeIds.add(id)
                 val clean = dev.name.trim().ifBlank { "External Controller" }
-                if (!names.contains(clean)) names.add(clean)
+                val slotIdx = resolvePlayerIndexForDevice(id)
+                slots.add(ControllerSlotInfo(deviceId = id, name = clean, playerIndex = slotIdx))
+                names.add("P${slotIdx + 1}: $clean")
             }
         }
+        // Prune disconnected device IDs
+        val stale = devicePlayerSlotMap.keys.filter { it !in activeIds }
+        for (id in stale) {
+            devicePlayerSlotMap.remove(id)
+        }
+        _connectedControllerSlots.value = slots
         _connectedControllers.value = names
     }
 
@@ -136,26 +230,40 @@ object ControllerInputDispatcher {
             else -> return false
         }
 
-        // 1. Hardware Bluetooth / USB controller buttons
+        // 1. Hardware Bluetooth / USB controller buttons (routed by assigned P1/P2 slot)
         if (isGamepadSource(event.source)) {
             val mappedGamepad = mapGamepadKeyCode(keyCode)
             if (mappedGamepad != null) {
+                val playerIdx = resolvePlayerIndexForDevice(event.deviceId)
                 if (event.repeatCount == 0 || !pressed) {
-                    target.onEmulatorButtonState(mappedGamepad, pressed)
+                    target.onEmulatorButtonState(mappedGamepad, pressed, playerIdx)
                 }
                 return true
             }
         }
 
-        // 2. Hardware Keyboard binds
+        // 2. Hardware Keyboard binds (Player 1)
         val matchedButtons = keyBinds.filterValues { it == keyCode }.keys
         if (matchedButtons.isNotEmpty()) {
             if (event.repeatCount == 0 || !pressed) {
                 for (btn in matchedButtons) {
-                    target.onEmulatorButtonState(btn, pressed)
+                    target.onEmulatorButtonState(btn, pressed, 0)
                 }
             }
             return true
+        }
+
+        // 3. Hardware Keyboard binds (Player 2 when local 2P keyboard is enabled)
+        if (enablePlayer2Keyboard) {
+            val matchedP2 = player2KeyBinds.filterValues { it == keyCode }.keys
+            if (matchedP2.isNotEmpty()) {
+                if (event.repeatCount == 0 || !pressed) {
+                    for (btn in matchedP2) {
+                        target.onEmulatorButtonState(btn, pressed, 1)
+                    }
+                }
+                return true
+            }
         }
 
         return false
@@ -171,6 +279,9 @@ object ControllerInputDispatcher {
         }
         if (event.action != MotionEvent.ACTION_MOVE) return false
 
+        val deviceId = event.deviceId
+        val playerIdx = resolvePlayerIndexForDevice(deviceId)
+
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
         val stickX = getCenteredAxis(event, MotionEvent.AXIS_X)
@@ -179,10 +290,10 @@ object ControllerInputDispatcher {
         val x = if (abs(hatX) > 0.35f) hatX else stickX
         val y = if (abs(hatY) > 0.35f) hatY else stickY
 
-        updateMotionButton(target, EmuButton.LEFT, x < -0.42f)
-        updateMotionButton(target, EmuButton.RIGHT, x > 0.42f)
-        updateMotionButton(target, EmuButton.UP, y < -0.42f)
-        updateMotionButton(target, EmuButton.DOWN, y > 0.42f)
+        updateMotionButton(target, deviceId, playerIdx, EmuButton.LEFT, x < -0.42f)
+        updateMotionButton(target, deviceId, playerIdx, EmuButton.RIGHT, x > 0.42f)
+        updateMotionButton(target, deviceId, playerIdx, EmuButton.UP, y < -0.42f)
+        updateMotionButton(target, deviceId, playerIdx, EmuButton.DOWN, y > 0.42f)
 
         val lTrig = maxOf(
             event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
@@ -192,16 +303,23 @@ object ControllerInputDispatcher {
             event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
             event.getAxisValue(MotionEvent.AXIS_GAS)
         )
-        updateMotionButton(target, EmuButton.L, lTrig > 0.45f)
-        updateMotionButton(target, EmuButton.R, rTrig > 0.45f)
+        updateMotionButton(target, deviceId, playerIdx, EmuButton.L, lTrig > 0.45f)
+        updateMotionButton(target, deviceId, playerIdx, EmuButton.R, rTrig > 0.45f)
         return true
     }
 
-    private fun updateMotionButton(target: Target, button: EmuButton, pressed: Boolean) {
-        val prev = motionState[button.retroId] ?: false
+    private fun updateMotionButton(
+        target: Target,
+        deviceId: Int,
+        playerIndex: Int,
+        button: EmuButton,
+        pressed: Boolean
+    ) {
+        val key = (deviceId.toLong() shl 16) or (button.retroId.toLong() and 0xFFFFL)
+        val prev = motionState[key] ?: false
         if (prev != pressed) {
-            motionState[button.retroId] = pressed
-            target.onEmulatorButtonState(button, pressed)
+            motionState[key] = pressed
+            target.onEmulatorButtonState(button, pressed, playerIndex)
         }
     }
 

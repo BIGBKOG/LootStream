@@ -3,17 +3,17 @@ package com.example.i18n
 val StringsEs = AppStrings(
     tabHome = "Inicio",
     tabLibrary = "Biblioteca",
-    tabUpNext = "A Continuación",
+    tabLiveTv = "TV en Vivo",
     tabVault = "Bóveda",
     tabSettings = "Ajustes",
     navHomeShort = "INICIO",
     navLibraryShort = "BIBLIOTECA",
-    navUpNextShort = "COLA",
+    navLiveTvShort = "TV VIVO",
     navVaultShort = "BÓVEDA",
     navSettingsShort = "AJUSTES",
     subtitleHome = "Tu Cine Multimedia Personal",
     subtitleLibrary = "Películas, Series, Audio y Streams",
-    subtitleUpNext = "Seguir Viendo y Lista",
+    subtitleLiveTv = "Canales Auto, IPTV y DVR",
     subtitleVault = "Favoritos, Vistos y Colecciones",
     subtitleSettings = "Reproductor, Hosts y Apariencia",
     searchPlaceholder = "Buscar películas, series, audio...",
@@ -234,5 +234,14 @@ val StringsEs = AppStrings(
     watchStatsEmptySubtitle = "Reproduce películas, episodios, música o juegos para ver gráficos de este perfil.",
     watchStatsBaselineNote = "Incluye base del historial visto",
     watchStatsButtonLabel = "Estadísticas",
-    closeAction = "Cerrar"
+    closeAction = "Cerrar",
+
+    unifiedLibraryTitle = "Biblioteca Unificada Multi-Host",
+    unifiedLibraryDesc = "Combina bibliotecas de múltiples hosts LootStream por Wi-Fi LAN y Tailscale en una sola",
+    unifiedDedupeTitle = "Fusionar Títulos Duplicados",
+    unifiedDedupeDesc = "Agrupa películas y episodios repetidos entre equipos con selector de origen",
+    unifiedManageClusterBtn = "Gestionar Hosts y Tailscale",
+    unifiedHostsConnectedBadge = "Hosts Unificados",
+    unifiedSourcesTitle = "Fuentes de Host Disponibles",
+    unifiedOriginLabel = "Origen del Host"
 )

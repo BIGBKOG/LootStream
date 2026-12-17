@@ -22,6 +22,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+
 private const val LOCAL_ORIGIN = "https://lootstream.local"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -42,10 +45,12 @@ internal fun RetroArchWebViewCanvas(
     onBootError: (String) -> Unit,
     onSaveStateReceived: (slot: Int, bytes: ByteArray) -> Unit,
     onSramReceived: (bytes: ByteArray) -> Unit,
-    onAutoSaveCaptured: (isExit: Boolean, stateBytes: ByteArray?, sramBytes: ByteArray?) -> Unit
+    onAutoSaveCaptured: (isExit: Boolean, stateBytes: ByteArray?, sramBytes: ByteArray?) -> Unit,
+    onVideoFrame: ((ByteArray) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val assetManager = context.assets
+    val latestOnVideoFrame by rememberUpdatedState(onVideoFrame)
 
     val safeCartridgePath = remember(rom) {
         val cleanExt = rom.system.romExt
@@ -149,6 +154,16 @@ internal fun RetroArchWebViewCanvas(
                                 runCatching { Base64.decode(sramBase64, Base64.DEFAULT) }.getOrNull()
                             } else null
                             post { onAutoSaveCaptured(isExit, stateBytes, sramBytes) }
+                        }
+
+                        @JavascriptInterface
+                        fun onVideoFrame(base64Jpeg: String) {
+                            val cb = latestOnVideoFrame ?: return
+                            if (base64Jpeg.isBlank()) return
+                            val decoded = runCatching { Base64.decode(base64Jpeg, Base64.DEFAULT) }.getOrNull()
+                            if (decoded != null && decoded.isNotEmpty()) {
+                                cb(decoded)
+                            }
                         }
                     },
                     "AndroidHost"
@@ -299,6 +314,20 @@ private fun buildRetroArchEmulatorHtml(
         </head>
         <body>
           <div id="game"></div>
+          <script>
+            (function() {
+              try {
+                var origGetContext = HTMLCanvasElement.prototype.getContext;
+                HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+                  if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+                    var merged = Object.assign({}, attrs || {}, { preserveDrawingBuffer: true });
+                    return origGetContext.call(this, type, merged);
+                  }
+                  return origGetContext.call(this, type, attrs);
+                };
+              } catch (e) {}
+            })();
+          </script>
           <script src="$LOCAL_ORIGIN/emulator.min.js"></script>
           <script>
             (function() {
@@ -427,10 +456,45 @@ private fun buildRetroArchEmulatorHtml(
                 } catch (e) {}
               }
 
-              window.__lsSim = function(btnId, val) {
+              window.__lsSim = function(btnId, val, playerIdx) {
                 try {
                   if (window.EJS_emulator && window.EJS_emulator.gameManager) {
-                    window.EJS_emulator.gameManager.simulateInput(0, btnId, val);
+                    var port = Number(playerIdx || 0);
+                    if (isNaN(port) || port < 0 || port > 3) port = 0;
+                    window.EJS_emulator.gameManager.simulateInput(port, btnId, val);
+                  }
+                } catch (e) {}
+              };
+
+              var __lsCaptureCanvas = null;
+              var __lsCaptureCtx = null;
+              window.__lsCaptureFrame = function(maxWidth, quality) {
+                try {
+                  if (!coreStarted || !window.AndroidHost) return;
+                  var src = document.querySelector('#game canvas');
+                  if (!src || !src.width || !src.height) return;
+                  var targetW = Number(maxWidth || 288);
+                  if (targetW < 128) targetW = 128;
+                  if (targetW > 480) targetW = 480;
+                  var ratio = src.height / src.width;
+                  var targetH = Math.max(96, Math.round(targetW * ratio));
+                  if (!__lsCaptureCanvas) {
+                    __lsCaptureCanvas = document.createElement('canvas');
+                    __lsCaptureCtx = __lsCaptureCanvas.getContext('2d');
+                  }
+                  if (__lsCaptureCanvas.width !== targetW || __lsCaptureCanvas.height !== targetH) {
+                    __lsCaptureCanvas.width = targetW;
+                    __lsCaptureCanvas.height = targetH;
+                  }
+                  if (__lsCaptureCtx) {
+                    __lsCaptureCtx.imageSmoothingEnabled = false;
+                    __lsCaptureCtx.drawImage(src, 0, 0, targetW, targetH);
+                    var q = Number(quality || 0.62);
+                    var dataUrl = __lsCaptureCanvas.toDataURL('image/jpeg', q);
+                    var comma = dataUrl.indexOf(',');
+                    if (comma > 0) {
+                      window.AndroidHost.onVideoFrame(dataUrl.slice(comma + 1));
+                    }
                   }
                 } catch (e) {}
               };

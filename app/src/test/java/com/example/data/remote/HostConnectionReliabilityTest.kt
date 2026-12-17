@@ -101,7 +101,7 @@ class HostConnectionReliabilityTest {
             hostPlatform = "Windows",
             accessToken = "tok",
             deviceId = "dev_1",
-            serverVersion = "2.1.0",
+            serverVersion = "2.2.0",
             lastSyncedAt = 0L,
             itemCount = 0,
             isActive = true

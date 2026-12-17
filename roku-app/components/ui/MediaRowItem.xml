@@ -34,16 +34,23 @@
         <!-- Top-Left Badge (Codec or SxxExx) -->
         <Rectangle
             id="topLeftBg"
-            width="92"
+            width="104"
             height="28"
             translation="[10, 10]"
             color="0x0C1429DD"
             visible="false" />
+        <Rectangle
+            id="recDot"
+            width="10"
+            height="10"
+            translation="[18, 19]"
+            color="0xFFFFFFFF"
+            visible="false" />
         <Label
             id="topLeftLabel"
-            width="86"
+            width="96"
             height="28"
-            translation="[13, 10]"
+            translation="[14, 10]"
             horizAlign="center"
             vertAlign="center"
             font="font:SmallestBoldSystemFont"
@@ -103,6 +110,13 @@
             translation="[10, 360]"
             font="font:SmallestSystemFont"
             color="0x94A3B8FF" />
+
+        <Animation id="recDotAnim" duration="1.1" repeat="true" easeFunction="inOutSine">
+            <FloatFieldInterpolator
+                key="[0.0, 0.5, 1.0]"
+                keyValue="[1.0, 0.25, 1.0]"
+                fieldToInterp="recDot.opacity" />
+        </Animation>
     </children>
     <script type="text/brightscript" uri="pkg:/source/NetworkUtils.brs" />
     <script type="text/brightscript" uri="pkg:/components/ui/MediaRowItem.brs" />

@@ -3,17 +3,17 @@ package com.example.i18n
 val StringsFr = AppStrings(
     tabHome = "Accueil",
     tabLibrary = "Médiathèque",
-    tabUpNext = "À Suivre",
+    tabLiveTv = "TV Direct",
     tabVault = "Coffre",
     tabSettings = "Paramètres",
     navHomeShort = "ACCUEIL",
     navLibraryShort = "MÉDIAS",
-    navUpNextShort = "FILE",
+    navLiveTvShort = "TV DIRECT",
     navVaultShort = "COFFRE",
     navSettingsShort = "RÉGLAGES",
     subtitleHome = "Votre Cinéma Personnel",
     subtitleLibrary = "Films, Séries, Audio et Flux",
-    subtitleUpNext = "Reprendre la Lecture & File",
+    subtitleLiveTv = "Chaînes Auto, IPTV & DVR",
     subtitleVault = "Favoris, Vus & Collections",
     subtitleSettings = "Lecteur, Hôtes & Apparence",
     searchPlaceholder = "Rechercher films, séries, pistes...",
@@ -234,5 +234,14 @@ val StringsFr = AppStrings(
     watchStatsEmptySubtitle = "Lisez des films, épisodes, musiques ou jeux pour remplir les graphiques de ce profil.",
     watchStatsBaselineNote = "Inclut l'historique existant",
     watchStatsButtonLabel = "Statistiques",
-    closeAction = "Fermer"
+    closeAction = "Fermer",
+
+    unifiedLibraryTitle = "Médiathèque Unifiée Multi-Hôtes",
+    unifiedLibraryDesc = "Combinez les médiathèques de plusieurs hôtes LootStream LAN et Tailscale en une seule",
+    unifiedDedupeTitle = "Fusionner les Titres en Double",
+    unifiedDedupeDesc = "Regroupe films et épisodes identiques entre machines avec sélecteur de source",
+    unifiedManageClusterBtn = "Gérer les Hôtes & Tailscale",
+    unifiedHostsConnectedBadge = "Hôtes Unifiés",
+    unifiedSourcesTitle = "Sources d'Hôtes Disponibles",
+    unifiedOriginLabel = "Hôte d'Origine"
 )

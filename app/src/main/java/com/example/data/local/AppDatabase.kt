@@ -13,9 +13,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MediaServerEntity::class,
         HostProfileEntity::class,
         WatchSessionEntity::class,
-        VirtualChannelEntity::class
+        VirtualChannelEntity::class,
+        IptvSourceEntity::class,
+        IptvChannelEntity::class,
+        EpgProgramEntity::class,
+        DvrRecordingEntity::class
     ],
-    version = 9,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +28,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun hostProfileDao(): HostProfileDao
     abstract fun watchSessionDao(): WatchSessionDao
     abstract fun virtualChannelDao(): VirtualChannelDao
+    abstract fun iptvSourceDao(): IptvSourceDao
+    abstract fun iptvChannelDao(): IptvChannelDao
+    abstract fun epgProgramDao(): EpgProgramDao
+    abstract fun dvrRecordingDao(): DvrRecordingDao
 
     companion object {
         const val DB_NAME = "lootstream_media.db"
@@ -137,6 +145,109 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `iptv_sources` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `m3uUriOrUrl` TEXT NOT NULL DEFAULT '',
+                        `xmltvUriOrUrl` TEXT NOT NULL DEFAULT '',
+                        `deviceId` TEXT NOT NULL DEFAULT '',
+                        `modelNumber` TEXT NOT NULL DEFAULT '',
+                        `baseUrl` TEXT NOT NULL DEFAULT '',
+                        `tunerCount` INTEGER NOT NULL DEFAULT 0,
+                        `channelCount` INTEGER NOT NULL DEFAULT 0,
+                        `epgProgramCount` INTEGER NOT NULL DEFAULT 0,
+                        `lastSyncedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        `isEnabled` INTEGER NOT NULL DEFAULT 1,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `iptv_channels` (
+                        `id` TEXT NOT NULL,
+                        `sourceId` TEXT NOT NULL,
+                        `channelNumber` TEXT NOT NULL DEFAULT '',
+                        `name` TEXT NOT NULL,
+                        `streamUrl` TEXT NOT NULL,
+                        `logoUrl` TEXT NOT NULL DEFAULT '',
+                        `groupTitle` TEXT NOT NULL DEFAULT 'Live TV',
+                        `tvgId` TEXT NOT NULL DEFAULT '',
+                        `tvgName` TEXT NOT NULL DEFAULT '',
+                        `isHd` INTEGER NOT NULL DEFAULT 0,
+                        `isFavorite` INTEGER NOT NULL DEFAULT 0,
+                        `sourceType` TEXT NOT NULL DEFAULT 'M3U_FILE',
+                        `userAgent` TEXT NOT NULL DEFAULT '',
+                        `referer` TEXT NOT NULL DEFAULT '',
+                        `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_iptv_channels_sourceId` ON `iptv_channels` (`sourceId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `iptv_epg_programs` (
+                        `id` TEXT NOT NULL,
+                        `sourceId` TEXT NOT NULL,
+                        `channelTvgId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subtitle` TEXT NOT NULL DEFAULT '',
+                        `description` TEXT NOT NULL DEFAULT '',
+                        `category` TEXT NOT NULL DEFAULT '',
+                        `startTimeMs` INTEGER NOT NULL,
+                        `endTimeMs` INTEGER NOT NULL,
+                        `iconUrl` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_iptv_epg_programs_sourceId` ON `iptv_epg_programs` (`sourceId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_iptv_epg_programs_channelTvgId_startTimeMs` ON `iptv_epg_programs` (`channelTvgId`, `startTimeMs`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `dvr_recordings` (
+                        `id` TEXT NOT NULL,
+                        `channelId` TEXT NOT NULL,
+                        `channelName` TEXT NOT NULL,
+                        `channelNumber` TEXT NOT NULL DEFAULT '',
+                        `streamUrl` TEXT NOT NULL,
+                        `programTitle` TEXT NOT NULL,
+                        `programSubtitle` TEXT NOT NULL DEFAULT '',
+                        `startTimeMs` INTEGER NOT NULL,
+                        `endTimeMs` INTEGER NOT NULL,
+                        `actualStartMs` INTEGER NOT NULL DEFAULT 0,
+                        `actualEndMs` INTEGER NOT NULL DEFAULT 0,
+                        `status` TEXT NOT NULL DEFAULT 'SCHEDULED',
+                        `filePath` TEXT NOT NULL DEFAULT '',
+                        `bytesRecorded` INTEGER NOT NULL DEFAULT 0,
+                        `errorMessage` TEXT NOT NULL DEFAULT '',
+                        `sourceType` TEXT NOT NULL DEFAULT 'M3U_FILE',
+                        `userAgent` TEXT NOT NULL DEFAULT '',
+                        `referer` TEXT NOT NULL DEFAULT '',
+                        `createdAtMs` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dvr_recordings_status_startTimeMs` ON `dvr_recordings` (`status`, `startTimeMs`)")
+            }
+        }
+
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_items ADD COLUMN originServerId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN originServerName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN originItemId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN isFederatedPeer INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -146,7 +257,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     DB_NAME
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .fallbackToDestructiveMigration(true)
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : RoomDatabase.Callback() {

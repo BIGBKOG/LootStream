@@ -3,6 +3,7 @@ sub Init()
     m.cardBg = m.top.findNode("cardBg")
     m.poster = m.top.findNode("poster")
     m.topLeftBg = m.top.findNode("topLeftBg")
+    m.recDot = m.top.findNode("recDot")
     m.topLeftLabel = m.top.findNode("topLeftLabel")
     m.topRightBg = m.top.findNode("topRightBg")
     m.topRightLabel = m.top.findNode("topRightLabel")
@@ -10,6 +11,7 @@ sub Init()
     m.progressFill = m.top.findNode("progressFill")
     m.titleLabel = m.top.findNode("titleLabel")
     m.metaLabel = m.top.findNode("metaLabel")
+    m.recDotAnim = m.top.findNode("recDotAnim")
 end sub
 
 sub OnContentSet()
@@ -30,38 +32,92 @@ sub OnContentSet()
     m.poster.uri = data.posterUrl
 
     ' Build concise meta line
-    metaParts = []
-    if data.episodeBadge <> invalid and data.episodeBadge <> "" then
-        metaParts.Push(data.episodeBadge)
-    else if data.releaseYear <> invalid and data.releaseYear > 0 then
-        metaParts.Push(data.releaseYear.ToStr())
-    end if
-    if data.mediaType <> invalid and data.mediaType <> "" then
-        if data.mediaType = "AUDIO" then
-            metaParts.Push("MUSIC")
-        else if data.mediaType = "GAME" then
-            metaParts.Push("GAME")
-        else if data.mediaType = "EPISODE" then
-            metaParts.Push("EPISODE")
-        else if data.mediaType = "SERIES" then
-            metaParts.Push("SERIES")
-        else if data.mediaType = "MOVIE" then
-            metaParts.Push("MOVIE")
+    if data.mediaType = "LIVE_TV" then
+        nowProg = LsAsString(data.Lookup("nowPlayingTitle"))
+        if nowProg <> "" then
+            m.metaLabel.text = nowProg
         else
-            metaParts.Push("VIDEO")
+            grp = LsAsString(data.Lookup("groupTitle"))
+            if grp <> "" then
+                m.metaLabel.text = grp
+            else
+                m.metaLabel.text = "LIVE TV"
+            end if
+        end if
+    else if data.mediaType = "DVR_RECORDING" then
+        subTxt = LsAsString(data.Lookup("subtitle"))
+        if subTxt <> "" then
+            m.metaLabel.text = subTxt
+        else
+            m.metaLabel.text = "DVR RECORDING"
+        end if
+    else
+        metaParts = []
+        if data.episodeBadge <> invalid and data.episodeBadge <> "" then
+            metaParts.Push(data.episodeBadge)
+        else if data.releaseYear <> invalid and data.releaseYear > 0 then
+            metaParts.Push(data.releaseYear.ToStr())
+        end if
+        if data.mediaType <> invalid and data.mediaType <> "" then
+            if data.mediaType = "AUDIO" then
+                metaParts.Push("MUSIC")
+            else if data.mediaType = "GAME" then
+                metaParts.Push("GAME")
+            else if data.mediaType = "EPISODE" then
+                metaParts.Push("EPISODE")
+            else if data.mediaType = "SERIES" then
+                metaParts.Push("SERIES")
+            else if data.mediaType = "MOVIE" then
+                metaParts.Push("MOVIE")
+            else
+                metaParts.Push("VIDEO")
+            end if
+        end if
+        if data.codecBadge <> invalid and data.codecBadge <> "" then
+            metaParts.Push(data.codecBadge)
+        end if
+        m.metaLabel.text = LsJoin(metaParts, "  •  ")
+    end if
+
+    ' Top-left badge: LIVE channel badge, episode code, or codec
+    badgeText = ""
+    isRecLive = (data.mediaType = "LIVE_TV" and data.Lookup("isRecording") = true)
+    if data.mediaType = "LIVE_TV" then
+        chNum = LsAsString(data.Lookup("channelNumber"))
+        if isRecLive then
+            if chNum <> "" then
+                badgeText = "   REC " + chNum
+            else
+                badgeText = "   REC"
+            end if
+            m.topLeftBg.color = "0xDC2626EE"
+            m.topLeftLabel.color = "0xFFFFFFFF"
+        else
+            if chNum <> "" then
+                badgeText = "LIVE " + chNum
+            else
+                badgeText = "● LIVE"
+            end if
+            m.topLeftBg.color = "0xD91E48EE"
+            m.topLeftLabel.color = "0xFFFFFFFF"
+        end if
+    else
+        m.topLeftBg.color = "0x0C1429DD"
+        m.topLeftLabel.color = "0x00E5FFFF"
+        if data.episodeBadge <> invalid and data.episodeBadge <> "" then
+            badgeText = data.episodeBadge
+        else if data.codecBadge <> invalid and data.codecBadge <> "" then
+            badgeText = data.codecBadge
         end if
     end if
-    if data.codecBadge <> invalid and data.codecBadge <> "" then
-        metaParts.Push(data.codecBadge)
-    end if
-    m.metaLabel.text = LsJoin(metaParts, "  •  ")
-
-    ' Top-left badge: Episode code or codec
-    badgeText = ""
-    if data.episodeBadge <> invalid and data.episodeBadge <> "" then
-        badgeText = data.episodeBadge
-    else if data.codecBadge <> invalid and data.codecBadge <> "" then
-        badgeText = data.codecBadge
+    if isRecLive then
+        m.recDot.visible = true
+        m.recDot.opacity = 1.0
+        m.recDotAnim.control = "start"
+    else
+        m.recDotAnim.control = "stop"
+        m.recDot.visible = false
+        m.recDot.opacity = 1.0
     end if
     if badgeText <> "" then
         m.topLeftLabel.text = badgeText

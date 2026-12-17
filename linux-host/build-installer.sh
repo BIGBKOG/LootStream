@@ -8,6 +8,7 @@ trap 'rm -rf "$TMP_STAGE"' EXIT
 
 cp "$SCRIPT_DIR/lootstream_linux_host.py" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/lootstream_arcade_tv.py" "$TMP_STAGE/"
+cp "$SCRIPT_DIR/lootstream_dvr.py" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/lootstream_desktop_app.py" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/start-lootstream-host.sh" "$TMP_STAGE/"
 cp "$SCRIPT_DIR/LootStreamHost.desktop" "$TMP_STAGE/"
@@ -21,12 +22,13 @@ cp "$SCRIPT_DIR/web/app.js" "$TMP_STAGE/web/"
 cp "$SCRIPT_DIR/web/d3.v7.min.js" "$TMP_STAGE/web/"
 cp -r "$SCRIPT_DIR/web/emulator" "$TMP_STAGE/web/"
 
-chmod +x "$TMP_STAGE/start-lootstream-host.sh" "$TMP_STAGE/lootstream_linux_host.py" "$TMP_STAGE/lootstream_arcade_tv.py" "$TMP_STAGE/lootstream_desktop_app.py"
+chmod +x "$TMP_STAGE/start-lootstream-host.sh" "$TMP_STAGE/lootstream_linux_host.py" "$TMP_STAGE/lootstream_arcade_tv.py" "$TMP_STAGE/lootstream_dvr.py" "$TMP_STAGE/lootstream_desktop_app.py"
 
 PAYLOAD_TAR="$TMP_STAGE/payload.tar.gz"
 tar -czf "$PAYLOAD_TAR" -C "$TMP_STAGE" \
   lootstream_linux_host.py \
   lootstream_arcade_tv.py \
+  lootstream_dvr.py \
   lootstream_desktop_app.py \
   start-lootstream-host.sh \
   LootStreamHost.desktop \
@@ -45,7 +47,7 @@ set -euo pipefail
 # Double-click in file manager OR run from terminal: ./LootStreamHost-Linux.run
 
 APP_ID="lootstream-host"
-APP_VERSION="2.1.0"
+APP_VERSION="2.2.0"
 PAYLOAD_SHA256="__PAYLOAD_SHA256__"
 
 PREFIX_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$APP_ID"

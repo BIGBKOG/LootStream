@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.HostConnectionHealth
 import com.example.data.model.HostServerConfig
 import com.example.data.model.HostTranscodeCapabilities
 import com.example.data.remote.DiscoveredHost
@@ -116,17 +118,24 @@ private fun openTailscaleOrPlayStore(context: Context) {
 fun HostServerDialog(
     servers: List<HostServerConfig>,
     serverOnlineStatus: Map<String, Boolean> = emptyMap(),
+    serverConnectionHealth: Map<String, HostConnectionHealth> = emptyMap(),
     hostTranscodeCapabilities: Map<String, HostTranscodeCapabilities> = emptyMap(),
     discoveredHosts: List<DiscoveredHost>,
     isDiscoveringHosts: Boolean,
     isSyncing: Boolean,
     initialTailscaleEnabled: Boolean = false,
     initialRemoteUrl: String = "",
+    unifiedHostCount: Int = servers.count { it.isActive },
+    unifyMultiHostLibrary: Boolean = true,
+    dedupeUnifiedTitles: Boolean = true,
+    onToggleUnifyMultiHost: (Boolean) -> Unit = {},
+    onToggleDedupeUnified: (Boolean) -> Unit = {},
     onTailscaleToggleChanged: (Boolean) -> Unit = {},
     onRemoteUrlChanged: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onDiscoverHosts: () -> Unit,
     onProbeServersStatus: () -> Unit = {},
+    onRunSpeedTest: (String) -> Unit = {},
     onConnectQuickCode: (code: String, preferredUrl: String?, remoteUrl: String?, onDone: (Boolean, String?) -> Unit) -> Unit,
     onConnectQrPayload: (rawQr: String, onDone: (Boolean, String?) -> Unit) -> Unit,
     onConnect: (url: String, remoteUrl: String, pin: String, onDone: (Boolean, String?) -> Unit) -> Unit,
@@ -342,32 +351,53 @@ fun HostServerDialog(
                             ) {
                                 discoveredHosts.forEach { host ->
                                     val isSelected = selectedDiscoveredUrl == host.primaryUrl
+                                    val alreadyPaired = servers.any { it.id == host.serverId }
+                                    val metaSuffix = buildList {
+                                        add(host.routeLabel)
+                                        if (host.itemCount > 0) add("${host.itemCount} items")
+                                        if (alreadyPaired) add("Paired")
+                                    }.joinToString(" • ")
                                     FilterChip(
                                         selected = isSelected,
                                         onClick = {
                                             selectedDiscoveredUrl = host.primaryUrl
                                             urlInput = host.primaryUrl
+                                            if (host.tailscaleUrl.isNotBlank()) {
+                                                remoteUrlInput = host.tailscaleUrl
+                                                onRemoteUrlChanged(host.tailscaleUrl)
+                                            }
                                             localError = null
                                         },
                                         label = {
-                                            Text(
-                                                text = "${host.serverName} (${host.hostPlatform})",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                fontSize = 12.sp
-                                            )
+                                            Column {
+                                                Text(
+                                                    text = "${host.serverName} (${host.hostPlatform})",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = metaSuffix,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = Icons.Default.Computer,
+                                                imageVector = if (host.routeLabel.contains("Tailscale", true)) Icons.Default.Cloud else Icons.Default.Computer,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = NeonGreen.copy(alpha = 0.2f),
                                             selectedLabelColor = NeonGreen
-                                        )
+                                        ),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }
                             }
@@ -650,6 +680,80 @@ fun HostServerDialog(
                     }
                 }
 
+                // 3. Unified Multi-Host Library Controls
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (unifyMultiHostLibrary && unifiedHostCount > 1) NeonGreen.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("host_unified_library_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = null,
+                                tint = if (unifyMultiHostLibrary) NeonGreen else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${s.unifiedLibraryTitle} ($unifiedHostCount)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = s.unifiedLibraryDesc,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = unifyMultiHostLibrary,
+                                onCheckedChange = onToggleUnifyMultiHost,
+                                modifier = Modifier.testTag("switch_host_unify_library")
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.unifiedDedupeTitle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = s.unifiedDedupeDesc,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = dedupeUnifiedTitles,
+                                enabled = unifyMultiHostLibrary,
+                                onCheckedChange = onToggleDedupeUnified,
+                                modifier = Modifier.testTag("switch_host_dedupe_titles")
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = s.hostConnectedServers,
@@ -765,6 +869,43 @@ fun HostServerDialog(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        val health = serverConnectionHealth[srv.id]
+                                        if (health != null) {
+                                            val healthColor = connectionTierColor(health.tier)
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                SignalStrengthBars(
+                                                    bars = health.signalBars,
+                                                    color = healthColor,
+                                                    isTesting = health.isTesting,
+                                                    barWidth = 2.dp,
+                                                    maxBarHeight = 9.dp
+                                                )
+                                                Text(
+                                                    text = "${health.tierLabel} • ${health.compactBadgeText}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = healthColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRunSpeedTest(srv.id) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("host_speed_test_btn_${srv.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Speed,
+                                            contentDescription = "Test connection speed",
+                                            tint = NeonCyan
+                                        )
                                     }
                                     IconButton(
                                         onClick = { onSyncServer(srv.id) },

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AudioNightModeLevel
 import com.example.data.model.PlayerResizeMode
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppLanguage
@@ -59,6 +61,7 @@ fun PlaybackSettingsCategoryContent(
     val lang = LocalAppLanguage.current
     val defaultSpeed by viewModel.defaultPlaybackSpeed.collectAsState()
     val resizeMode by viewModel.playerResizeMode.collectAsState()
+    val audioNightMode by viewModel.audioNightMode.collectAsState()
     val autoPlayNext by viewModel.autoPlayNext.collectAsState()
     val autoSyncOnOpen by viewModel.autoSyncServersOnOpen.collectAsState()
     val showDurationBadge by viewModel.showDurationBadge.collectAsState()
@@ -156,6 +159,83 @@ fun PlaybackSettingsCategoryContent(
                 )
             }
         }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    SectionHeader(
+        title = when (lang) {
+            AppLanguage.SPANISH -> "MODO NOCHE / COMPRESIÓN DINÁMICA (DRC)"
+            AppLanguage.FRENCH -> "MODE NUIT / COMPRESSION DYNAMIQUE (DRC)"
+            AppLanguage.ENGLISH -> "NIGHT MODE & DRC AUDIO LEVELING"
+        },
+        icon = Icons.Default.NightsStay
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = when (lang) {
+                AppLanguage.SPANISH -> "Eleva diálogos bajos y suaviza explosiones o sonidos fuertes para escuchar cómodo de noche."
+                AppLanguage.FRENCH -> "Rehausse les dialogues faibles et lisse les explosions ou sons forts pour une écoute nocturne confortable."
+                AppLanguage.ENGLISH -> "Boosts quiet dialogue & whispers while compressing sudden loud explosions, sound effects, and commercials."
+            },
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AudioNightModeLevel.entries.forEach { level ->
+                val isSelected = level == audioNightMode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { viewModel.setAudioNightMode(level) }
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                        .testTag("night_mode_option_${level.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = level.localizedLabel(lang),
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        Text(
+            text = when (audioNightMode) {
+                AudioNightModeLevel.OFF -> AudioNightModeLevel.OFF.description
+                AudioNightModeLevel.BALANCED -> AudioNightModeLevel.BALANCED.description
+                AudioNightModeLevel.NIGHT -> AudioNightModeLevel.NIGHT.description
+            },
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (audioNightMode.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 
     Spacer(modifier = Modifier.height(20.dp))

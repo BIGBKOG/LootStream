@@ -39,25 +39,17 @@ object AppShortcutHelper {
             val lang = AppPreferences(context).appLanguage
             val s = AppStringsRegistry.get(lang)
 
-            val upNextIntent = Intent(context, MainActivity::class.java).apply {
+            val liveTvIntent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_UP_NEXT
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_TARGET_TAB, "QUEUE")
+                putExtra(EXTRA_TARGET_TAB, "LIVE_TV")
             }
-            val upNextLong = if (continueCount != null && continueCount > 0) {
-                when (lang) {
-                    AppLanguage.SPANISH -> "$continueCount por continuar"
-                    AppLanguage.FRENCH -> "$continueCount à reprendre"
-                    AppLanguage.ENGLISH -> "$continueCount in Up Next"
-                }
-            } else {
-                s.subtitleUpNext
-            }
+            val liveTvLong = s.subtitleLiveTv
             val upNextShortcut = ShortcutInfoCompat.Builder(context, ID_UP_NEXT)
-                .setShortLabel(s.tabUpNext)
-                .setLongLabel(upNextLong)
+                .setShortLabel(s.tabLiveTv)
+                .setLongLabel(liveTvLong)
                 .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_calendar))
-                .setIntent(upNextIntent)
+                .setIntent(liveTvIntent)
                 .setRank(1)
                 .build()
 

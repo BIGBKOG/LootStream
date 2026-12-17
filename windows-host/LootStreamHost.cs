@@ -21,8 +21,8 @@ using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace LootStreamHost
 {
@@ -72,6 +72,27 @@ namespace LootStreamHost
         }
     }
 
+    public class UnifiedPeerInfo
+    {
+        public string serverId { get; set; }
+        public string serverName { get; set; }
+        public string platform { get; set; }
+        public string primaryUrl { get; set; }
+        public string remoteUrl { get; set; }
+        public string token { get; set; }
+        public bool enabled { get; set; }
+        public string routeType { get; set; }
+        public long lastSyncAt { get; set; }
+        public int itemCount { get; set; }
+
+        public UnifiedPeerInfo()
+        {
+            enabled = true;
+            platform = "Host";
+            routeType = "LAN";
+        }
+    }
+
     public class HostState
     {
         public string ServerId { get; set; }
@@ -105,6 +126,22 @@ namespace LootStreamHost
         public int? TranscodeMaxHeight { get; set; }
         public string TranscodeBitrate { get; set; }
         public bool? TranscodeHwDecode { get; set; }
+        public bool? IdleOptimizeEnabled { get; set; }
+        public string IdleOptimizeCodec { get; set; }
+        public bool? IdleOptimizeAllowCpu { get; set; }
+        public int IdleOptimizeConvertedCount { get; set; }
+        public long IdleOptimizeSavedBytes { get; set; }
+        public bool? UnifiedLibraryEnabled { get; set; }
+        public bool? UnifiedDedupeEnabled { get; set; }
+        public List<UnifiedPeerInfo> UnifiedPeers { get; set; }
+        public List<IptvSourceInfo> IptvSources { get; set; }
+        public List<IptvChannelInfo> IptvChannels { get; set; }
+        public List<DvrRecordingInfo> DvrRecordings { get; set; }
+        public List<UsbCoaxPlaylistInfo> UsbTunerPlaylists { get; set; }
+        public string DvrDir { get; set; }
+        public int DvrMaxStorageGb { get; set; }
+        public bool DvrAutoPrune { get; set; }
+        public bool DvrAutoIndex { get; set; }
 
         public HostState()
         {
@@ -139,6 +176,112 @@ namespace LootStreamHost
             TranscodeMaxHeight = 1080;
             TranscodeBitrate = "8M";
             TranscodeHwDecode = true;
+            IdleOptimizeEnabled = false;
+            IdleOptimizeCodec = "auto";
+            IdleOptimizeAllowCpu = true;
+            IdleOptimizeConvertedCount = 0;
+            IdleOptimizeSavedBytes = 0L;
+            UnifiedLibraryEnabled = true;
+            UnifiedDedupeEnabled = true;
+            UnifiedPeers = new List<UnifiedPeerInfo>();
+            IptvSources = new List<IptvSourceInfo>();
+            IptvChannels = new List<IptvChannelInfo>();
+            DvrRecordings = new List<DvrRecordingInfo>();
+            UsbTunerPlaylists = new List<UsbCoaxPlaylistInfo>();
+            DvrDir = "";
+            DvrMaxStorageGb = 50;
+            DvrAutoPrune = true;
+            DvrAutoIndex = true;
+        }
+    }
+
+    public class IptvSourceInfo
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string kind { get; set; }
+        public string url { get; set; }
+        public string xmltvUrl { get; set; }
+        public int channelCount { get; set; }
+        public long updatedAt { get; set; }
+    }
+
+    public class IptvChannelInfo
+    {
+        public string id { get; set; }
+        public string sourceId { get; set; }
+        public string sourceName { get; set; }
+        public string name { get; set; }
+        public string number { get; set; }
+        public string groupTitle { get; set; }
+        public string logoUrl { get; set; }
+        public string streamUrl { get; set; }
+        public string tvgId { get; set; }
+        public bool isFavorite { get; set; }
+    }
+
+    public class DvrRecordingInfo
+    {
+        public string id { get; set; }
+        public string channelId { get; set; }
+        public string channelName { get; set; }
+        public string title { get; set; }
+        public string status { get; set; }
+        public long scheduledStartMs { get; set; }
+        public long scheduledEndMs { get; set; }
+        public long fileSizeBytes { get; set; }
+        public string filePath { get; set; }
+        public string errorMessage { get; set; }
+    }
+
+    public class UsbCoaxPlaylistInfo
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string fileName { get; set; }
+        public string m3uPath { get; set; }
+        public string standard { get; set; }
+        public string deviceId { get; set; }
+        public string deviceName { get; set; }
+        public int channelCount { get; set; }
+        public string downloadUrl { get; set; }
+        public long createdAtMs { get; set; }
+        public string m3uContent { get; set; }
+    }
+
+    public class NetplayInputEventInfo
+    {
+        public long seq { get; set; }
+        public int btn { get; set; }
+        public bool down { get; set; }
+        public int player { get; set; }
+    }
+
+    public class NetplayRoomState
+    {
+        public string RoomCode { get; set; }
+        public string RoomId { get; set; }
+        public string HostToken { get; set; }
+        public string GuestToken { get; set; }
+        public string ItemId { get; set; }
+        public string Title { get; set; }
+        public string System { get; set; }
+        public string CoreId { get; set; }
+        public string HostName { get; set; }
+        public string GuestName { get; set; }
+        public long CreatedAtMs { get; set; }
+        public long LastHostSeenMs { get; set; }
+        public long LastGuestSeenMs { get; set; }
+        public byte[] FrameBytes { get; set; }
+        public long FrameSeq { get; set; }
+        public long InputSeq { get; set; }
+        public List<NetplayInputEventInfo> InputEvents { get; set; }
+
+        public NetplayRoomState()
+        {
+            InputEvents = new List<NetplayInputEventInfo>();
+            GuestToken = "";
+            GuestName = "";
         }
     }
 
@@ -221,7 +364,7 @@ namespace LootStreamHost
 
     public static class SelfInstaller
     {
-        public const string AppVersion = "2.1.0";
+        public const string AppVersion = "2.2.0";
         public const string AppDisplayName = "LootStream Host";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LootStreamHost";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -3171,6 +3314,7 @@ namespace LootStreamHost
             TvShows,
             Games,
             Music,
+            LiveTv,
             Theater,
             Folders,
             Settings
@@ -3212,6 +3356,14 @@ namespace LootStreamHost
         private volatile bool _isRunning;
         private volatile bool _isEnrichingAll;
         private string _quickCode;
+        private readonly Dictionary<string, List<Dictionary<string, object>>> _peerItemsByServerId = new Dictionary<string, List<Dictionary<string, object>>>();
+        private readonly Dictionary<string, Dictionary<string, object>> _peerRuntimeByServerId = new Dictionary<string, Dictionary<string, object>>();
+        private List<Dictionary<string, object>> _lastDiscoveredPeers = new List<Dictionary<string, object>>();
+        private Thread _peerSyncThread;
+        private readonly AutoResetEvent _peerSyncWake = new AutoResetEvent(false);
+        private readonly object _netplayLock = new object();
+        private readonly Dictionary<string, NetplayRoomState> _netplayRooms = new Dictionary<string, NetplayRoomState>(StringComparer.OrdinalIgnoreCase);
+        private readonly Random _netplayRng = new Random();
 
         // Navigation & Filter State
         private AppTab _activeTab = AppTab.Home;
@@ -3236,11 +3388,22 @@ namespace LootStreamHost
         private Button _navTv;
         private Button _navGames;
         private Button _navMusic;
+        private Button _navLiveTv;
         private Button _navTheater;
         private Button _navFolders;
         private Button _navSettings;
 
         // Server, Settings & Folder Controls
+        private Panel _liveTvPage;
+        private ListBox _lstUsbTuners;
+        private ListBox _lstLiveChannels;
+        private TextBox _txtUsbM3uPreview;
+        private ComboBox _cmbUsbStandard;
+        private TextBox _txtUsbChannelName;
+        private TextBox _txtUsbFreqOrCh;
+        private TextBox _txtUsbPlaylistFile;
+        private Label _lblUsbTunerStatus;
+        private List<Dictionary<string, object>> _detectedUsbTuners = new List<Dictionary<string, object>>();
         private Panel _foldersPage;
         private Panel _settingsPage;
         private TextBox _txtServerName;
@@ -3370,6 +3533,31 @@ namespace LootStreamHost
         private Button _btnInstallUpdateCard;
         private Label _lblSettingsActiveProfile;
         private List<CyberPillButton> _settingsRatingBtns = new List<CyberPillButton>();
+        private CyberPillButton _btnIdleOptHdrPill;
+        private int _idleHdrTickCount = 0;
+        private CheckBox _chkIdleOptimize;
+        private ComboBox _cmbIdleOptimizeCodec;
+        private CheckBox _chkIdleOptimizeAllowCpu;
+        private Label _lblIdleOptimizeCaps;
+        private Label _lblIdleOptimizeStatus;
+        private readonly object _streamActivityLock = new object();
+        private int _activeStreams = 0;
+        private long _lastStreamEndedUtcTicks = 0L;
+        private readonly AutoResetEvent _idleOptWake = new AutoResetEvent(false);
+        private volatile bool _idleOptStop = false;
+        private Thread _idleOptThread = null;
+        private readonly Dictionary<string, string> _idleOptSkip = new Dictionary<string, string>();
+        private string _idleOptState = "disabled";
+        private string _idleOptItemId = "";
+        private string _idleOptItemTitle = "";
+        private string _idleOptFile = "";
+        private string _idleOptResolvedCodec = "";
+        private string _idleOptResolvedEncoder = "";
+        private int _idleOptProgressPct = 0;
+        private int _idleOptProcessedCount = 0;
+        private int _idleOptQueuedCount = 0;
+        private string _idleOptLastMessage = "Idle optimization is turned off.";
+        private string _idleOptLastError = "";
         private volatile bool _listenerBoundWildcard = false;
         private string _lastBoundLocalIpsCsv = "";
         private NetworkAddressChangedEventHandler _networkChangedHandler;
@@ -3409,6 +3597,7 @@ namespace LootStreamHost
             InitializeDesktopAppUi();
             RescanLibrary();
             StartServer();
+            StartIdleOptimizer();
             SwitchTab(AppTab.Home);
             RefreshProfileUi();
             if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
@@ -4393,11 +4582,13 @@ namespace LootStreamHost
             _mainContentHost.Padding = new Padding(0);
 
             BuildLibraryPage();
+            BuildLiveTvPage();
             BuildTheaterPage();
             BuildFoldersPage();
             BuildSettingsPage();
 
             _mainContentHost.Controls.Add(_libraryPage);
+            _mainContentHost.Controls.Add(_liveTvPage);
             _mainContentHost.Controls.Add(_theaterPage);
             _mainContentHost.Controls.Add(_foldersPage);
             _mainContentHost.Controls.Add(_settingsPage);
@@ -4430,6 +4621,7 @@ namespace LootStreamHost
                     if (_networkChangedHandler != null) NetworkChange.NetworkAddressChanged -= _networkChangedHandler;
                 }
                 catch { }
+                StopIdleOptimizer();
                 StopServer();
                 SaveState();
             };
@@ -4555,6 +4747,13 @@ namespace LootStreamHost
             btnQrTop.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
             btnQrTop.Click += delegate { ShowQrLoginDialog(); };
 
+            _btnIdleOptHdrPill = CreatePillButton("BG AV1/HEVC: Off", _surface, _textSecondary, 148, 34, 17, _border);
+            _btnIdleOptHdrPill.Margin = new Padding(0, 0, 8, 0);
+            _btnIdleOptHdrPill.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            _btnIdleOptHdrPill.LeftIndicatorColor = _textMuted;
+            _btnIdleOptHdrPill.Click += delegate { SwitchTab(AppTab.Settings); };
+
+            rightActions.Controls.Add(_btnIdleOptHdrPill);
             rightActions.Controls.Add(_btnProfileTop);
             rightActions.Controls.Add(_btnUpdatesTop);
             rightActions.Controls.Add(btnAutoMatchTop);
@@ -4711,25 +4910,27 @@ namespace LootStreamHost
             _navTv = CreateSidebarButton("TV Shows", "tv", 122, delegate { SwitchTab(AppTab.TvShows); });
             _navGames = CreateSidebarButton("Games", "game", 164, delegate { SwitchTab(AppTab.Games); });
             _navMusic = CreateSidebarButton("Music", "music", 206, delegate { SwitchTab(AppTab.Music); });
+            _navLiveTv = CreateSidebarButton("Live TV / USB Coax", "tv", 248, delegate { SwitchTab(AppTab.LiveTv); });
 
             Label lblStudio = new Label();
             lblStudio.Text = "STUDIO & HOST";
             lblStudio.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
             lblStudio.ForeColor = Color.FromArgb(100, 116, 139);
             lblStudio.BackColor = Color.Transparent;
-            lblStudio.Location = new Point(18, 260);
+            lblStudio.Location = new Point(18, 302);
             lblStudio.AutoSize = true;
             _sidebar.Controls.Add(lblStudio);
 
-            _navTheater = CreateSidebarButton("Theater Player", "theater", 282, delegate { SwitchTab(AppTab.Theater); });
-            _navFolders = CreateSidebarButton("Folders & Pairing", "folder", 324, delegate { SwitchTab(AppTab.Folders); });
-            _navSettings = CreateSidebarButton("Settings", "settings", 366, delegate { SwitchTab(AppTab.Settings); });
+            _navTheater = CreateSidebarButton("Theater Player", "theater", 324, delegate { SwitchTab(AppTab.Theater); });
+            _navFolders = CreateSidebarButton("Folders & Pairing", "folder", 366, delegate { SwitchTab(AppTab.Folders); });
+            _navSettings = CreateSidebarButton("Settings", "settings", 408, delegate { SwitchTab(AppTab.Settings); });
 
             _sidebar.Controls.Add(_navHome);
             _sidebar.Controls.Add(_navMovies);
             _sidebar.Controls.Add(_navTv);
             _sidebar.Controls.Add(_navGames);
             _sidebar.Controls.Add(_navMusic);
+            _sidebar.Controls.Add(_navLiveTv);
             _sidebar.Controls.Add(_navTheater);
             _sidebar.Controls.Add(_navFolders);
             _sidebar.Controls.Add(_navSettings);
@@ -5459,6 +5660,188 @@ namespace LootStreamHost
             _foldersPage.Controls.Add(_txtLog);
         }
 
+        private void BuildLiveTvPage()
+        {
+            _liveTvPage = new AuroraPanel();
+            _liveTvPage.Dock = DockStyle.Fill;
+            _liveTvPage.BackColor = _bg;
+            _liveTvPage.AutoScroll = true;
+            _liveTvPage.Padding = new Padding(18, 14, 20, 28);
+            _liveTvPage.Visible = false;
+
+            Label lblHdr = new Label();
+            lblHdr.Text = "Live TV, IPTV & USB Coaxial Antenna -> .M3U Scanner";
+            lblHdr.Font = new Font("Segoe UI", 16.5f, FontStyle.Bold);
+            lblHdr.ForeColor = _textPrimary;
+            lblHdr.BackColor = Color.Transparent;
+            lblHdr.Location = new Point(18, 12);
+            lblHdr.AutoSize = true;
+
+            RoundedPanel usbCard = new RoundedPanel();
+            usbCard.Location = new Point(18, 52);
+            usbCard.Size = new Size(918, 300);
+            usbCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            usbCard.BackColor = _surface;
+            usbCard.CornerRadius = 14;
+            usbCard.BorderColor = _border;
+
+            Label lblSub = new Label();
+            lblSub.Text = "Turn USB-to-Coaxial Antenna Static / Capture Feed Into Portable .M3U (Linux & Windows Host Compatible)";
+            lblSub.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            lblSub.ForeColor = _cyan;
+            lblSub.BackColor = Color.Transparent;
+            lblSub.Location = new Point(18, 12);
+            lblSub.Size = new Size(880, 22);
+
+            _lblUsbTunerStatus = new Label();
+            _lblUsbTunerStatus.Text = "Click 'Detect USB Tuners' to probe plugged DirectShow / BDA coax tuners.";
+            _lblUsbTunerStatus.Font = new Font("Segoe UI", 8.8f);
+            _lblUsbTunerStatus.ForeColor = _textSecondary;
+            _lblUsbTunerStatus.BackColor = Color.Transparent;
+            _lblUsbTunerStatus.Location = new Point(18, 36);
+            _lblUsbTunerStatus.Size = new Size(880, 20);
+
+            _lstUsbTuners = new ListBox();
+            _lstUsbTuners.Location = new Point(18, 62);
+            _lstUsbTuners.Size = new Size(430, 92);
+            _lstUsbTuners.BackColor = _bg;
+            _lstUsbTuners.ForeColor = _textPrimary;
+            _lstUsbTuners.BorderStyle = BorderStyle.FixedSingle;
+
+            Label lblStd = new Label();
+            lblStd.Text = "Standard:";
+            lblStd.ForeColor = _textSecondary;
+            lblStd.BackColor = Color.Transparent;
+            lblStd.Location = new Point(464, 64);
+            lblStd.Size = new Size(74, 20);
+
+            _cmbUsbStandard = new ComboBox();
+            _cmbUsbStandard.Location = new Point(540, 61);
+            _cmbUsbStandard.Size = new Size(350, 24);
+            _cmbUsbStandard.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbUsbStandard.BackColor = _surfaceAlt;
+            _cmbUsbStandard.ForeColor = _textPrimary;
+            _cmbUsbStandard.Items.Add("ANALOG_RF - Analog Coax / RF Capture (DirectShow)");
+            _cmbUsbStandard.Items.Add("ATSC - US/CA Digital Antenna");
+            _cmbUsbStandard.Items.Add("QAM - ClearQAM Coax Cable");
+            _cmbUsbStandard.Items.Add("DVBT - DVB-T / DVB-T2 Antenna");
+            _cmbUsbStandard.SelectedIndex = 0;
+
+            Label lblChN = new Label();
+            lblChN.Text = "Channel:";
+            lblChN.ForeColor = _textSecondary;
+            lblChN.BackColor = Color.Transparent;
+            lblChN.Location = new Point(464, 96);
+            lblChN.Size = new Size(74, 20);
+
+            _txtUsbChannelName = new TextBox();
+            _txtUsbChannelName.Location = new Point(540, 93);
+            _txtUsbChannelName.Size = new Size(210, 24);
+            _txtUsbChannelName.BackColor = _bg;
+            _txtUsbChannelName.ForeColor = _textPrimary;
+            _txtUsbChannelName.Text = "Coax Antenna Ch 3";
+
+            _txtUsbFreqOrCh = new TextBox();
+            _txtUsbFreqOrCh.Location = new Point(758, 93);
+            _txtUsbFreqOrCh.Size = new Size(132, 24);
+            _txtUsbFreqOrCh.BackColor = _bg;
+            _txtUsbFreqOrCh.ForeColor = _textPrimary;
+            _txtUsbFreqOrCh.Text = "3";
+
+            Label lblM3uF = new Label();
+            lblM3uF.Text = ".M3U File:";
+            lblM3uF.ForeColor = _textSecondary;
+            lblM3uF.BackColor = Color.Transparent;
+            lblM3uF.Location = new Point(464, 128);
+            lblM3uF.Size = new Size(74, 20);
+
+            _txtUsbPlaylistFile = new TextBox();
+            _txtUsbPlaylistFile.Location = new Point(540, 125);
+            _txtUsbPlaylistFile.Size = new Size(350, 24);
+            _txtUsbPlaylistFile.BackColor = _bg;
+            _txtUsbPlaylistFile.ForeColor = _textPrimary;
+            _txtUsbPlaylistFile.Text = "usb_coax_antenna.m3u";
+
+            CyberPillButton btnDetectUsb = CreatePillButton("Detect USB Tuners", _surfaceAlt, _cyan, 162, 34, 17, _border);
+            btnDetectUsb.Location = new Point(18, 164);
+            btnDetectUsb.Click += delegate { RunDetectUsbTunersUi(); };
+
+            CyberPillButton btnScanToM3u = CreatePillButton("Scan / Build .M3U", _tintGreen, _green, 172, 34, 17, _green);
+            btnScanToM3u.Location = new Point(190, 164);
+            btnScanToM3u.Click += delegate { RunScanToM3uUi(); };
+
+            CyberPillButton btnConvertScan = CreatePillButton("Convert channels.conf -> .M3U", _surfaceAlt, _purple, 224, 34, 17, _border);
+            btnConvertScan.Location = new Point(372, 164);
+            btnConvertScan.Click += delegate { RunConvertScanFileToM3uUi(); };
+
+            CyberPillButton btnImportM3u = CreatePillButton("Import .M3U File", _surfaceAlt, _sky, 150, 34, 17, _border);
+            btnImportM3u.Location = new Point(606, 164);
+            btnImportM3u.Click += delegate { RunImportM3uFileUi(); };
+
+            CyberPillButton btnSaveM3uAs = CreatePillButton("Export .M3U", _surfaceAlt, _gold, 124, 34, 17, _border);
+            btnSaveM3uAs.Location = new Point(766, 164);
+            btnSaveM3uAs.Click += delegate { RunExportLastM3uUi(); };
+
+            _txtUsbM3uPreview = new TextBox();
+            _txtUsbM3uPreview.Multiline = true;
+            _txtUsbM3uPreview.ScrollBars = ScrollBars.Vertical;
+            _txtUsbM3uPreview.ReadOnly = true;
+            _txtUsbM3uPreview.Location = new Point(18, 208);
+            _txtUsbM3uPreview.Size = new Size(872, 78);
+            _txtUsbM3uPreview.BackColor = _bg;
+            _txtUsbM3uPreview.ForeColor = _green;
+            _txtUsbM3uPreview.Font = new Font("Consolas", 8.5f);
+            _txtUsbM3uPreview.Text = "# Generated #EXTM3U preview appears here after scanning or importing.";
+
+            usbCard.Controls.Add(lblSub);
+            usbCard.Controls.Add(_lblUsbTunerStatus);
+            usbCard.Controls.Add(_lstUsbTuners);
+            usbCard.Controls.Add(lblStd);
+            usbCard.Controls.Add(_cmbUsbStandard);
+            usbCard.Controls.Add(lblChN);
+            usbCard.Controls.Add(_txtUsbChannelName);
+            usbCard.Controls.Add(_txtUsbFreqOrCh);
+            usbCard.Controls.Add(lblM3uF);
+            usbCard.Controls.Add(_txtUsbPlaylistFile);
+            usbCard.Controls.Add(btnDetectUsb);
+            usbCard.Controls.Add(btnScanToM3u);
+            usbCard.Controls.Add(btnConvertScan);
+            usbCard.Controls.Add(btnImportM3u);
+            usbCard.Controls.Add(btnSaveM3uAs);
+            usbCard.Controls.Add(_txtUsbM3uPreview);
+
+            RoundedPanel chCard = new RoundedPanel();
+            chCard.Location = new Point(18, 366);
+            chCard.Size = new Size(918, 230);
+            chCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            chCard.BackColor = _surface;
+            chCard.CornerRadius = 14;
+            chCard.BorderColor = _border;
+
+            Label lblChHdr = new Label();
+            lblChHdr.Text = "Imported Live TV & USB Coax Channels";
+            lblChHdr.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            lblChHdr.ForeColor = _sky;
+            lblChHdr.BackColor = Color.Transparent;
+            lblChHdr.Location = new Point(18, 12);
+            lblChHdr.Size = new Size(500, 22);
+
+            _lstLiveChannels = new ListBox();
+            _lstLiveChannels.Location = new Point(18, 42);
+            _lstLiveChannels.Size = new Size(880, 172);
+            _lstLiveChannels.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            _lstLiveChannels.BackColor = _bg;
+            _lstLiveChannels.ForeColor = _textPrimary;
+            _lstLiveChannels.BorderStyle = BorderStyle.FixedSingle;
+
+            chCard.Controls.Add(lblChHdr);
+            chCard.Controls.Add(_lstLiveChannels);
+
+            _liveTvPage.Controls.Add(lblHdr);
+            _liveTvPage.Controls.Add(usbCard);
+            _liveTvPage.Controls.Add(chCard);
+        }
+
         private void BuildSettingsPage()
         {
             _settingsPage = new AuroraPanel();
@@ -6033,6 +6416,122 @@ namespace LootStreamHost
             profilesCard.Controls.Add(btnLimitPg13Set);
             profilesCard.Controls.Add(btnManageProfilesSet);
 
+            // Card 8: Idle Library Optimizer (H.264 -> AV1 / HEVC)
+            RoundedPanel idleOptCard = new RoundedPanel();
+            idleOptCard.Location = new Point(18, 1054);
+            idleOptCard.Size = new Size(918, 146);
+            idleOptCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            idleOptCard.BackColor = _surface;
+            idleOptCard.CornerRadius = 14;
+            idleOptCard.BorderColor = _border;
+
+            Label lblIdleOptHdr = MakeLabel("Idle Library Optimizer (Convert H.264 -> AV1 / HEVC while not streaming)", 18, 12, _green);
+            lblIdleOptHdr.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
+            lblIdleOptHdr.BackColor = Color.Transparent;
+
+            _lblIdleOptimizeCaps = MakeLabel("Probing CPU & GPU codec support...", 18, 36, _textSecondary);
+            _lblIdleOptimizeCaps.BackColor = Color.Transparent;
+            _lblIdleOptimizeCaps.Size = new Size(880, 20);
+            _lblIdleOptimizeCaps.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _chkIdleOptimize = new CheckBox();
+            _chkIdleOptimize.Text = "Automatically convert H.264 videos to AV1/HEVC while host is idle (0 active streams)";
+            _chkIdleOptimize.Checked = (_state.IdleOptimizeEnabled.HasValue && _state.IdleOptimizeEnabled.Value);
+            _chkIdleOptimize.ForeColor = _textPrimary;
+            _chkIdleOptimize.BackColor = Color.Transparent;
+            _chkIdleOptimize.Location = new Point(18, 62);
+            _chkIdleOptimize.Size = new Size(560, 24);
+            _chkIdleOptimize.CheckedChanged += delegate
+            {
+                bool wantOn = _chkIdleOptimize.Checked;
+                if (wantOn)
+                {
+                    Dictionary<string, object> capsCheck = DetectTranscodeCapabilities(false);
+                    bool effOk = capsCheck.ContainsKey("efficiencySupported") && Convert.ToBoolean(capsCheck["efficiencySupported"]);
+                    if (!effOk)
+                    {
+                        _chkIdleOptimize.Checked = false;
+                        string rsn = capsCheck.ContainsKey("efficiencyDisabledReason") ? (capsCheck["efficiencyDisabledReason"] as string ?? "") : "HEVC/AV1 encoders not supported.";
+                        MessageBox.Show(this, rsn, "LootStream Idle Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+                lock (_syncLock)
+                {
+                    _state.IdleOptimizeEnabled = wantOn;
+                    SaveState();
+                }
+                WakeIdleOptimizer(false);
+                RefreshSettingsUi();
+            };
+
+            Label lblIdleCodec = MakeLabel("Target Codec", 590, 42, _textSecondary);
+            lblIdleCodec.BackColor = Color.Transparent;
+            _cmbIdleOptimizeCodec = new ComboBox();
+            _cmbIdleOptimizeCodec.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbIdleOptimizeCodec.BackColor = _surfaceAlt;
+            _cmbIdleOptimizeCodec.ForeColor = _textPrimary;
+            _cmbIdleOptimizeCodec.Location = new Point(590, 62);
+            _cmbIdleOptimizeCodec.Size = new Size(176, 24);
+            _cmbIdleOptimizeCodec.Items.Add("Auto (Best Supported)");
+            _cmbIdleOptimizeCodec.Items.Add("AV1 (Highest Efficiency)");
+            _cmbIdleOptimizeCodec.Items.Add("HEVC (H.265)");
+            string curIdleCodec = NormalizeIdleOptimizeCodec(_state.IdleOptimizeCodec);
+            _cmbIdleOptimizeCodec.SelectedIndex = curIdleCodec == "av1" ? 1 : (curIdleCodec == "hevc" ? 2 : 0);
+            _cmbIdleOptimizeCodec.SelectedIndexChanged += delegate
+            {
+                string nextC = _cmbIdleOptimizeCodec.SelectedIndex == 1 ? "av1" : (_cmbIdleOptimizeCodec.SelectedIndex == 2 ? "hevc" : "auto");
+                lock (_syncLock)
+                {
+                    _state.IdleOptimizeCodec = nextC;
+                    SaveState();
+                }
+                WakeIdleOptimizer(false);
+                RefreshSettingsUi();
+            };
+
+            CyberPillButton btnScanOptimizeNow = CreatePillButton("Scan Queue", _surfaceAlt, _cyan, 118, 30, 15, _border);
+            btnScanOptimizeNow.Location = new Point(780, 58);
+            btnScanOptimizeNow.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnScanOptimizeNow.Click += delegate
+            {
+                DetectTranscodeCapabilities(true);
+                WakeIdleOptimizer(true);
+                RefreshSettingsUi();
+            };
+
+            _chkIdleOptimizeAllowCpu = new CheckBox();
+            _chkIdleOptimizeAllowCpu.Text = "Allow CPU software encoding (libsvtav1 / libx265) when GPU encoder unavailable";
+            _chkIdleOptimizeAllowCpu.Checked = (!_state.IdleOptimizeAllowCpu.HasValue || _state.IdleOptimizeAllowCpu.Value);
+            _chkIdleOptimizeAllowCpu.ForeColor = _textSecondary;
+            _chkIdleOptimizeAllowCpu.BackColor = Color.Transparent;
+            _chkIdleOptimizeAllowCpu.Location = new Point(18, 90);
+            _chkIdleOptimizeAllowCpu.Size = new Size(560, 22);
+            _chkIdleOptimizeAllowCpu.CheckedChanged += delegate
+            {
+                lock (_syncLock)
+                {
+                    _state.IdleOptimizeAllowCpu = _chkIdleOptimizeAllowCpu.Checked;
+                    SaveState();
+                }
+                WakeIdleOptimizer(false);
+                RefreshSettingsUi();
+            };
+
+            _lblIdleOptimizeStatus = MakeLabel("Status: Off", 18, 116, _textSecondary);
+            _lblIdleOptimizeStatus.BackColor = Color.Transparent;
+            _lblIdleOptimizeStatus.Size = new Size(880, 20);
+            _lblIdleOptimizeStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            idleOptCard.Controls.Add(lblIdleOptHdr);
+            idleOptCard.Controls.Add(_lblIdleOptimizeCaps);
+            idleOptCard.Controls.Add(_chkIdleOptimize);
+            idleOptCard.Controls.Add(lblIdleCodec);
+            idleOptCard.Controls.Add(_cmbIdleOptimizeCodec);
+            idleOptCard.Controls.Add(btnScanOptimizeNow);
+            idleOptCard.Controls.Add(_chkIdleOptimizeAllowCpu);
+            idleOptCard.Controls.Add(_lblIdleOptimizeStatus);
+
             _settingsPage.Controls.Add(lblHdr);
             _settingsPage.Controls.Add(httpsCard);
             _settingsPage.Controls.Add(cfgCard);
@@ -6041,6 +6540,7 @@ namespace LootStreamHost
             _settingsPage.Controls.Add(updatesCard);
             _settingsPage.Controls.Add(retroCard);
             _settingsPage.Controls.Add(profilesCard);
+            _settingsPage.Controls.Add(idleOptCard);
 
             RefreshUpdateUi();
             RefreshSettingsUi();
@@ -6115,7 +6615,123 @@ namespace LootStreamHost
                         : "RetroArch Libretro Core Loader: Web Libretro Active (Nestopia / FCEUmm / Snes9x) - Optional Desktop RetroArch not detected";
                     _lblRetroArchStatus.ForeColor = raInstalled ? _green : _gold;
                 }
+                if (_lblIdleOptimizeCaps != null && _chkIdleOptimize != null && _lblIdleOptimizeStatus != null)
+                {
+                    Dictionary<string, object> tc = GetTranscodePayload(false);
+                    bool supHevc = tc.ContainsKey("supportsHevc") && Convert.ToBoolean(tc["supportsHevc"]);
+                    bool supAv1 = tc.ContainsKey("supportsAv1") && Convert.ToBoolean(tc["supportsAv1"]);
+                    bool effSup = tc.ContainsKey("efficiencySupported") && Convert.ToBoolean(tc["efficiencySupported"]);
+                    string cpuModel = tc.ContainsKey("cpuModel") ? (tc["cpuModel"] as string ?? "CPU") : "CPU";
+                    int cpuCores = tc.ContainsKey("cpuCores") ? Convert.ToInt32(tc["cpuCores"]) : 1;
+                    _lblIdleOptimizeCaps.Text = string.Format(
+                        "CPU: {0} ({1} threads)  |  HEVC: {2}  |  AV1: {3}",
+                        cpuModel,
+                        cpuCores,
+                        supHevc ? "Supported" : "Unavailable",
+                        supAv1 ? "Supported" : "Unavailable"
+                    );
+                    _lblIdleOptimizeCaps.ForeColor = effSup ? _cyan : _gold;
+                    _chkIdleOptimize.Enabled = effSup;
+                    Dictionary<string, object> idleObj = tc.ContainsKey("idleOptimize") ? (tc["idleOptimize"] as Dictionary<string, object>) : null;
+                    if (idleObj != null)
+                    {
+                        bool enVal = idleObj.ContainsKey("enabled") && Convert.ToBoolean(idleObj["enabled"]);
+                        if (_chkIdleOptimize.Checked != enVal) _chkIdleOptimize.Checked = enVal;
+                        string stStr = idleObj.ContainsKey("state") ? (idleObj["state"] as string ?? "disabled") : "disabled";
+                        string msgStr = idleObj.ContainsKey("lastMessage") ? (idleObj["lastMessage"] as string ?? "") : "";
+                        int convCnt = idleObj.ContainsKey("convertedCount") ? Convert.ToInt32(idleObj["convertedCount"]) : 0;
+                        long savedB = idleObj.ContainsKey("savedBytes") ? Convert.ToInt64(idleObj["savedBytes"]) : 0L;
+                        int pct = idleObj.ContainsKey("progressPct") ? Convert.ToInt32(idleObj["progressPct"]) : 0;
+                        _lblIdleOptimizeStatus.Text = string.Format(
+                            "Status: {0}{1}  |  Converted: {2} file(s)  |  Saved: {3:F1} MB  |  {4}",
+                            stStr.ToUpperInvariant(),
+                            stStr == "transcoding" ? (" (" + pct + "%)") : "",
+                            convCnt,
+                            savedB / (1024.0 * 1024.0),
+                            msgStr
+                        );
+                        _lblIdleOptimizeStatus.ForeColor = (stStr == "transcoding" || stStr == "idle_complete") ? _green : (stStr == "unsupported" ? _coral : _textSecondary);
+                    }
+                }
+                RefreshIdleOptHeaderPill();
             });
+        }
+
+        private void RefreshIdleOptHeaderPill()
+        {
+            if (_btnIdleOptHdrPill == null || _btnIdleOptHdrPill.IsDisposed) return;
+            try
+            {
+                Dictionary<string, object> tc = GetTranscodePayload(false);
+                Dictionary<string, object> opt = tc.ContainsKey("idleOptimize") ? (tc["idleOptimize"] as Dictionary<string, object>) : null;
+                if (opt == null) return;
+                bool effSupported = tc.ContainsKey("efficiencySupported") && Convert.ToBoolean(tc["efficiencySupported"]);
+                string st = opt.ContainsKey("state") ? (opt["state"] as string ?? "disabled") : "disabled";
+                string rKind = (opt.ContainsKey("resolvedKind") ? (opt["resolvedKind"] as string ?? "") : "").ToUpperInvariant();
+                string rEnc = (opt.ContainsKey("resolvedEncoder") ? (opt["resolvedEncoder"] as string ?? "") : "").ToLowerInvariant();
+                bool isCpu = (rKind == "CPU") || rEnc.StartsWith("libx265") || rEnc.Contains("svtav1") || rEnc.Contains("rav1e") || rEnc.Contains("libaom");
+                string kindLbl = isCpu ? "CPU" : (!string.IsNullOrEmpty(rKind) ? rKind : "GPU");
+                string rCodec = (opt.ContainsKey("resolvedCodec") ? (opt["resolvedCodec"] as string ?? "") : "").ToUpperInvariant();
+                if (string.IsNullOrEmpty(rCodec))
+                {
+                    string tcChoice = (opt.ContainsKey("targetCodec") ? (opt["targetCodec"] as string ?? "auto") : "auto").ToUpperInvariant();
+                    rCodec = (tcChoice == "AV1" || tcChoice == "HEVC") ? tcChoice : "AV1/HEVC";
+                }
+                int pct = opt.ContainsKey("progressPct") ? Convert.ToInt32(opt["progressPct"]) : 0;
+                bool cfgOn = opt.ContainsKey("configuredEnabled") && Convert.ToBoolean(opt["configuredEnabled"]);
+
+                if (st == "transcoding")
+                {
+                    _btnIdleOptHdrPill.Text = string.Format("{0} -> {1} {2}%", kindLbl, rCodec, pct);
+                    _btnIdleOptHdrPill.ForeColor = _green;
+                    _btnIdleOptHdrPill.PillBorderColor = _green;
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _green;
+                }
+                else if (st == "streaming_paused")
+                {
+                    _btnIdleOptHdrPill.Text = "BG Paused";
+                    _btnIdleOptHdrPill.ForeColor = _gold;
+                    _btnIdleOptHdrPill.PillBorderColor = _gold;
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _gold;
+                }
+                else if (st == "cooldown")
+                {
+                    int rem = opt.ContainsKey("cooldownRemainingSec") ? Convert.ToInt32(opt["cooldownRemainingSec"]) : 0;
+                    _btnIdleOptHdrPill.Text = rem > 0 ? ("Cooldown " + rem + "s") : "BG Cooldown";
+                    _btnIdleOptHdrPill.ForeColor = _gold;
+                    _btnIdleOptHdrPill.PillBorderColor = _gold;
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _gold;
+                }
+                else if (st == "scanning")
+                {
+                    _btnIdleOptHdrPill.Text = "Scanning H.264";
+                    _btnIdleOptHdrPill.ForeColor = _cyan;
+                    _btnIdleOptHdrPill.PillBorderColor = _cyan;
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _cyan;
+                }
+                else if (!effSupported || st == "unsupported")
+                {
+                    _btnIdleOptHdrPill.Text = "AV1/HEVC N/A";
+                    _btnIdleOptHdrPill.ForeColor = _coral;
+                    _btnIdleOptHdrPill.PillBorderColor = _border;
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _coral;
+                }
+                else if (cfgOn)
+                {
+                    _btnIdleOptHdrPill.Text = string.Format("{0} {1}: Idle", kindLbl, rCodec);
+                    _btnIdleOptHdrPill.ForeColor = _cyan;
+                    _btnIdleOptHdrPill.PillBorderColor = Color.FromArgb(40, _cyan.R, _cyan.G, _cyan.B);
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _cyan;
+                }
+                else
+                {
+                    _btnIdleOptHdrPill.Text = "BG AV1/HEVC: Off";
+                    _btnIdleOptHdrPill.ForeColor = _textSecondary;
+                    _btnIdleOptHdrPill.PillBorderColor = _border;
+                    _btnIdleOptHdrPill.LeftIndicatorColor = _textMuted;
+                }
+            }
+            catch { }
         }
 
         private void SaveSettingsAndRestartServer(bool restartEvenIfSamePort)
@@ -6217,11 +6833,16 @@ namespace LootStreamHost
             }
             UpdateSidebarSelection();
             _libraryPage.Visible = (tab == AppTab.Home || tab == AppTab.Movies || tab == AppTab.TvShows || tab == AppTab.Games || tab == AppTab.Music);
+            if (_liveTvPage != null) _liveTvPage.Visible = (tab == AppTab.LiveTv);
             _theaterPage.Visible = (tab == AppTab.Theater);
             _foldersPage.Visible = (tab == AppTab.Folders);
             if (_settingsPage != null) _settingsPage.Visible = (tab == AppTab.Settings);
             UpdateMiniPlayerVisibility();
             if (_libraryPage.Visible) RenderActiveTab();
+            if (tab == AppTab.LiveTv)
+            {
+                RefreshLiveTvPageUi();
+            }
             if (tab == AppTab.Folders)
             {
                 RefreshPairedDevicesList();
@@ -6236,9 +6857,9 @@ namespace LootStreamHost
 
         private void UpdateSidebarSelection()
         {
-            Button[] all = new Button[] { _navHome, _navMovies, _navTv, _navGames, _navMusic, _navTheater, _navFolders, _navSettings };
-            AppTab[] tabs = new AppTab[] { AppTab.Home, AppTab.Movies, AppTab.TvShows, AppTab.Games, AppTab.Music, AppTab.Theater, AppTab.Folders, AppTab.Settings };
-            Color[] accents = new Color[] { _cyan, _sky, _purple, _gold, _green, _coral, _indigo, _cyan };
+            Button[] all = new Button[] { _navHome, _navMovies, _navTv, _navGames, _navMusic, _navLiveTv, _navTheater, _navFolders, _navSettings };
+            AppTab[] tabs = new AppTab[] { AppTab.Home, AppTab.Movies, AppTab.TvShows, AppTab.Games, AppTab.Music, AppTab.LiveTv, AppTab.Theater, AppTab.Folders, AppTab.Settings };
+            Color[] accents = new Color[] { _cyan, _sky, _purple, _gold, _green, _cyan, _coral, _indigo, _cyan };
 
             for (int i = 0; i < all.Length; i++)
             {
@@ -8267,6 +8888,12 @@ namespace LootStreamHost
 
         private void OnPlaybackTick()
         {
+            _idleHdrTickCount++;
+            if (_idleHdrTickCount >= 5)
+            {
+                _idleHdrTickCount = 0;
+                RefreshIdleOptHeaderPill();
+            }
             if (_currentItem == null) return;
             if (_useWpfEngine && (_wpfHost == null || !_wpfHost.IsAvailable)) return;
             if (!_useWpfEngine && (_wmpHost == null || !_wmpHost.IsAvailable)) return;
@@ -8850,6 +9477,7 @@ namespace LootStreamHost
                 _listenerThread.IsBackground = true;
                 _listenerThread.Start();
                 StartUdpDiscoveryResponder();
+                StartPeerSyncWorker();
 
                 string lanUrl = GetLanUrl();
                 if (_lblServerStatusPill != null)
@@ -8986,6 +9614,7 @@ namespace LootStreamHost
         {
             _isRunning = false;
             _httpsActive = false;
+            try { _peerSyncWake.Set(); } catch { }
             try
             {
                 if (_udpDiscovery != null)
@@ -9097,6 +9726,7 @@ namespace LootStreamHost
                 {
                     Dictionary<string, object> profPayload = BuildProfilesPayload();
                     Dictionary<string, object> tcPayload = GetTranscodePayload(false);
+                    Dictionary<string, object> unifiedInfo = GetUnifiedPeersStatePayload();
                     Dictionary<string, object> info = new Dictionary<string, object>();
                     lock (_syncLock)
                     {
@@ -9108,11 +9738,112 @@ namespace LootStreamHost
                         info["useHttps"] = _httpsActive;
                         info["itemCount"] = _catalog.Count;
                     }
+                    info["unifiedHostCount"] = unifiedInfo["totalHostCount"];
                     info["profiles"] = profPayload["profiles"];
                     info["activeProfileId"] = profPayload["activeProfileId"];
                     info["profileSetupCompleted"] = profPayload["profileSetupCompleted"];
                     info["transcode"] = tcPayload;
                     WriteJson(res, 200, info);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/peers/state")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    WriteJson(res, 200, GetUnifiedPeersStatePayload());
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/peers/discover")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    List<Dictionary<string, object>> foundPeers = DiscoverAllPeerHosts(1800);
+                    WriteJson(res, 200, new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "peers", foundPeers }
+                    });
+                    return;
+                }
+
+                if ((method == "GET" || method == "HEAD" || method == "POST") && path.StartsWith("/api/peer/", StringComparison.Ordinal))
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    byte[] rawReqBytes = (method == "POST") ? ReadBodyBytes(req) : new byte[0];
+                    ProxyPeerHttpRequest(req, res, method, rawReqBytes);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/network/probe")
+                {
+                    int probeBytes = 0;
+                    string rawBytes = req.QueryString["bytes"];
+                    if (!string.IsNullOrEmpty(rawBytes))
+                    {
+                        int parsedBytes;
+                        if (int.TryParse(rawBytes, out parsedBytes))
+                        {
+                            if (parsedBytes < 0) parsedBytes = 0;
+                            if (parsedBytes > 2 * 1024 * 1024) parsedBytes = 2 * 1024 * 1024;
+                            probeBytes = parsedBytes;
+                        }
+                    }
+                    if (probeBytes > 0 && !IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    if (probeBytes <= 0)
+                    {
+                        int activeStreamsNow;
+                        int cooldownRemNow;
+                        IsStreamBusy(0.0, out activeStreamsNow, out cooldownRemNow);
+                        Dictionary<string, object> pingObj = new Dictionary<string, object>();
+                        pingObj["ok"] = true;
+                        lock (_syncLock) { pingObj["serverId"] = _state.ServerId; }
+                        pingObj["serverTimeMs"] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+                        pingObj["activeStreams"] = activeStreamsNow;
+                        WriteJson(res, 200, pingObj);
+                        return;
+                    }
+                    try
+                    {
+                        res.StatusCode = 200;
+                        res.ContentType = "application/octet-stream";
+                        res.ContentLength64 = probeBytes;
+                        res.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                        res.Headers["X-LootStream-Probe-Bytes"] = probeBytes.ToString();
+                        byte[] chunk = new byte[65536];
+                        for (int ci = 0; ci < chunk.Length; ci++)
+                        {
+                            chunk[ci] = (byte)((ci & 1) == 0 ? 0x55 : 0xAA);
+                        }
+                        int remaining = probeBytes;
+                        while (remaining > 0)
+                        {
+                            int toSend = remaining >= chunk.Length ? chunk.Length : remaining;
+                            res.OutputStream.Write(chunk, 0, toSend);
+                            remaining -= toSend;
+                        }
+                        res.OutputStream.Flush();
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { res.Close(); } catch { }
+                    }
                     return;
                 }
 
@@ -9283,8 +10014,11 @@ namespace LootStreamHost
                         return;
                     }
 
-                    List<Dictionary<string, object>> itemsOut = BuildPublicItems();
+                    string localOnlyRaw = (req.QueryString["localOnly"] ?? "0").Trim().ToLowerInvariant();
+                    bool localOnly = (localOnlyRaw == "1" || localOnlyRaw == "true" || localOnlyRaw == "yes");
+                    List<Dictionary<string, object>> itemsOut = BuildPublicItems(!localOnly, false);
                     Dictionary<string, object> profPayloadLib = BuildProfilesPayload();
+                    Dictionary<string, object> unifiedLibState = GetUnifiedPeersStatePayload();
                     string serverId;
                     string serverName;
                     lock (_syncLock)
@@ -9300,6 +10034,7 @@ namespace LootStreamHost
                     libResp["activeProfileId"] = profPayloadLib["activeProfileId"];
                     libResp["profileSetupCompleted"] = profPayloadLib["profileSetupCompleted"];
                     libResp["watchEvents"] = SnapshotWatchEvents();
+                    libResp["unified"] = unifiedLibState;
                     libResp["items"] = itemsOut;
                     WriteJson(res, 200, libResp);
                     AppendLog("Synced library (" + itemsOut.Count + " items)");
@@ -9321,6 +10056,176 @@ namespace LootStreamHost
                     statsResp["watchEvents"] = SnapshotWatchEvents();
                     statsResp["items"] = BuildPublicItems();
                     WriteJson(res, 200, statsResp);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/dvr/state")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    WriteJson(res, 200, BuildDvrStatePayload());
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/dvr/usb-tuner/state")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    WriteJson(res, 200, BuildUsbTunerStatePayload());
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/dvr/usb-tuner/detect")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    WriteJson(res, 200, DetectUsbCoaxTuners());
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/arcade/netplay/rooms")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    WriteJson(res, 200, new Dictionary<string, object> { { "ok", true }, { "rooms", ListNetplayRooms() } });
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/arcade/netplay/frame")
+                {
+                    string npRoomCode = (req.QueryString["room"] ?? "").Trim();
+                    long npSince = 0;
+                    long.TryParse((req.QueryString["since"] ?? "0").Trim(), out npSince);
+                    byte[] frameData;
+                    long frameSeq;
+                    int frameStatus = GetNetplayRoomFrame(npRoomCode, npSince, out frameData, out frameSeq);
+                    res.Headers["Cache-Control"] = "no-store";
+                    res.Headers["X-Frame-Seq"] = frameSeq.ToString();
+                    res.Headers["Access-Control-Allow-Origin"] = "*";
+                    res.Headers["Access-Control-Expose-Headers"] = "X-Frame-Seq";
+                    if (frameStatus == 200 && frameData != null && frameData.Length > 0)
+                    {
+                        res.StatusCode = 200;
+                        res.ContentType = "image/jpeg";
+                        res.ContentLength64 = frameData.Length;
+                        res.OutputStream.Write(frameData, 0, frameData.Length);
+                        res.OutputStream.Close();
+                        return;
+                    }
+                    if (frameStatus == 204)
+                    {
+                        res.StatusCode = 204;
+                        res.OutputStream.Close();
+                        return;
+                    }
+                    WriteJson(res, 404, new Dictionary<string, object> { { "ok", false }, { "error", "Room not found" } });
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/arcade/netplay/poll")
+                {
+                    string npRoomCode = (req.QueryString["room"] ?? "").Trim();
+                    string npTok = (req.QueryString["roomToken"] ?? req.QueryString["token"] ?? "").Trim();
+                    long npSince = 0;
+                    long.TryParse((req.QueryString["since"] ?? "0").Trim(), out npSince);
+                    int pollStatus;
+                    Dictionary<string, object> pollRes = PollNetplayRoom(npRoomCode, npTok, npSince, out pollStatus);
+                    WriteJson(res, pollStatus, pollRes);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/dvr/usb-tuner/playlist.m3u")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string plId = (req.QueryString["id"] ?? "").Trim();
+                    string hostHdr = (req.Headers["Host"] ?? "").Trim();
+                    string reqBase = !string.IsNullOrEmpty(hostHdr) ? (GetActiveScheme() + "://" + hostHdr) : GetLanUrl();
+                    string m3uFileName;
+                    string m3uBody = GetUsbTunerPlaylistText(plId, reqBase, out m3uFileName);
+                    if (string.IsNullOrEmpty(m3uBody))
+                    {
+                        WriteJson(res, 404, new Dictionary<string, object> { { "error", "No USB coax .m3u playlist generated yet." } });
+                        return;
+                    }
+                    byte[] plBytes = Encoding.UTF8.GetBytes(m3uBody);
+                    res.StatusCode = 200;
+                    res.ContentType = "audio/x-mpegurl; charset=utf-8";
+                    res.AddHeader("Content-Disposition", "attachment; filename=\"" + (string.IsNullOrEmpty(m3uFileName) ? "usb_coax_antenna.m3u" : m3uFileName) + "\"");
+                    res.AddHeader("Access-Control-Allow-Origin", "*");
+                    res.ContentLength64 = plBytes.Length;
+                    res.OutputStream.Write(plBytes, 0, plBytes.Length);
+                    res.OutputStream.Flush();
+                    res.Close();
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/dvr/usb-tuner/stream")
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    ServeWindowsUsbTunerStream(req, res);
+                    return;
+                }
+
+                if ((method == "GET" || method == "HEAD") && path.StartsWith("/api/iptv/stream/", StringComparison.Ordinal))
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string chId = Uri.UnescapeDataString(path.Substring("/api/iptv/stream/".Length)).Trim('/');
+                    ServeIptvChannelStream(req, res, chId, method == "HEAD");
+                    return;
+                }
+
+                if ((method == "GET" || method == "HEAD") && path.StartsWith("/api/dvr/recordings/", StringComparison.Ordinal) && path.EndsWith("/stream", StringComparison.Ordinal))
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    string rawRecId = path.Substring("/api/dvr/recordings/".Length);
+                    rawRecId = rawRecId.Substring(0, rawRecId.Length - "/stream".Length).Trim('/');
+                    string recId = Uri.UnescapeDataString(rawRecId);
+                    DvrRecordingInfo targetRec = null;
+                    lock (_syncLock)
+                    {
+                        if (_state.DvrRecordings != null)
+                        {
+                            foreach (DvrRecordingInfo r in _state.DvrRecordings)
+                            {
+                                if (r.id == recId) { targetRec = r; break; }
+                            }
+                        }
+                    }
+                    if (targetRec == null || string.IsNullOrEmpty(targetRec.filePath) || !File.Exists(targetRec.filePath))
+                    {
+                        res.StatusCode = 404;
+                        res.Close();
+                        return;
+                    }
+                    ServeFileWithRange(req, res, targetRec.filePath, method == "HEAD");
                     return;
                 }
 
@@ -9699,8 +10604,9 @@ namespace LootStreamHost
 
                 if (method == "GET" && path == "/api/host/state")
                 {
-                    List<Dictionary<string, object>> items = BuildPublicItems();
+                    List<Dictionary<string, object>> items = BuildPublicItems(true, true);
                     Dictionary<string, object> profPayloadHost = BuildProfilesPayload();
+                    Dictionary<string, object> unifiedHostState = GetUnifiedPeersStatePayload();
                     string scheme = GetActiveScheme();
                     List<string> lanUrls = new List<string>();
                     foreach (string ip in GetAllLocalIpv4Addresses())
@@ -9756,6 +10662,8 @@ namespace LootStreamHost
                         stateResp["ffprobeAvailable"] = hasFfprobe;
                         stateResp["transcode"] = tcHostPayload;
                         stateResp["updateInfo"] = updSnapshot;
+                        stateResp["unified"] = unifiedHostState;
+                        stateResp["unifiedHostCount"] = unifiedHostState["totalHostCount"];
                         stateResp["profiles"] = profPayloadHost["profiles"];
                         stateResp["activeProfileId"] = profPayloadHost["activeProfileId"];
                         stateResp["profileSetupCompleted"] = profPayloadHost["profileSetupCompleted"];
@@ -9962,8 +10870,31 @@ namespace LootStreamHost
                         {
                             _state.TranscodeHwDecode = Convert.ToBoolean(payload["transcodeHwDecode"]);
                         }
+                        if (payload.ContainsKey("idleOptimizeCodec") && payload["idleOptimizeCodec"] != null)
+                        {
+                            _state.IdleOptimizeCodec = NormalizeIdleOptimizeCodec(payload["idleOptimizeCodec"].ToString());
+                        }
+                        if (payload.ContainsKey("idleOptimizeAllowCpu") && payload["idleOptimizeAllowCpu"] != null)
+                        {
+                            _state.IdleOptimizeAllowCpu = Convert.ToBoolean(payload["idleOptimizeAllowCpu"]);
+                        }
+                        if (payload.ContainsKey("idleOptimizeEnabled") && payload["idleOptimizeEnabled"] != null)
+                        {
+                            bool wantOpt = Convert.ToBoolean(payload["idleOptimizeEnabled"]);
+                            if (wantOpt)
+                            {
+                                Dictionary<string, object> capsCheck = DetectTranscodeCapabilities(false);
+                                bool effOk = capsCheck.ContainsKey("efficiencySupported") && Convert.ToBoolean(capsCheck["efficiencySupported"]);
+                                if (effOk) _state.IdleOptimizeEnabled = true;
+                            }
+                            else
+                            {
+                                _state.IdleOptimizeEnabled = false;
+                            }
+                        }
                         SaveState();
                     }
+                    WakeIdleOptimizer(false);
                     if (_state.RemoteAccessTailscaleEnabled.HasValue && _state.RemoteAccessTailscaleEnabled.Value)
                     {
                         RefreshTailscaleStatusAsync(true, false);
@@ -10000,6 +10931,23 @@ namespace LootStreamHost
                 {
                     Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
                     bool doRefresh = payload.ContainsKey("refresh") && payload["refresh"] != null && Convert.ToBoolean(payload["refresh"]);
+                    if (payload.ContainsKey("idleOptimizeEnabled") && payload["idleOptimizeEnabled"] != null && Convert.ToBoolean(payload["idleOptimizeEnabled"]))
+                    {
+                        Dictionary<string, object> capsCheck = DetectTranscodeCapabilities(doRefresh);
+                        bool effOk = capsCheck.ContainsKey("efficiencySupported") && Convert.ToBoolean(capsCheck["efficiencySupported"]);
+                        if (!effOk)
+                        {
+                            Dictionary<string, object> errResp = new Dictionary<string, object>();
+                            errResp["ok"] = false;
+                            errResp["error"] = capsCheck.ContainsKey("efficiencyDisabledReason")
+                                ? (capsCheck["efficiencyDisabledReason"] as string ?? "HEVC/AV1 encoders are not supported on this PC.")
+                                : "HEVC/AV1 encoders are not supported on this PC.";
+                            errResp["transcode"] = GetTranscodePayload(false);
+                            WriteJson(res, 400, errResp);
+                            return;
+                        }
+                    }
+                    bool wakeOpt = false;
                     lock (_syncLock)
                     {
                         object vObj = payload.ContainsKey("preferredVendor") ? payload["preferredVendor"] : (payload.ContainsKey("transcodeVendor") ? payload["transcodeVendor"] : null);
@@ -10016,12 +10964,56 @@ namespace LootStreamHost
                         if (bObj != null) _state.TranscodeBitrate = NormalizeTranscodeBitrate(bObj.ToString());
                         object dObj = payload.ContainsKey("hwDecode") ? payload["hwDecode"] : (payload.ContainsKey("transcodeHwDecode") ? payload["transcodeHwDecode"] : null);
                         if (dObj != null) _state.TranscodeHwDecode = Convert.ToBoolean(dObj);
+                        if (payload.ContainsKey("idleOptimizeEnabled") && payload["idleOptimizeEnabled"] != null)
+                        {
+                            _state.IdleOptimizeEnabled = Convert.ToBoolean(payload["idleOptimizeEnabled"]);
+                            wakeOpt = true;
+                        }
+                        if (payload.ContainsKey("idleOptimizeCodec") && payload["idleOptimizeCodec"] != null)
+                        {
+                            _state.IdleOptimizeCodec = NormalizeIdleOptimizeCodec(payload["idleOptimizeCodec"].ToString());
+                            wakeOpt = true;
+                        }
+                        if (payload.ContainsKey("idleOptimizeAllowCpu") && payload["idleOptimizeAllowCpu"] != null)
+                        {
+                            _state.IdleOptimizeAllowCpu = Convert.ToBoolean(payload["idleOptimizeAllowCpu"]);
+                            wakeOpt = true;
+                        }
                         SaveState();
                     }
+                    if (wakeOpt) WakeIdleOptimizer(false);
+                    RefreshSettingsUi();
                     Dictionary<string, object> tcResp = new Dictionary<string, object>();
                     tcResp["ok"] = true;
                     tcResp["transcode"] = GetTranscodePayload(doRefresh);
                     WriteJson(res, 200, tcResp);
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/host/transcode/optimize")
+                {
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    string optAction = payload.ContainsKey("action") && payload["action"] != null
+                        ? payload["action"].ToString().Trim().ToLowerInvariant()
+                        : "rescan";
+                    if (optAction == "stop")
+                    {
+                        lock (_syncLock)
+                        {
+                            _state.IdleOptimizeEnabled = false;
+                            SaveState();
+                        }
+                        WakeIdleOptimizer(false);
+                    }
+                    else
+                    {
+                        WakeIdleOptimizer(optAction == "rescan");
+                    }
+                    RefreshSettingsUi();
+                    Dictionary<string, object> optResp = new Dictionary<string, object>();
+                    optResp["ok"] = true;
+                    optResp["transcode"] = GetTranscodePayload(false);
+                    WriteJson(res, 200, optResp);
                     return;
                 }
 
@@ -10267,6 +11259,213 @@ namespace LootStreamHost
                     return;
                 }
 
+                if (method == "POST" && path.StartsWith("/api/peers/", StringComparison.Ordinal))
+                {
+                    if (!IsLocalLoopback(req))
+                    {
+                        WriteJson(res, 403, new Dictionary<string, object> { { "error", "Host peer management is restricted to localhost" } });
+                        return;
+                    }
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    if (path == "/api/peers/discover")
+                    {
+                        List<Dictionary<string, object>> foundPeers = DiscoverAllPeerHosts(1800);
+                        WriteJson(res, 200, new Dictionary<string, object>
+                        {
+                            { "ok", true },
+                            { "peers", foundPeers },
+                            { "state", GetUnifiedPeersStatePayload() }
+                        });
+                        return;
+                    }
+                    if (path == "/api/peers/link")
+                    {
+                        string linkUrl = payload.ContainsKey("url") && payload["url"] != null ? payload["url"].ToString().Trim() : "";
+                        string linkQc = payload.ContainsKey("quickCode") && payload["quickCode"] != null ? payload["quickCode"].ToString().Trim() : "";
+                        string linkPin = payload.ContainsKey("pin") && payload["pin"] != null ? payload["pin"].ToString().Trim() : "";
+                        string linkRemote = payload.ContainsKey("remoteUrl") && payload["remoteUrl"] != null ? payload["remoteUrl"].ToString().Trim() : "";
+                        Dictionary<string, object> linkResp;
+                        bool okLink = LinkPeerHost(linkUrl, linkQc, linkPin, linkRemote, out linkResp);
+                        WriteJson(res, okLink ? 200 : 400, linkResp);
+                        return;
+                    }
+                    if (path == "/api/peers/unlink")
+                    {
+                        string peerId = payload.ContainsKey("serverId") && payload["serverId"] != null ? payload["serverId"].ToString().Trim() : "";
+                        Dictionary<string, object> unlinkResp;
+                        bool okUnlink = UnlinkPeerHost(peerId, out unlinkResp);
+                        WriteJson(res, okUnlink ? 200 : 404, unlinkResp);
+                        return;
+                    }
+                    if (path == "/api/peers/sync")
+                    {
+                        string peerId = payload.ContainsKey("serverId") && payload["serverId"] != null ? payload["serverId"].ToString().Trim() : "";
+                        if (!string.IsNullOrEmpty(peerId))
+                        {
+                            Dictionary<string, object> syncResp;
+                            bool okSync = SyncPeerHost(peerId, out syncResp);
+                            WriteJson(res, okSync ? 200 : 400, syncResp);
+                        }
+                        else
+                        {
+                            SyncAllPeerHosts();
+                            WriteJson(res, 200, new Dictionary<string, object>
+                            {
+                                { "ok", true },
+                                { "state", GetUnifiedPeersStatePayload() }
+                            });
+                        }
+                        return;
+                    }
+                    if (path == "/api/peers/config")
+                    {
+                        bool? cfgEnabled = payload.ContainsKey("enabled") && payload["enabled"] != null ? (bool?)Convert.ToBoolean(payload["enabled"]) : null;
+                        bool? cfgDedupe = payload.ContainsKey("dedupeEnabled") && payload["dedupeEnabled"] != null ? (bool?)Convert.ToBoolean(payload["dedupeEnabled"]) : null;
+                        string cfgPeerId = payload.ContainsKey("peerId") && payload["peerId"] != null ? payload["peerId"].ToString().Trim() : "";
+                        bool? cfgPeerEnabled = payload.ContainsKey("peerEnabled") && payload["peerEnabled"] != null ? (bool?)Convert.ToBoolean(payload["peerEnabled"]) : null;
+                        Dictionary<string, object> cfgState = SetUnifiedPeersConfig(cfgEnabled, cfgDedupe, cfgPeerId, cfgPeerEnabled);
+                        WriteJson(res, 200, new Dictionary<string, object> { { "ok", true }, { "state", cfgState } });
+                        return;
+                    }
+                }
+
+                if (method == "POST" && path.StartsWith("/api/arcade/netplay/", StringComparison.Ordinal))
+                {
+                    if (path == "/api/arcade/netplay/create")
+                    {
+                        if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                        {
+                            WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                            return;
+                        }
+                        Dictionary<string, object> npPayload = ParseJsonObject(ReadBody(req));
+                        string itemId = npPayload.ContainsKey("itemId") && npPayload["itemId"] != null ? npPayload["itemId"].ToString() : "";
+                        string title = npPayload.ContainsKey("title") && npPayload["title"] != null ? npPayload["title"].ToString() : "Retro Game";
+                        string sys = npPayload.ContainsKey("system") && npPayload["system"] != null ? npPayload["system"].ToString() : "nes";
+                        string coreId = npPayload.ContainsKey("coreId") && npPayload["coreId"] != null ? npPayload["coreId"].ToString() : "";
+                        string hostName = npPayload.ContainsKey("hostName") && npPayload["hostName"] != null ? npPayload["hostName"].ToString() : "Player 1";
+                        WriteJson(res, 200, CreateNetplayRoom(itemId, title, sys, coreId, hostName));
+                        return;
+                    }
+                    if (path == "/api/arcade/netplay/join")
+                    {
+                        Dictionary<string, object> npPayload = ParseJsonObject(ReadBody(req));
+                        string code = npPayload.ContainsKey("roomCode") && npPayload["roomCode"] != null ? npPayload["roomCode"].ToString() : "";
+                        string guest = npPayload.ContainsKey("guestName") && npPayload["guestName"] != null ? npPayload["guestName"].ToString() : "Player 2";
+                        int joinStatus;
+                        Dictionary<string, object> joinRes = JoinNetplayRoom(code, guest, out joinStatus);
+                        WriteJson(res, joinStatus, joinRes);
+                        return;
+                    }
+                    if (path == "/api/arcade/netplay/frame")
+                    {
+                        string ctype = (req.ContentType ?? "").ToLowerInvariant();
+                        if (ctype.IndexOf("image/", StringComparison.Ordinal) >= 0 || ctype.IndexOf("application/octet-stream", StringComparison.Ordinal) >= 0)
+                        {
+                            string rCode = (req.QueryString["room"] ?? "").Trim();
+                            string rTok = (req.QueryString["roomToken"] ?? req.QueryString["token"] ?? "").Trim();
+                            long sinceSeq = 0;
+                            long.TryParse((req.QueryString["since"] ?? "0").Trim(), out sinceSeq);
+                            byte[] rawFrame = ReadRawBytesLimited(req, 524288);
+                            int fStatus;
+                            Dictionary<string, object> fRes = PushNetplayFrame(rCode, rTok, rawFrame, sinceSeq, out fStatus);
+                            WriteJson(res, fStatus, fRes);
+                            return;
+                        }
+                        Dictionary<string, object> npPayload = ParseJsonObject(ReadBody(req));
+                        string rCode2 = npPayload.ContainsKey("roomCode") && npPayload["roomCode"] != null ? npPayload["roomCode"].ToString() : "";
+                        string rTok2 = npPayload.ContainsKey("token") && npPayload["token"] != null ? npPayload["token"].ToString() : (npPayload.ContainsKey("roomToken") && npPayload["roomToken"] != null ? npPayload["roomToken"].ToString() : "");
+                        string b64 = npPayload.ContainsKey("frameBase64") && npPayload["frameBase64"] != null ? npPayload["frameBase64"].ToString() : "";
+                        long sinceSeq2 = 0;
+                        if (npPayload.ContainsKey("sinceSeq") && npPayload["sinceSeq"] != null) long.TryParse(npPayload["sinceSeq"].ToString(), out sinceSeq2);
+                        byte[] decodedFrame = null;
+                        if (!string.IsNullOrEmpty(b64))
+                        {
+                            int comma = b64.IndexOf(',');
+                            string cleanB64 = comma >= 0 ? b64.Substring(comma + 1) : b64;
+                            try { decodedFrame = Convert.FromBase64String(cleanB64.Trim()); } catch { decodedFrame = null; }
+                        }
+                        int fStatus2;
+                        Dictionary<string, object> fRes2 = PushNetplayFrame(rCode2, rTok2, decodedFrame, sinceSeq2, out fStatus2);
+                        WriteJson(res, fStatus2, fRes2);
+                        return;
+                    }
+                    if (path == "/api/arcade/netplay/input")
+                    {
+                        Dictionary<string, object> npPayload = ParseJsonObject(ReadBody(req));
+                        string rCode = npPayload.ContainsKey("roomCode") && npPayload["roomCode"] != null ? npPayload["roomCode"].ToString() : "";
+                        string rTok = npPayload.ContainsKey("token") && npPayload["token"] != null ? npPayload["token"].ToString() : (npPayload.ContainsKey("roomToken") && npPayload["roomToken"] != null ? npPayload["roomToken"].ToString() : "");
+                        int iStatus;
+                        Dictionary<string, object> iRes = PushNetplayInputs(rCode, rTok, npPayload, out iStatus);
+                        WriteJson(res, iStatus, iRes);
+                        return;
+                    }
+                    if (path == "/api/arcade/netplay/leave")
+                    {
+                        Dictionary<string, object> npPayload = ParseJsonObject(ReadBody(req));
+                        string rCode = npPayload.ContainsKey("roomCode") && npPayload["roomCode"] != null ? npPayload["roomCode"].ToString() : "";
+                        string rTok = npPayload.ContainsKey("token") && npPayload["token"] != null ? npPayload["token"].ToString() : (npPayload.ContainsKey("roomToken") && npPayload["roomToken"] != null ? npPayload["roomToken"].ToString() : "");
+                        int lStatus;
+                        Dictionary<string, object> lRes = LeaveNetplayRoom(rCode, rTok, out lStatus);
+                        WriteJson(res, lStatus, lRes);
+                        return;
+                    }
+                    WriteJson(res, 404, new Dictionary<string, object> { { "ok", false }, { "error", "Unknown netplay route" } });
+                    return;
+                }
+
+                if (method == "POST" && path.StartsWith("/api/dvr/", StringComparison.Ordinal))
+                {
+                    if (!IsLocalLoopback(req) && !IsAuthorized(req))
+                    {
+                        WriteJson(res, 401, new Dictionary<string, object> { { "error", "Unauthorized" } });
+                        return;
+                    }
+                    Dictionary<string, object> payload = ParseJsonObject(ReadBody(req));
+                    if (path == "/api/dvr/iptv/import")
+                    {
+                        string impName = payload.ContainsKey("name") && payload["name"] != null ? payload["name"].ToString() : "";
+                        string impUrl = payload.ContainsKey("m3uUrl") && payload["m3uUrl"] != null ? payload["m3uUrl"].ToString() : "";
+                        string impRaw = payload.ContainsKey("content") && payload["content"] != null ? payload["content"].ToString() : "";
+                        string impFile = payload.ContainsKey("fileName") && payload["fileName"] != null ? payload["fileName"].ToString() : "";
+                        Dictionary<string, object> impRes;
+                        bool okImp = ImportIptvM3uSource(impName, impUrl, impRaw, impFile, "", out impRes);
+                        WriteJson(res, okImp ? 200 : 400, impRes);
+                        return;
+                    }
+                    if (path == "/api/dvr/iptv/source/delete")
+                    {
+                        string sid = payload.ContainsKey("sourceId") && payload["sourceId"] != null ? payload["sourceId"].ToString() : "";
+                        bool removed = DeleteIptvSource(sid);
+                        WriteJson(res, removed ? 200 : 404, new Dictionary<string, object> { { "ok", removed } });
+                        return;
+                    }
+                    if (path == "/api/dvr/iptv/channel/favorite")
+                    {
+                        string cid = payload.ContainsKey("channelId") && payload["channelId"] != null ? payload["channelId"].ToString() : "";
+                        bool toggled = ToggleIptvChannelFavorite(cid);
+                        WriteJson(res, toggled ? 200 : 404, new Dictionary<string, object> { { "ok", toggled } });
+                        return;
+                    }
+                    if (path == "/api/dvr/usb-tuner/detect")
+                    {
+                        WriteJson(res, 200, DetectUsbCoaxTuners());
+                        return;
+                    }
+                    if (path == "/api/dvr/usb-tuner/scan" || path == "/api/dvr/usb-tuner/convert")
+                    {
+                        string hostHdr = (req.Headers["Host"] ?? "").Trim();
+                        string expBase = payload.ContainsKey("baseUrl") && payload["baseUrl"] != null ? payload["baseUrl"].ToString().Trim() : "";
+                        string reqBase = !string.IsNullOrEmpty(expBase) ? expBase : (!string.IsNullOrEmpty(hostHdr) ? (GetActiveScheme() + "://" + hostHdr) : GetLanUrl());
+                        Dictionary<string, object> scanRes;
+                        bool okScan = ScanOrConvertUsbCoaxToM3u(payload, reqBase, out scanRes);
+                        WriteJson(res, okScan ? 200 : 400, scanRes);
+                        return;
+                    }
+                    WriteJson(res, 404, new Dictionary<string, object> { { "error", "Unknown DVR endpoint" } });
+                    return;
+                }
+
                 res.StatusCode = 404;
                 res.Close();
             }
@@ -10284,10 +11483,18 @@ namespace LootStreamHost
 
         private List<Dictionary<string, object>> BuildPublicItems()
         {
+            return BuildPublicItems(true, false);
+        }
+
+        private List<Dictionary<string, object>> BuildPublicItems(bool includePeers, bool dedupeForWeb)
+        {
             List<Dictionary<string, object>> itemsOut = new List<Dictionary<string, object>>();
+            string serverId;
+            string serverName;
             lock (_syncLock)
             {
-                string serverName = _state.ServerName;
+                serverId = _state.ServerId;
+                serverName = _state.ServerName;
                 Dictionary<string, string> seriesPosterMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, string> seriesOverviewMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, string> seriesRatingMap = BuildSeriesRatingMap(_catalog, _state.MetadataById);
@@ -10324,6 +11531,11 @@ namespace LootStreamHost
                         : null;
                     Dictionary<string, object> d = new Dictionary<string, object>();
                     d["id"] = entry.Id;
+                    d["originItemId"] = entry.Id;
+                    d["originServerId"] = serverId;
+                    d["originServerName"] = serverName;
+                    d["isFederatedPeer"] = false;
+                    d["peerRouteType"] = "LOCAL";
                     d["originalTitle"] = entry.Title;
                     d["title"] = (meta != null && !string.IsNullOrEmpty(meta.Title)) ? meta.Title : entry.Title;
                     d["subtitle"] = entry.Subtitle;
@@ -10402,6 +11614,14 @@ namespace LootStreamHost
                     d["fileSizeBytes"] = entry.FileSizeBytes;
                     itemsOut.Add(d);
                 }
+            }
+            if (includePeers)
+            {
+                itemsOut.AddRange(BuildPeerPublicItems());
+            }
+            if (dedupeForWeb)
+            {
+                return DeduplicateItemsForWeb(itemsOut);
             }
             return itemsOut;
         }
@@ -11482,7 +12702,37 @@ namespace LootStreamHost
         {
             string val = (raw ?? "").Trim().ToLowerInvariant();
             if (val == "hevc" || val == "h265" || val == "x265") return "hevc";
+            if (val == "av1" || val == "av01" || val == "svtav1" || val == "libsvtav1") return "av1";
             return "h264";
+        }
+
+        private static string NormalizeIdleOptimizeCodec(string raw)
+        {
+            string val = (raw ?? "").Trim().ToLowerInvariant();
+            if (val == "av1" || val == "av01" || val == "svtav1" || val == "libsvtav1") return "av1";
+            if (val == "hevc" || val == "h265" || val == "x265") return "hevc";
+            return "auto";
+        }
+
+        private static string DetectWindowsCpuModel()
+        {
+            try
+            {
+                using (RegistryKey cpuKey = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
+                {
+                    if (cpuKey != null)
+                    {
+                        object v = cpuKey.GetValue("ProcessorNameString");
+                        if (v != null && !string.IsNullOrEmpty(v.ToString().Trim()))
+                        {
+                            return v.ToString().Trim();
+                        }
+                    }
+                }
+            }
+            catch { }
+            string envCpu = Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER") ?? "";
+            return !string.IsNullOrEmpty(envCpu.Trim()) ? envCpu.Trim() : "Windows CPU";
         }
 
         private static string NormalizeTranscodeBitrate(string raw)
@@ -11579,6 +12829,8 @@ namespace LootStreamHost
             string ffmpegExe = FindWindowsExe("ffmpeg.exe");
             string ffprobeExe = FindWindowsExe("ffprobe.exe");
             List<Dictionary<string, object>> gpuDevices = ScanWindowsGpuDevices();
+            string cpuModel = DetectWindowsCpuModel();
+            int cpuCores = Math.Max(1, Environment.ProcessorCount);
 
             HashSet<string> listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(ffmpegExe))
@@ -11617,7 +12869,7 @@ namespace LootStreamHost
 
             if (!string.IsNullOrEmpty(ffmpegExe))
             {
-                string[] qsvCandidates = new string[] { "h264_qsv", "hevc_qsv" };
+                string[] qsvCandidates = new string[] { "h264_qsv", "hevc_qsv", "av1_qsv" };
                 foreach (string enc in qsvCandidates)
                 {
                     if (listed.Contains(enc) && ProbeWindowsFfmpegEncoder(ffmpegExe, "-f lavfi -i color=c=black:s=256x144:r=24 -frames:v 1 -vf format=nv12 -c:v " + enc))
@@ -11625,7 +12877,7 @@ namespace LootStreamHost
                         intelQsv.Add(enc);
                     }
                 }
-                string[] amfCandidates = new string[] { "h264_amf", "hevc_amf" };
+                string[] amfCandidates = new string[] { "h264_amf", "hevc_amf", "av1_amf" };
                 foreach (string enc in amfCandidates)
                 {
                     if (listed.Contains(enc) && ProbeWindowsFfmpegEncoder(ffmpegExe, "-f lavfi -i color=c=black:s=256x144:r=24 -frames:v 1 -vf format=nv12 -c:v " + enc))
@@ -11633,11 +12885,52 @@ namespace LootStreamHost
                         amdAmf.Add(enc);
                     }
                 }
-                string[] swCandidates = new string[] { "libx264", "libx265" };
-                foreach (string enc in swCandidates)
+                if (listed.Contains("libx264")) swEncs.Add("libx264");
+                string[] effSwCandidates = new string[] { "libx265", "libsvtav1", "librav1e", "libaom-av1" };
+                foreach (string enc in effSwCandidates)
                 {
-                    if (listed.Contains(enc)) swEncs.Add(enc);
+                    if (listed.Contains(enc) && ProbeWindowsFfmpegEncoder(ffmpegExe, "-f lavfi -i color=c=black:s=256x144:r=24 -frames:v 1 -pix_fmt yuv420p -c:v " + enc))
+                    {
+                        swEncs.Add(enc);
+                    }
                 }
+            }
+
+            List<string> hevcHw = new List<string>();
+            List<string> av1Hw = new List<string>();
+            foreach (string enc in intelQsv)
+            {
+                if (enc.StartsWith("hevc_", StringComparison.OrdinalIgnoreCase) && !hevcHw.Contains(enc)) hevcHw.Add(enc);
+                if (enc.StartsWith("av1_", StringComparison.OrdinalIgnoreCase) && !av1Hw.Contains(enc)) av1Hw.Add(enc);
+            }
+            foreach (string enc in amdAmf)
+            {
+                if (enc.StartsWith("hevc_", StringComparison.OrdinalIgnoreCase) && !hevcHw.Contains(enc)) hevcHw.Add(enc);
+                if (enc.StartsWith("av1_", StringComparison.OrdinalIgnoreCase) && !av1Hw.Contains(enc)) av1Hw.Add(enc);
+            }
+
+            List<string> hevcAll = new List<string>(hevcHw);
+            if (swEncs.Contains("libx265") && !hevcAll.Contains("libx265")) hevcAll.Add("libx265");
+
+            List<string> av1All = new List<string>(av1Hw);
+            foreach (string swAv1 in new string[] { "libsvtav1", "librav1e", "libaom-av1" })
+            {
+                if (swEncs.Contains(swAv1) && !av1All.Contains(swAv1)) av1All.Add(swAv1);
+            }
+
+            bool hasFf = !string.IsNullOrEmpty(ffmpegExe);
+            bool hasFp = !string.IsNullOrEmpty(ffprobeExe);
+            bool supportsHevc = hasFf && hasFp && hevcAll.Count > 0;
+            bool supportsAv1 = hasFf && hasFp && av1All.Count > 0;
+            bool efficiencySupported = supportsHevc || supportsAv1;
+            string efficiencyDisabledReason = "";
+            if (!hasFf || !hasFp)
+            {
+                efficiencyDisabledReason = "FFmpeg and FFprobe must both be installed to safely convert H.264 files.";
+            }
+            else if (!efficiencySupported)
+            {
+                efficiencyDisabledReason = "No working HEVC (x265/QSV/AMF) or AV1 (SVT-AV1/QSV/AMF) encoders were detected on this CPU/GPU.";
             }
 
             string backendLabel;
@@ -11647,9 +12940,12 @@ namespace LootStreamHost
             else backendLabel = "Unavailable (install ffmpeg.exe)";
 
             Dictionary<string, object> snap = new Dictionary<string, object>();
-            snap["ffmpegAvailable"] = !string.IsNullOrEmpty(ffmpegExe);
-            snap["ffprobeAvailable"] = !string.IsNullOrEmpty(ffprobeExe);
+            snap["ffmpegAvailable"] = hasFf;
+            snap["ffprobeAvailable"] = hasFp;
             snap["ffmpegPath"] = ffmpegExe ?? "";
+            snap["ffprobePath"] = ffprobeExe ?? "";
+            snap["cpuModel"] = cpuModel;
+            snap["cpuCores"] = cpuCores;
             snap["intelAvailable"] = intelQsv.Count > 0;
             snap["amdAvailable"] = amdAmf.Count > 0;
             snap["intelQsvEncoders"] = intelQsv;
@@ -11659,6 +12955,14 @@ namespace LootStreamHost
             snap["amdVaapiEncoders"] = new List<string>();
             snap["amdEncoders"] = new List<string>(amdAmf);
             snap["softwareEncoders"] = swEncs;
+            snap["hevcEncoders"] = hevcAll;
+            snap["av1Encoders"] = av1All;
+            snap["supportsHevc"] = supportsHevc;
+            snap["supportsAv1"] = supportsAv1;
+            snap["supportsHevcHw"] = hevcHw.Count > 0;
+            snap["supportsAv1Hw"] = av1Hw.Count > 0;
+            snap["efficiencySupported"] = efficiencySupported;
+            snap["efficiencyDisabledReason"] = efficiencyDisabledReason;
             snap["gpuDevices"] = gpuDevices;
             snap["activeBackendLabel"] = backendLabel;
 
@@ -11669,9 +12973,789 @@ namespace LootStreamHost
             return snap;
         }
 
+        private void BeginStream()
+        {
+            lock (_streamActivityLock)
+            {
+                _activeStreams++;
+            }
+            try { _idleOptWake.Set(); } catch { }
+        }
+
+        private void EndStream()
+        {
+            lock (_streamActivityLock)
+            {
+                if (_activeStreams > 0) _activeStreams--;
+                _lastStreamEndedUtcTicks = DateTime.UtcNow.Ticks;
+            }
+        }
+
+        private bool IsStreamBusy(double cooldownSec, out int activeCount, out int cooldownRemainingSec)
+        {
+            long lastTicks;
+            lock (_streamActivityLock)
+            {
+                activeCount = _activeStreams;
+                lastTicks = _lastStreamEndedUtcTicks;
+            }
+            if (activeCount > 0)
+            {
+                cooldownRemainingSec = (int)cooldownSec;
+                return true;
+            }
+            if (lastTicks > 0 && cooldownSec > 0)
+            {
+                double elapsed = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - lastTicks).TotalSeconds;
+                if (elapsed < cooldownSec)
+                {
+                    cooldownRemainingSec = Math.Max(1, (int)Math.Ceiling(cooldownSec - elapsed));
+                    return true;
+                }
+            }
+            cooldownRemainingSec = 0;
+            return false;
+        }
+
+        private void ResolveIdleOptimizeEncoder(
+            Dictionary<string, object> caps,
+            string targetCodec,
+            bool allowCpu,
+            out string resolvedCodec,
+            out string resolvedEncoder,
+            out string resolvedKind)
+        {
+            resolvedCodec = "";
+            resolvedEncoder = "";
+            resolvedKind = "";
+            bool hasFf = caps.ContainsKey("ffmpegAvailable") && Convert.ToBoolean(caps["ffmpegAvailable"]);
+            bool hasFp = caps.ContainsKey("ffprobeAvailable") && Convert.ToBoolean(caps["ffprobeAvailable"]);
+            if (!hasFf || !hasFp) return;
+
+            string tc = NormalizeIdleOptimizeCodec(targetCodec);
+            List<string> intelQsv = caps.ContainsKey("intelQsvEncoders") ? (caps["intelQsvEncoders"] as List<string> ?? new List<string>()) : new List<string>();
+            List<string> amdAmf = caps.ContainsKey("amdAmfEncoders") ? (caps["amdAmfEncoders"] as List<string> ?? new List<string>()) : new List<string>();
+            List<string> swEncs = caps.ContainsKey("softwareEncoders") ? (caps["softwareEncoders"] as List<string> ?? new List<string>()) : new List<string>();
+
+            List<string> av1Hw = new List<string>();
+            List<string> hevcHw = new List<string>();
+            foreach (string e in intelQsv)
+            {
+                if (e.StartsWith("av1_", StringComparison.OrdinalIgnoreCase) && !av1Hw.Contains(e)) av1Hw.Add(e);
+                if (e.StartsWith("hevc_", StringComparison.OrdinalIgnoreCase) && !hevcHw.Contains(e)) hevcHw.Add(e);
+            }
+            foreach (string e in amdAmf)
+            {
+                if (e.StartsWith("av1_", StringComparison.OrdinalIgnoreCase) && !av1Hw.Contains(e)) av1Hw.Add(e);
+                if (e.StartsWith("hevc_", StringComparison.OrdinalIgnoreCase) && !hevcHw.Contains(e)) hevcHw.Add(e);
+            }
+
+            List<string> av1Sw = new List<string>();
+            foreach (string e in new string[] { "libsvtav1", "librav1e", "libaom-av1" })
+            {
+                if (swEncs.Contains(e)) av1Sw.Add(e);
+            }
+            bool hasX265 = swEncs.Contains("libx265");
+
+            if (tc == "av1")
+            {
+                if (av1Hw.Count > 0) { resolvedCodec = "av1"; resolvedEncoder = av1Hw[0]; resolvedKind = "GPU"; return; }
+                if (allowCpu && av1Sw.Count > 0) { resolvedCodec = "av1"; resolvedEncoder = av1Sw[0]; resolvedKind = "CPU"; return; }
+                return;
+            }
+            if (tc == "hevc")
+            {
+                if (hevcHw.Count > 0) { resolvedCodec = "hevc"; resolvedEncoder = hevcHw[0]; resolvedKind = "GPU"; return; }
+                if (allowCpu && hasX265) { resolvedCodec = "hevc"; resolvedEncoder = "libx265"; resolvedKind = "CPU"; return; }
+                return;
+            }
+            if (av1Hw.Count > 0) { resolvedCodec = "av1"; resolvedEncoder = av1Hw[0]; resolvedKind = "GPU"; return; }
+            if (hevcHw.Count > 0) { resolvedCodec = "hevc"; resolvedEncoder = hevcHw[0]; resolvedKind = "GPU"; return; }
+            if (allowCpu)
+            {
+                if (av1Sw.Contains("libsvtav1")) { resolvedCodec = "av1"; resolvedEncoder = "libsvtav1"; resolvedKind = "CPU"; return; }
+                if (hasX265) { resolvedCodec = "hevc"; resolvedEncoder = "libx265"; resolvedKind = "CPU"; return; }
+                if (av1Sw.Count > 0) { resolvedCodec = "av1"; resolvedEncoder = av1Sw[0]; resolvedKind = "CPU"; return; }
+            }
+        }
+
+        private Dictionary<string, object> BuildIdleOptimizeStatus(Dictionary<string, object> caps)
+        {
+            int activeStreams;
+            int cooldownRem;
+            bool busy = IsStreamBusy(25.0, out activeStreams, out cooldownRem);
+
+            bool enabled;
+            string targetCodec;
+            bool allowCpu;
+            int convertedCount;
+            long savedBytes;
+            string stSnapshot, itemId, itemTitle, curFile, resCodecSnap, resEncSnap, lastMsg, lastErr;
+            int pct, procCnt, qCnt;
+            lock (_syncLock)
+            {
+                enabled = _state.IdleOptimizeEnabled.HasValue && _state.IdleOptimizeEnabled.Value;
+                targetCodec = NormalizeIdleOptimizeCodec(_state.IdleOptimizeCodec);
+                allowCpu = !_state.IdleOptimizeAllowCpu.HasValue || _state.IdleOptimizeAllowCpu.Value;
+                convertedCount = _state.IdleOptimizeConvertedCount;
+                savedBytes = _state.IdleOptimizeSavedBytes;
+                stSnapshot = _idleOptState;
+                itemId = _idleOptItemId;
+                itemTitle = _idleOptItemTitle;
+                curFile = _idleOptFile;
+                resCodecSnap = _idleOptResolvedCodec;
+                resEncSnap = _idleOptResolvedEncoder;
+                pct = _idleOptProgressPct;
+                procCnt = _idleOptProcessedCount;
+                qCnt = _idleOptQueuedCount;
+                lastMsg = _idleOptLastMessage;
+                lastErr = _idleOptLastError;
+            }
+
+            string rCodec, rEnc, rKind;
+            ResolveIdleOptimizeEncoder(caps, targetCodec, allowCpu, out rCodec, out rEnc, out rKind);
+            bool supported = caps.ContainsKey("efficiencySupported") && Convert.ToBoolean(caps["efficiencySupported"]);
+            bool usable = !string.IsNullOrEmpty(rEnc);
+
+            string effState;
+            if (!supported) effState = "unsupported";
+            else if (!enabled) effState = "disabled";
+            else if (!usable) effState = "unsupported";
+            else if (stSnapshot == "transcoding" || stSnapshot == "scanning" || stSnapshot == "streaming_paused" || stSnapshot == "cooldown" || stSnapshot == "idle_complete")
+                effState = stSnapshot;
+            else if (activeStreams > 0) effState = "streaming_paused";
+            else if (busy) effState = "cooldown";
+            else effState = !string.IsNullOrEmpty(stSnapshot) ? stSnapshot : "idle";
+
+            string disReason = caps.ContainsKey("efficiencyDisabledReason") ? (caps["efficiencyDisabledReason"] as string ?? "") : "";
+            if (string.IsNullOrEmpty(disReason) && !usable)
+            {
+                disReason = "No matching encoder for selected codec/CPU-fallback setting.";
+            }
+
+            Dictionary<string, object> info = new Dictionary<string, object>();
+            info["enabled"] = enabled && supported;
+            info["configuredEnabled"] = enabled;
+            info["targetCodec"] = targetCodec;
+            info["allowCpu"] = allowCpu;
+            info["supported"] = supported;
+            info["usableForSelection"] = usable;
+            info["disabledReason"] = disReason;
+            info["supportsHevc"] = caps.ContainsKey("supportsHevc") && Convert.ToBoolean(caps["supportsHevc"]);
+            info["supportsAv1"] = caps.ContainsKey("supportsAv1") && Convert.ToBoolean(caps["supportsAv1"]);
+            info["resolvedCodec"] = !string.IsNullOrEmpty(rCodec) ? rCodec : resCodecSnap;
+            info["resolvedEncoder"] = !string.IsNullOrEmpty(rEnc) ? rEnc : resEncSnap;
+            info["resolvedKind"] = rKind;
+            info["state"] = effState;
+            info["activeStreams"] = activeStreams;
+            info["cooldownRemainingSec"] = (busy && activeStreams == 0) ? cooldownRem : 0;
+            info["currentItemId"] = itemId;
+            info["currentItemTitle"] = itemTitle;
+            info["currentFile"] = curFile;
+            info["progressPct"] = pct;
+            info["processedCount"] = procCnt;
+            info["h264QueuedCount"] = qCnt;
+            info["convertedCount"] = convertedCount;
+            info["savedBytes"] = savedBytes;
+            info["lastMessage"] = lastMsg;
+            info["lastError"] = lastErr;
+            return info;
+        }
+
+        private void StartIdleOptimizer()
+        {
+            if (_idleOptThread != null && _idleOptThread.IsAlive) return;
+            _idleOptStop = false;
+            _idleOptThread = new Thread((ThreadStart)delegate { RunIdleOptimizerLoop(); });
+            _idleOptThread.IsBackground = true;
+            _idleOptThread.Start();
+        }
+
+        private void StopIdleOptimizer()
+        {
+            _idleOptStop = true;
+            try { _idleOptWake.Set(); } catch { }
+        }
+
+        private void WakeIdleOptimizer(bool clearSkip)
+        {
+            if (clearSkip)
+            {
+                lock (_syncLock) { _idleOptSkip.Clear(); }
+            }
+            try { _idleOptWake.Set(); } catch { }
+        }
+
+        private bool ProbeWindowsMediaStreams(
+            string ffprobeExe,
+            string filePath,
+            out string videoCodec,
+            out double durationSec,
+            out List<string> audioCodecs,
+            out List<string> subCodecs)
+        {
+            videoCodec = "";
+            durationSec = 0.0;
+            audioCodecs = new List<string>();
+            subCodecs = new List<string>();
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = ffprobeExe;
+                psi.Arguments = "-v error -show_entries format=duration:stream=index,codec_type,codec_name -of json " + QuoteCmdArg(filePath);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    string outJson = p.StandardOutput.ReadToEnd();
+                    if (!p.WaitForExit(8000))
+                    {
+                        try { p.Kill(); } catch { }
+                        return false;
+                    }
+                    if (string.IsNullOrEmpty(outJson)) return false;
+                    Dictionary<string, object> parsed = ParseJsonObject(outJson);
+                    if (parsed.ContainsKey("format") && parsed["format"] is Dictionary<string, object>)
+                    {
+                        Dictionary<string, object> fmtDict = (Dictionary<string, object>)parsed["format"];
+                        if (fmtDict.ContainsKey("duration") && fmtDict["duration"] != null)
+                        {
+                            double dVal;
+                            if (double.TryParse(fmtDict["duration"].ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dVal))
+                            {
+                                durationSec = dVal;
+                            }
+                        }
+                    }
+                    if (parsed.ContainsKey("streams") && parsed["streams"] is System.Collections.ArrayList)
+                    {
+                        System.Collections.ArrayList list = (System.Collections.ArrayList)parsed["streams"];
+                        foreach (object itemObj in list)
+                        {
+                            Dictionary<string, object> st = itemObj as Dictionary<string, object>;
+                            if (st == null) continue;
+                            string sType = st.ContainsKey("codec_type") && st["codec_type"] != null ? st["codec_type"].ToString().ToLowerInvariant() : "";
+                            string cName = st.ContainsKey("codec_name") && st["codec_name"] != null ? st["codec_name"].ToString().ToLowerInvariant() : "";
+                            if (sType == "video" && string.IsNullOrEmpty(videoCodec)) videoCodec = cName;
+                            else if (sType == "audio") audioCodecs.Add(cName);
+                            else if (sType == "subtitle") subCodecs.Add(cName);
+                        }
+                    }
+                    return !string.IsNullOrEmpty(videoCodec);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void MigrateItemReferences(string oldId, string newId)
+        {
+            if (string.IsNullOrEmpty(oldId) || string.IsNullOrEmpty(newId) || oldId == newId) return;
+            lock (_syncLock)
+            {
+                if (_state.Progress != null && _state.Progress.ContainsKey(oldId) && !_state.Progress.ContainsKey(newId))
+                {
+                    _state.Progress[newId] = _state.Progress[oldId];
+                    _state.Progress.Remove(oldId);
+                }
+                if (_state.MetadataById != null && _state.MetadataById.ContainsKey(oldId) && !_state.MetadataById.ContainsKey(newId))
+                {
+                    _state.MetadataById[newId] = _state.MetadataById[oldId];
+                    _state.MetadataById.Remove(oldId);
+                }
+            }
+        }
+
+        private void RunIdleOptimizerLoop()
+        {
+            while (!_idleOptStop)
+            {
+                try
+                {
+                    Dictionary<string, object> caps = DetectTranscodeCapabilities(false);
+                    bool enabled;
+                    string targetCodec;
+                    bool allowCpu;
+                    lock (_syncLock)
+                    {
+                        enabled = _state.IdleOptimizeEnabled.HasValue && _state.IdleOptimizeEnabled.Value;
+                        targetCodec = NormalizeIdleOptimizeCodec(_state.IdleOptimizeCodec);
+                        allowCpu = !_state.IdleOptimizeAllowCpu.HasValue || _state.IdleOptimizeAllowCpu.Value;
+                    }
+
+                    bool effSupported = caps.ContainsKey("efficiencySupported") && Convert.ToBoolean(caps["efficiencySupported"]);
+                    if (!enabled || !effSupported)
+                    {
+                        string disReason = caps.ContainsKey("efficiencyDisabledReason") ? (caps["efficiencyDisabledReason"] as string ?? "") : "";
+                        lock (_syncLock)
+                        {
+                            _idleOptState = !effSupported ? "unsupported" : "disabled";
+                            _idleOptItemId = "";
+                            _idleOptItemTitle = "";
+                            _idleOptFile = "";
+                            _idleOptProgressPct = 0;
+                            _idleOptLastMessage = !effSupported ? disReason : "Idle optimization is turned off.";
+                        }
+                        _idleOptWake.WaitOne(15000);
+                        continue;
+                    }
+
+                    string rCodec, rEnc, rKind;
+                    ResolveIdleOptimizeEncoder(caps, targetCodec, allowCpu, out rCodec, out rEnc, out rKind);
+                    if (string.IsNullOrEmpty(rEnc))
+                    {
+                        lock (_syncLock)
+                        {
+                            _idleOptState = "unsupported";
+                            _idleOptProgressPct = 0;
+                            _idleOptLastMessage = "No supported encoder available for selected codec/CPU settings.";
+                        }
+                        _idleOptWake.WaitOne(15000);
+                        continue;
+                    }
+
+                    int activeStreams, cooldownRem;
+                    if (IsStreamBusy(25.0, out activeStreams, out cooldownRem))
+                    {
+                        lock (_syncLock)
+                        {
+                            _idleOptState = activeStreams > 0 ? "streaming_paused" : "cooldown";
+                            _idleOptItemId = "";
+                            _idleOptItemTitle = "";
+                            _idleOptFile = "";
+                            _idleOptProgressPct = 0;
+                            _idleOptLastMessage = activeStreams > 0
+                                ? string.Format("Paused while {0} stream(s) are active.", activeStreams)
+                                : string.Format("Waiting {0}s cooldown after stream ended...", cooldownRem);
+                        }
+                        int waitMs = Math.Min(5000, Math.Max(1500, cooldownRem * 1000));
+                        _idleOptWake.WaitOne(waitMs);
+                        continue;
+                    }
+
+                    string ffprobeExe = caps.ContainsKey("ffprobePath") ? (caps["ffprobePath"] as string ?? "") : "";
+                    string ffmpegExe = caps.ContainsKey("ffmpegPath") ? (caps["ffmpegPath"] as string ?? "") : "";
+                    if (string.IsNullOrEmpty(ffprobeExe) || string.IsNullOrEmpty(ffmpegExe))
+                    {
+                        _idleOptWake.WaitOne(15000);
+                        continue;
+                    }
+
+                    List<MediaEntry> catalogSnap;
+                    Dictionary<string, string> skipSnap;
+                    lock (_syncLock)
+                    {
+                        _idleOptState = "scanning";
+                        _idleOptResolvedCodec = rCodec;
+                        _idleOptResolvedEncoder = rEnc;
+                        _idleOptProgressPct = 0;
+                        _idleOptLastMessage = "Scanning library for H.264 videos...";
+                        catalogSnap = new List<MediaEntry>(_catalog);
+                        skipSnap = new Dictionary<string, string>(_idleOptSkip);
+                    }
+
+                    MediaEntry chosen = null;
+                    string chosenSig = "";
+                    long chosenOrigSize = 0L;
+                    double chosenDurSec = 0.0;
+                    List<string> chosenAudio = null;
+                    List<string> chosenSubs = null;
+                    int h264Queued = 0;
+                    int checkedCnt = 0;
+
+                    foreach (MediaEntry entry in catalogSnap)
+                    {
+                        if (_idleOptStop) break;
+                        bool stillOn;
+                        lock (_syncLock) { stillOn = _state.IdleOptimizeEnabled.HasValue && _state.IdleOptimizeEnabled.Value; }
+                        if (!stillOn) break;
+                        int aDummy, cDummy;
+                        if (IsStreamBusy(25.0, out aDummy, out cDummy)) break;
+
+                        if (string.Equals(entry.MediaType, "AUDIO", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(entry.MediaType, "GAME", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        if (string.IsNullOrEmpty(entry.FilePath) || !File.Exists(entry.FilePath)) continue;
+                        string ext = Path.GetExtension(entry.FilePath);
+                        if (!VideoExtensions.Contains(ext)) continue;
+
+                        FileInfo fi;
+                        try { fi = new FileInfo(entry.FilePath); }
+                        catch { continue; }
+                        string sig = string.Format("{0}:{1}:{2}:{3}", entry.FilePath, fi.LastWriteTimeUtc.Ticks, fi.Length, rCodec);
+                        if (skipSnap.ContainsKey(sig)) continue;
+
+                        checkedCnt++;
+                        string vCodec;
+                        double durS;
+                        List<string> aCodecs;
+                        List<string> sCodecs;
+                        if (!ProbeWindowsMediaStreams(ffprobeExe, entry.FilePath, out vCodec, out durS, out aCodecs, out sCodecs))
+                        {
+                            continue;
+                        }
+                        string vLow = (vCodec ?? "").ToLowerInvariant();
+                        if (vLow == "h264" || vLow == "avc" || vLow == "avc1")
+                        {
+                            h264Queued++;
+                            if (chosen == null)
+                            {
+                                chosen = entry;
+                                chosenSig = sig;
+                                chosenOrigSize = fi.Length;
+                                chosenDurSec = durS;
+                                chosenAudio = aCodecs;
+                                chosenSubs = sCodecs;
+                            }
+                        }
+                    }
+
+                    int aChk, cChk;
+                    bool enNow;
+                    lock (_syncLock) { enNow = _state.IdleOptimizeEnabled.HasValue && _state.IdleOptimizeEnabled.Value; }
+                    if (_idleOptStop || !enNow || IsStreamBusy(25.0, out aChk, out cChk)) continue;
+
+                    if (chosen == null)
+                    {
+                        lock (_syncLock)
+                        {
+                            _idleOptState = "idle_complete";
+                            _idleOptItemId = "";
+                            _idleOptItemTitle = "";
+                            _idleOptFile = "";
+                            _idleOptProgressPct = 0;
+                            _idleOptProcessedCount = checkedCnt;
+                            _idleOptQueuedCount = 0;
+                            _idleOptLastMessage = "All eligible videos are already optimized (HEVC/AV1) or skipped.";
+                        }
+                        _idleOptWake.WaitOne(30000);
+                        continue;
+                    }
+
+                    string srcPath = chosen.FilePath;
+                    string srcDir = Path.GetDirectoryName(srcPath) ?? "";
+                    string srcStem = Path.GetFileNameWithoutExtension(srcPath);
+                    string srcName = Path.GetFileName(srcPath);
+                    string origExt = (Path.GetExtension(srcPath) ?? "").ToLowerInvariant();
+
+                    bool mp4AudioOk = true;
+                    if (chosenAudio != null)
+                    {
+                        foreach (string ac in chosenAudio)
+                        {
+                            if (ac != "aac" && ac != "mp3" && ac != "ac3" && ac != "eac3" && ac != "flac" && ac != "opus" && ac != "alac" && ac != "mp2" && !string.IsNullOrEmpty(ac))
+                            {
+                                mp4AudioOk = false;
+                                break;
+                            }
+                        }
+                    }
+                    bool mp4SubsOk = true;
+                    if (chosenSubs != null)
+                    {
+                        foreach (string sc in chosenSubs)
+                        {
+                            if (sc != "mov_text" && sc != "tx3g" && !string.IsNullOrEmpty(sc))
+                            {
+                                mp4SubsOk = false;
+                                break;
+                            }
+                        }
+                    }
+                    bool hasSubs = chosenSubs != null && chosenSubs.Count > 0;
+                    string outExt = ((origExt == ".mp4" || origExt == ".m4v" || origExt == ".mov") && mp4AudioOk && (!hasSubs || mp4SubsOk))
+                        ? ".mp4"
+                        : ".mkv";
+                    string tmpPath = Path.Combine(srcDir, "." + srcStem + ".lootstream_opt.tmp" + outExt);
+                    string finalPath = (outExt == origExt) ? srcPath : Path.Combine(srcDir, srcStem + outExt);
+
+                    string encArgs;
+                    if (rEnc.EndsWith("_qsv", StringComparison.OrdinalIgnoreCase))
+                    {
+                        encArgs = string.Format("-vf format=nv12 -c:v {0} -preset medium -global_quality {1}", rEnc, rCodec == "av1" ? "27" : "23");
+                    }
+                    else if (rEnc.EndsWith("_amf", StringComparison.OrdinalIgnoreCase))
+                    {
+                        encArgs = string.Format("-vf format=nv12 -c:v {0} -quality balanced -rc cqp -qp_i {1} -qp_p {2}", rEnc, rCodec == "av1" ? "26" : "22", rCodec == "av1" ? "28" : "24");
+                    }
+                    else if (rEnc == "libsvtav1")
+                    {
+                        encArgs = "-pix_fmt yuv420p -c:v libsvtav1 -preset 6 -crf 30";
+                    }
+                    else if (rEnc == "librav1e")
+                    {
+                        encArgs = "-pix_fmt yuv420p -c:v librav1e -speed 6 -qp 100";
+                    }
+                    else if (rEnc == "libaom-av1")
+                    {
+                        encArgs = "-pix_fmt yuv420p -c:v libaom-av1 -cpu-used 6 -crf 32 -b:v 0";
+                    }
+                    else
+                    {
+                        encArgs = "-pix_fmt yuv420p -c:v libx265 -preset medium -crf 22";
+                    }
+
+                    string mapMuxArgs;
+                    if (outExt == ".mp4")
+                    {
+                        string tagArg = rCodec == "hevc" ? "-tag:v hvc1 " : "";
+                        string subArg = (hasSubs && mp4SubsOk) ? "-map 0:s? -c:s copy " : "-sn ";
+                        mapMuxArgs = string.Format("-map 0:v:0 -map 0:a? -c:a copy {0}{1}-movflags +faststart", subArg, tagArg);
+                    }
+                    else
+                    {
+                        mapMuxArgs = "-map 0:v:0 -map 0:a? -map 0:s? -c:a copy -c:s copy";
+                    }
+
+                    string fullArgs = string.Format(
+                        "-hide_banner -loglevel error -y -progress pipe:1 -nostats -i {0} {1} {2} {3}",
+                        QuoteCmdArg(srcPath),
+                        encArgs,
+                        mapMuxArgs,
+                        QuoteCmdArg(tmpPath)
+                    );
+
+                    lock (_syncLock)
+                    {
+                        _idleOptState = "transcoding";
+                        _idleOptItemId = chosen.Id;
+                        _idleOptItemTitle = chosen.Title;
+                        _idleOptFile = srcName;
+                        _idleOptResolvedCodec = rCodec;
+                        _idleOptResolvedEncoder = rEnc;
+                        _idleOptProgressPct = 0;
+                        _idleOptProcessedCount = checkedCnt;
+                        _idleOptQueuedCount = h264Queued;
+                        _idleOptLastMessage = string.Format("Converting {0} ({1})...", chosen.Title, rEnc);
+                        _idleOptLastError = "";
+                    }
+                    AppendLog(string.Format("Idle optimizer started: {0} -> {1} ({2})", srcName, rCodec.ToUpperInvariant(), rEnc));
+
+                    Process proc = null;
+                    string abortedReason = "";
+                    StringBuilder errBuf = new StringBuilder();
+                    try
+                    {
+                        if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                        ProcessStartInfo psi = new ProcessStartInfo();
+                        psi.FileName = ffmpegExe;
+                        psi.Arguments = fullArgs;
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        psi.RedirectStandardOutput = true;
+                        psi.RedirectStandardError = true;
+                        proc = Process.Start(psi);
+                        if (proc == null) throw new InvalidOperationException("Failed to launch ffmpeg.exe");
+
+                        proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs ev)
+                        {
+                            if (!string.IsNullOrEmpty(ev.Data) && errBuf.Length < 1024)
+                            {
+                                lock (errBuf) { errBuf.AppendLine(ev.Data); }
+                            }
+                        };
+                        proc.BeginErrorReadLine();
+
+                        double totalDurSec = chosenDurSec;
+                        Thread progReader = new Thread((ThreadStart)delegate
+                        {
+                            try
+                            {
+                                string ln;
+                                while ((ln = proc.StandardOutput.ReadLine()) != null)
+                                {
+                                    string tln = ln.Trim();
+                                    if (totalDurSec > 0.0 && (tln.StartsWith("out_time_us=", StringComparison.Ordinal) || tln.StartsWith("out_time_ms=", StringComparison.Ordinal)))
+                                    {
+                                        int eq = tln.IndexOf('=');
+                                        if (eq > 0)
+                                        {
+                                            double us;
+                                            if (double.TryParse(tln.Substring(eq + 1).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out us))
+                                            {
+                                                int pPct = Math.Max(0, Math.Min(99, (int)((us / 1000000.0) / totalDurSec * 100.0)));
+                                                lock (_syncLock) { _idleOptProgressPct = pPct; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+                        });
+                        progReader.IsBackground = true;
+                        progReader.Start();
+
+                        while (!proc.HasExited)
+                        {
+                            if (_idleOptStop) { abortedReason = "Host shutting down."; break; }
+                            bool loopEnabled;
+                            lock (_syncLock) { loopEnabled = _state.IdleOptimizeEnabled.HasValue && _state.IdleOptimizeEnabled.Value; }
+                            if (!loopEnabled) { abortedReason = "Idle optimizer was disabled."; break; }
+                            int liveAct, dummyCd;
+                            if (IsStreamBusy(0.0, out liveAct, out dummyCd) && liveAct > 0)
+                            {
+                                abortedReason = "Paused because a client stream started.";
+                                break;
+                            }
+                            Thread.Sleep(250);
+                        }
+
+                        if (!string.IsNullOrEmpty(abortedReason))
+                        {
+                            try { if (!proc.HasExited) proc.Kill(); } catch { }
+                            try { proc.WaitForExit(2000); } catch { }
+                            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                            lock (_syncLock)
+                            {
+                                _idleOptState = abortedReason.Contains("stream") ? "streaming_paused" : "disabled";
+                                _idleOptProgressPct = 0;
+                                _idleOptLastMessage = abortedReason;
+                            }
+                            AppendLog(string.Format("Idle optimizer aborted ({0}): {1}", srcName, abortedReason));
+                            continue;
+                        }
+
+                        proc.WaitForExit(5000);
+                        int rc = proc.ExitCode;
+                        if (rc != 0 || !File.Exists(tmpPath))
+                        {
+                            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                            string errTxt = errBuf.ToString().Trim();
+                            if (errTxt.Length > 240) errTxt = errTxt.Substring(0, 240);
+                            lock (_syncLock)
+                            {
+                                _idleOptSkip[chosenSig] = "encode_failed";
+                                _idleOptState = "idle";
+                                _idleOptProgressPct = 0;
+                                _idleOptLastError = !string.IsNullOrEmpty(errTxt) ? errTxt : ("FFmpeg exited with code " + rc);
+                                _idleOptLastMessage = "Skipped " + srcName + " after encoder error.";
+                            }
+                            AppendLog(string.Format("Idle optimizer failed on {0}: rc={1}", srcName, rc));
+                            continue;
+                        }
+
+                        FileInfo outFi = new FileInfo(tmpPath);
+                        long newSize = outFi.Length;
+                        string outVCodec;
+                        double outDur;
+                        List<string> outA, outS;
+                        bool verified = ProbeWindowsMediaStreams(ffprobeExe, tmpPath, out outVCodec, out outDur, out outA, out outS);
+                        string vcOutLow = (outVCodec ?? "").ToLowerInvariant();
+                        bool expectedOk = (rCodec == "av1") ? (vcOutLow == "av1" || vcOutLow == "av01") : (vcOutLow == "hevc" || vcOutLow == "h265");
+                        bool durOk = true;
+                        if (chosenDurSec > 2.0 && outDur > 0.0)
+                        {
+                            durOk = Math.Abs(outDur - chosenDurSec) <= Math.Max(5.0, chosenDurSec * 0.06);
+                        }
+                        if (!verified || !expectedOk || !durOk || newSize < 4096)
+                        {
+                            try { File.Delete(tmpPath); } catch { }
+                            lock (_syncLock)
+                            {
+                                _idleOptSkip[chosenSig] = "verify_failed";
+                                _idleOptState = "idle";
+                                _idleOptProgressPct = 0;
+                                _idleOptLastError = "Output failed ffprobe verification; kept original H.264 file.";
+                                _idleOptLastMessage = "Kept original " + srcName + " (verification failed).";
+                            }
+                            continue;
+                        }
+                        if (newSize >= chosenOrigSize)
+                        {
+                            try { File.Delete(tmpPath); } catch { }
+                            lock (_syncLock)
+                            {
+                                _idleOptSkip[chosenSig] = "not_smaller";
+                                _idleOptState = "idle";
+                                _idleOptProgressPct = 0;
+                                _idleOptLastMessage = "Skipped " + srcName + ": original H.264 was already smaller.";
+                            }
+                            continue;
+                        }
+
+                        int swapAct, swapCd;
+                        if (IsStreamBusy(0.0, out swapAct, out swapCd) && swapAct > 0)
+                        {
+                            try { File.Delete(tmpPath); } catch { }
+                            lock (_syncLock)
+                            {
+                                _idleOptState = "streaming_paused";
+                                _idleOptProgressPct = 0;
+                                _idleOptLastMessage = "Paused before replacing file because a stream started.";
+                            }
+                            continue;
+                        }
+
+                        if (string.Equals(finalPath, srcPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            File.Replace(tmpPath, finalPath, null);
+                        }
+                        else
+                        {
+                            string newId = ComputeShortHash(finalPath);
+                            MigrateItemReferences(chosen.Id, newId);
+                            if (File.Exists(finalPath)) File.Delete(finalPath);
+                            File.Move(tmpPath, finalPath);
+                            try { File.Delete(srcPath); } catch { }
+                        }
+
+                        long savedDelta = Math.Max(0L, chosenOrigSize - newSize);
+                        lock (_syncLock)
+                        {
+                            _state.IdleOptimizeConvertedCount += 1;
+                            _state.IdleOptimizeSavedBytes += savedDelta;
+                            _idleOptProgressPct = 100;
+                            _idleOptLastError = "";
+                            _idleOptLastMessage = string.Format("Optimized {0} -> {1} (saved {2:F1} MB)", srcName, rCodec.ToUpperInvariant(), savedDelta / (1024.0 * 1024.0));
+                            SaveState();
+                        }
+                        AppendLog(string.Format("Idle optimizer converted {0} -> {1} ({2}), saved {3:F1} MB", srcName, rCodec.ToUpperInvariant(), rEnc, savedDelta / (1024.0 * 1024.0)));
+                        RescanLibrary();
+                        RefreshSettingsUi();
+                    }
+                    catch (Exception ex)
+                    {
+                        try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+                        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                        lock (_syncLock)
+                        {
+                            if (!string.IsNullOrEmpty(chosenSig)) _idleOptSkip[chosenSig] = "exception";
+                            _idleOptState = "idle";
+                            _idleOptProgressPct = 0;
+                            string msg = ex.Message ?? "Error";
+                            if (msg.Length > 240) msg = msg.Substring(0, 240);
+                            _idleOptLastError = msg;
+                            _idleOptLastMessage = "Optimizer error on " + srcName;
+                        }
+                        Thread.Sleep(3000);
+                    }
+                    finally
+                    {
+                        if (proc != null)
+                        {
+                            try { proc.Dispose(); } catch { }
+                        }
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(5000);
+                }
+            }
+        }
+
         private Dictionary<string, object> GetTranscodePayload(bool refresh)
         {
             Dictionary<string, object> caps = DetectTranscodeCapabilities(refresh);
+            Dictionary<string, object> idleInfo = BuildIdleOptimizeStatus(caps);
             lock (_syncLock)
             {
                 caps["preferredVendor"] = !string.IsNullOrEmpty(_state.TranscodeVendor) ? NormalizeTranscodeVendor(_state.TranscodeVendor) : "auto";
@@ -11679,6 +13763,7 @@ namespace LootStreamHost
                 caps["defaultMaxHeight"] = _state.TranscodeMaxHeight.HasValue ? _state.TranscodeMaxHeight.Value : 1080;
                 caps["defaultBitrate"] = !string.IsNullOrEmpty(_state.TranscodeBitrate) ? NormalizeTranscodeBitrate(_state.TranscodeBitrate) : "8M";
                 caps["hwDecode"] = (!_state.TranscodeHwDecode.HasValue || _state.TranscodeHwDecode.Value);
+                caps["idleOptimize"] = idleInfo;
             }
             return caps;
         }
@@ -11738,9 +13823,23 @@ namespace LootStreamHost
             List<string> amdAmf = caps["amdAmfEncoders"] as List<string> ?? new List<string>();
             List<string> swEncs = caps["softwareEncoders"] as List<string> ?? new List<string>();
 
-            string qsvEnc = (reqCodec == "hevc" && intelQsv.Contains("hevc_qsv")) ? "hevc_qsv" : (intelQsv.Contains("h264_qsv") ? "h264_qsv" : (intelQsv.Count > 0 ? intelQsv[0] : ""));
-            string amfEnc = (reqCodec == "hevc" && amdAmf.Contains("hevc_amf")) ? "hevc_amf" : (amdAmf.Contains("h264_amf") ? "h264_amf" : (amdAmf.Count > 0 ? amdAmf[0] : ""));
-            string swEnc = (reqCodec == "hevc" && swEncs.Contains("libx265")) ? "libx265" : "libx264";
+            string qsvEnc = (reqCodec == "av1" && intelQsv.Contains("av1_qsv"))
+                ? "av1_qsv"
+                : ((reqCodec == "hevc" && intelQsv.Contains("hevc_qsv")) ? "hevc_qsv" : (intelQsv.Contains("h264_qsv") ? "h264_qsv" : (intelQsv.Count > 0 ? intelQsv[0] : "")));
+            string amfEnc = (reqCodec == "av1" && amdAmf.Contains("av1_amf"))
+                ? "av1_amf"
+                : ((reqCodec == "hevc" && amdAmf.Contains("hevc_amf")) ? "hevc_amf" : (amdAmf.Contains("h264_amf") ? "h264_amf" : (amdAmf.Count > 0 ? amdAmf[0] : "")));
+            string swEnc = "libx264";
+            if (reqCodec == "av1")
+            {
+                if (swEncs.Contains("libsvtav1")) swEnc = "libsvtav1";
+                else if (swEncs.Contains("librav1e")) swEnc = "librav1e";
+                else if (swEncs.Contains("libaom-av1")) swEnc = "libaom-av1";
+            }
+            else if (reqCodec == "hevc" && swEncs.Contains("libx265"))
+            {
+                swEnc = "libx265";
+            }
 
             List<string> order = new List<string>();
             if (reqMode == "intel" || reqMode == "qsv")
@@ -11802,9 +13901,10 @@ namespace LootStreamHost
                 }
                 else if (backend == "sw")
                 {
+                    string swPreset = swEnc == "libsvtav1" ? "-preset 8" : (swEnc == "libaom-av1" ? "-cpu-used 6" : (swEnc == "librav1e" ? "-speed 8" : "-preset veryfast"));
                     string cmd = string.Format(
-                        "{0}-i {1} -vf \"{2},format=yuv420p\" -c:v {3} -preset veryfast -b:v {4} -maxrate {4} -bufsize {4} -g 48 {5}{6}",
-                        seekArg, QuoteCmdArg(entry.FilePath), scaleExpr, swEnc, reqBitrate, audioArgs, muxArgs
+                        "{0}-i {1} -vf \"{2},format=yuv420p\" -c:v {3} {4} -b:v {5} -maxrate {5} -bufsize {5} -g 48 {6}{7}",
+                        seekArg, QuoteCmdArg(entry.FilePath), scaleExpr, swEnc, swPreset, reqBitrate, audioArgs, muxArgs
                     );
                     candidates.Add(new KeyValuePair<string, string>("Software (" + swEnc + ")", cmd));
                 }
@@ -11824,63 +13924,71 @@ namespace LootStreamHost
                 return true;
             }
 
-            foreach (KeyValuePair<string, string> cand in candidates)
+            BeginStream();
+            try
             {
-                Process proc = null;
-                try
+                foreach (KeyValuePair<string, string> cand in candidates)
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = ffmpegExe;
-                    psi.Arguments = "-hide_banner -loglevel error -y " + cand.Value;
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    psi.RedirectStandardOutput = true;
-                    psi.RedirectStandardError = true;
-                    proc = Process.Start(psi);
-                    if (proc == null) continue;
-
-                    byte[] firstBuf = new byte[65536];
-                    int firstRead = proc.StandardOutput.BaseStream.Read(firstBuf, 0, firstBuf.Length);
-                    if (firstRead <= 0)
+                    Process proc = null;
+                    try
                     {
-                        try { if (!proc.HasExited) proc.WaitForExit(1500); } catch { }
-                        continue;
-                    }
+                        ProcessStartInfo psi = new ProcessStartInfo();
+                        psi.FileName = ffmpegExe;
+                        psi.Arguments = "-hide_banner -loglevel error -y " + cand.Value;
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        psi.RedirectStandardOutput = true;
+                        psi.RedirectStandardError = true;
+                        proc = Process.Start(psi);
+                        if (proc == null) continue;
 
-                    AppendLog("Hardware/FFmpeg transcode started: " + entry.Title + " via " + cand.Key);
-                    res.StatusCode = 200;
-                    res.ContentType = outMime;
-                    res.AddHeader("Access-Control-Allow-Origin", "*");
-                    res.AddHeader("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend");
-                    res.AddHeader("X-LootStream-Transcoded", "1");
-                    res.AddHeader("X-LootStream-Transcode-Backend", cand.Key);
-                    res.AddHeader("Cache-Control", "no-store");
-                    res.SendChunked = true;
-                    res.OutputStream.Write(firstBuf, 0, firstRead);
+                        byte[] firstBuf = new byte[65536];
+                        int firstRead = proc.StandardOutput.BaseStream.Read(firstBuf, 0, firstBuf.Length);
+                        if (firstRead <= 0)
+                        {
+                            try { if (!proc.HasExited) proc.WaitForExit(1500); } catch { }
+                            continue;
+                        }
 
-                    byte[] buf = new byte[65536];
-                    int readCount;
-                    while ((readCount = proc.StandardOutput.BaseStream.Read(buf, 0, buf.Length)) > 0)
-                    {
-                        res.OutputStream.Write(buf, 0, readCount);
+                        AppendLog("Hardware/FFmpeg transcode started: " + entry.Title + " via " + cand.Key);
+                        res.StatusCode = 200;
+                        res.ContentType = outMime;
+                        res.AddHeader("Access-Control-Allow-Origin", "*");
+                        res.AddHeader("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend");
+                        res.AddHeader("X-LootStream-Transcoded", "1");
+                        res.AddHeader("X-LootStream-Transcode-Backend", cand.Key);
+                        res.AddHeader("Cache-Control", "no-store");
+                        res.SendChunked = true;
+                        res.OutputStream.Write(firstBuf, 0, firstRead);
+
+                        byte[] buf = new byte[65536];
+                        int readCount;
+                        while ((readCount = proc.StandardOutput.BaseStream.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            res.OutputStream.Write(buf, 0, readCount);
+                        }
+                        res.OutputStream.Flush();
+                        res.Close();
+                        return true;
                     }
-                    res.OutputStream.Flush();
-                    res.Close();
-                    return true;
-                }
-                catch
-                {
-                    try { res.Close(); } catch { }
-                    return true;
-                }
-                finally
-                {
-                    if (proc != null)
+                    catch
                     {
-                        try { if (!proc.HasExited) proc.Kill(); } catch { }
-                        try { proc.Dispose(); } catch { }
+                        try { res.Close(); } catch { }
+                        return true;
+                    }
+                    finally
+                    {
+                        if (proc != null)
+                        {
+                            try { if (!proc.HasExited) proc.Kill(); } catch { }
+                            try { proc.Dispose(); } catch { }
+                        }
                     }
                 }
+            }
+            finally
+            {
+                EndStream();
             }
 
             return false;
@@ -15301,22 +17409,30 @@ namespace LootStreamHost
                 return;
             }
 
-            byte[] buffer = new byte[64 * 1024];
-            using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            BeginStream();
+            try
             {
-                fs.Seek(start, SeekOrigin.Begin);
-                long remaining = contentLen;
-                while (remaining > 0 && _isRunning)
+                byte[] buffer = new byte[64 * 1024];
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    int toRead = (int)Math.Min(buffer.Length, remaining);
-                    int read = fs.Read(buffer, 0, toRead);
-                    if (read <= 0) break;
-                    res.OutputStream.Write(buffer, 0, read);
-                    remaining -= read;
+                    fs.Seek(start, SeekOrigin.Begin);
+                    long remaining = contentLen;
+                    while (remaining > 0 && _isRunning)
+                    {
+                        int toRead = (int)Math.Min(buffer.Length, remaining);
+                        int read = fs.Read(buffer, 0, toRead);
+                        if (read <= 0) break;
+                        res.OutputStream.Write(buffer, 0, read);
+                        remaining -= read;
+                    }
                 }
+                res.OutputStream.Flush();
+                res.Close();
             }
-            res.OutputStream.Flush();
-            res.Close();
+            finally
+            {
+                EndStream();
+            }
         }
 
         private static void FindLocalArtwork(string filePath, out string posterPath, out string backdropPath)
@@ -16242,6 +18358,15 @@ namespace LootStreamHost
             tsThread.Start();
         }
 
+        private static byte[] ReadBodyBytes(HttpListenerRequest req)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                req.InputStream.CopyTo(ms);
+                return ms.ToArray();
+            }
+        }
+
         private static string ReadBody(HttpListenerRequest req)
         {
             using (StreamReader reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8))
@@ -16284,7 +18409,18 @@ namespace LootStreamHost
                 {
                     string raw = File.ReadAllText(_stateFilePath, Encoding.UTF8);
                     HostState loaded = _json.Deserialize<HostState>(raw);
-                    if (loaded != null) return loaded;
+                    if (loaded != null)
+                    {
+                        if (!loaded.UnifiedLibraryEnabled.HasValue) loaded.UnifiedLibraryEnabled = true;
+                        if (!loaded.UnifiedDedupeEnabled.HasValue) loaded.UnifiedDedupeEnabled = true;
+                        if (loaded.UnifiedPeers == null) loaded.UnifiedPeers = new List<UnifiedPeerInfo>();
+                        if (loaded.IptvSources == null) loaded.IptvSources = new List<IptvSourceInfo>();
+                        if (loaded.IptvChannels == null) loaded.IptvChannels = new List<IptvChannelInfo>();
+                        if (loaded.DvrRecordings == null) loaded.DvrRecordings = new List<DvrRecordingInfo>();
+                        if (loaded.UsbTunerPlaylists == null) loaded.UsbTunerPlaylists = new List<UsbCoaxPlaylistInfo>();
+                        if (loaded.DvrMaxStorageGb <= 0) loaded.DvrMaxStorageGb = 50;
+                        return loaded;
+                    }
                 }
             }
             catch { }
@@ -16353,6 +18489,2371 @@ namespace LootStreamHost
                     _txtLog.AppendText(line + Environment.NewLine);
                 }
             });
+        }
+
+        // ===================== UNIFIED MULTI-HOST PEER FEDERATION =====================
+
+        private bool IsUnifiedLibraryEnabled()
+        {
+            lock (_syncLock)
+            {
+                return !_state.UnifiedLibraryEnabled.HasValue || _state.UnifiedLibraryEnabled.Value;
+            }
+        }
+
+        private bool IsUnifiedDedupeEnabled()
+        {
+            lock (_syncLock)
+            {
+                return !_state.UnifiedDedupeEnabled.HasValue || _state.UnifiedDedupeEnabled.Value;
+            }
+        }
+
+        private static bool IsPrivateOrTailscaleHost(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            string h = host.Trim().ToLowerInvariant();
+            if (h == "localhost" || h == "127.0.0.1" || h.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)) return true;
+            if (IsTailscaleIpv4(h)) return true;
+            IPAddress addr;
+            if (IPAddress.TryParse(h, out addr) && addr.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] b = addr.GetAddressBytes();
+                if (b[0] == 10 || b[0] == 127) return true;
+                if (b[0] == 192 && b[1] == 168) return true;
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+            }
+            return false;
+        }
+
+        private static string ClassifyPeerRouteType(string url)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(url)) return "LAN";
+                string withoutScheme = url.Contains("://") ? url.Substring(url.IndexOf("://", StringComparison.Ordinal) + 3) : url;
+                string hostPort = withoutScheme.Split('/')[0];
+                string host = hostPort.Split(':')[0].Trim().ToLowerInvariant();
+                if (IsTailscaleIpv4(host) || host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "TAILSCALE";
+                }
+            }
+            catch { }
+            return "LAN";
+        }
+
+        private static string NormalizePeerUrl(string rawUrl, int defaultPort)
+        {
+            string s = (rawUrl ?? "").Trim().TrimEnd('/');
+            if (string.IsNullOrEmpty(s)) return "";
+            if (!s.Contains("://")) s = "http://" + s;
+            int idx = s.IndexOf("://", StringComparison.Ordinal);
+            string scheme = s.Substring(0, idx).ToLowerInvariant();
+            if (scheme != "http" && scheme != "https") scheme = "http";
+            string rest = s.Substring(idx + 3);
+            string hostPort = rest.Split('/')[0].Trim();
+            if (string.IsNullOrEmpty(hostPort)) return "";
+            if (!hostPort.Contains(":") && !hostPort.StartsWith("[", StringComparison.Ordinal))
+            {
+                hostPort = hostPort + ":" + defaultPort;
+            }
+            return scheme + "://" + hostPort;
+        }
+
+        private static string RewritePeerUrlField(string rawVal, string peerId)
+        {
+            string s = (rawVal ?? "").Trim();
+            if (string.IsNullOrEmpty(s)) return "";
+            if (s.StartsWith("/api/", StringComparison.Ordinal))
+            {
+                return "/api/peer/" + Uri.EscapeDataString(peerId) + s;
+            }
+            return s;
+        }
+
+        private static string NormMediaTitleKey(string raw)
+        {
+            string lower = (raw ?? "").ToLowerInvariant();
+            return Regex.Replace(lower, "[^a-z0-9]+", " ").Trim();
+        }
+
+        private static string CanonicalMediaGroupKey(Dictionary<string, object> item)
+        {
+            string mtype = (item.ContainsKey("mediaType") && item["mediaType"] != null ? item["mediaType"].ToString() : "VIDEO").ToUpperInvariant();
+            string title = item.ContainsKey("title") && item["title"] != null ? item["title"].ToString() : "";
+            if (mtype == "EPISODE")
+            {
+                string seriesRaw = item.ContainsKey("seriesName") && item["seriesName"] != null ? item["seriesName"].ToString() : title;
+                string series = NormMediaTitleKey(seriesRaw);
+                object sObj = item.ContainsKey("seasonNumber") ? item["seasonNumber"] : null;
+                object eObj = item.ContainsKey("episodeNumber") ? item["episodeNumber"] : null;
+                if (!string.IsNullOrEmpty(series) && sObj != null && eObj != null)
+                {
+                    try
+                    {
+                        int sn = Convert.ToInt32(sObj);
+                        int en = Convert.ToInt32(eObj);
+                        return string.Format("ep::{0}::s{1:00}e{2:00}", series, sn, en);
+                    }
+                    catch { }
+                }
+                if (!string.IsNullOrEmpty(series)) return "ep::" + series + "::" + NormMediaTitleKey(title);
+            }
+            if (mtype == "GAME")
+            {
+                string romSys = (item.ContainsKey("romSystem") && item["romSystem"] != null ? item["romSystem"].ToString() : "").Trim().ToLowerInvariant();
+                return "game::" + romSys + "::" + NormMediaTitleKey(title);
+            }
+            if (mtype == "AUDIO")
+            {
+                string artist = NormMediaTitleKey(item.ContainsKey("subtitle") && item["subtitle"] != null ? item["subtitle"].ToString() : "");
+                return "audio::" + artist + "::" + NormMediaTitleKey(title);
+            }
+            string imdb = (item.ContainsKey("imdbId") && item["imdbId"] != null ? item["imdbId"].ToString() : "").Trim().ToLowerInvariant();
+            if (imdb.StartsWith("tt", StringComparison.Ordinal))
+            {
+                return "imdb::" + mtype.ToLowerInvariant() + "::" + imdb;
+            }
+            string yr = (item.ContainsKey("releaseYear") && item["releaseYear"] != null) ? item["releaseYear"].ToString().Trim() : "";
+            return mtype.ToLowerInvariant() + "::" + NormMediaTitleKey(title) + "::" + yr;
+        }
+
+        private void StartPeerSyncWorker()
+        {
+            if (_peerSyncThread != null && _peerSyncThread.IsAlive) return;
+            _peerSyncThread = new Thread((ThreadStart)delegate
+            {
+                Thread.Sleep(2000);
+                while (_isRunning)
+                {
+                    try
+                    {
+                        bool hasEnabled = false;
+                        lock (_syncLock)
+                        {
+                            if (IsUnifiedLibraryEnabled() && _state.UnifiedPeers != null)
+                            {
+                                foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                                {
+                                    if (p != null && p.enabled) { hasEnabled = true; break; }
+                                }
+                            }
+                        }
+                        if (hasEnabled) SyncAllPeerHosts();
+                    }
+                    catch { }
+                    _peerSyncWake.WaitOne(90000);
+                }
+            });
+            _peerSyncThread.IsBackground = true;
+            _peerSyncThread.Start();
+        }
+
+        private Dictionary<string, object> GetUnifiedPeersStatePayload()
+        {
+            List<Dictionary<string, object>> peersPublic = new List<Dictionary<string, object>>();
+            int onlinePeers = 0;
+            int totalPeerItems = 0;
+            bool unifiedEnabled;
+            bool dedupeEnabled;
+            List<Dictionary<string, object>> discoveredCopy;
+            lock (_syncLock)
+            {
+                unifiedEnabled = IsUnifiedLibraryEnabled();
+                dedupeEnabled = IsUnifiedDedupeEnabled();
+                discoveredCopy = new List<Dictionary<string, object>>(_lastDiscoveredPeers);
+                if (_state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                    {
+                        if (p == null) continue;
+                        Dictionary<string, object> rt = _peerRuntimeByServerId.ContainsKey(p.serverId)
+                            ? _peerRuntimeByServerId[p.serverId]
+                            : null;
+                        List<Dictionary<string, object>> cachedList = _peerItemsByServerId.ContainsKey(p.serverId)
+                            ? _peerItemsByServerId[p.serverId]
+                            : null;
+                        string status = (rt != null && rt.ContainsKey("status") && rt["status"] != null) ? rt["status"].ToString() : "pending";
+                        string lastError = (rt != null && rt.ContainsKey("lastError") && rt["lastError"] != null) ? rt["lastError"].ToString() : "";
+                        int cnt = cachedList != null ? cachedList.Count : p.itemCount;
+                        if (p.enabled && status == "online")
+                        {
+                            onlinePeers++;
+                            totalPeerItems += (cachedList != null ? cachedList.Count : 0);
+                        }
+                        peersPublic.Add(new Dictionary<string, object>
+                        {
+                            { "serverId", p.serverId },
+                            { "serverName", p.serverName ?? p.serverId },
+                            { "platform", string.IsNullOrEmpty(p.platform) ? "Host" : p.platform },
+                            { "primaryUrl", p.primaryUrl ?? "" },
+                            { "remoteUrl", p.remoteUrl ?? "" },
+                            { "enabled", p.enabled },
+                            { "routeType", string.IsNullOrEmpty(p.routeType) ? "LAN" : p.routeType },
+                            { "status", status },
+                            { "lastError", lastError },
+                            { "lastSyncAt", p.lastSyncAt },
+                            { "itemCount", cnt }
+                        });
+                    }
+                }
+            }
+            return new Dictionary<string, object>
+            {
+                { "enabled", unifiedEnabled },
+                { "dedupeEnabled", dedupeEnabled },
+                { "peerCount", peersPublic.Count },
+                { "onlinePeerCount", onlinePeers },
+                { "totalHostCount", unifiedEnabled ? (1 + onlinePeers) : 1 },
+                { "totalPeerItems", totalPeerItems },
+                { "peers", peersPublic },
+                { "discovered", discoveredCopy }
+            };
+        }
+
+        private Dictionary<string, object> SetUnifiedPeersConfig(bool? enabled, bool? dedupeEnabled, string peerId, bool? peerEnabled)
+        {
+            bool shouldSync = false;
+            lock (_syncLock)
+            {
+                if (enabled.HasValue)
+                {
+                    _state.UnifiedLibraryEnabled = enabled.Value;
+                    if (enabled.Value && _state.UnifiedPeers != null && _state.UnifiedPeers.Count > 0) shouldSync = true;
+                }
+                if (dedupeEnabled.HasValue)
+                {
+                    _state.UnifiedDedupeEnabled = dedupeEnabled.Value;
+                }
+                if (!string.IsNullOrEmpty(peerId) && peerEnabled.HasValue && _state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                    {
+                        if (p != null && string.Equals(p.serverId, peerId, StringComparison.Ordinal))
+                        {
+                            p.enabled = peerEnabled.Value;
+                            if (peerEnabled.Value) shouldSync = true;
+                            break;
+                        }
+                    }
+                }
+                SaveState();
+            }
+            if (shouldSync) _peerSyncWake.Set();
+            return GetUnifiedPeersStatePayload();
+        }
+
+        private bool PeerHttpJsonRequest(
+            string url,
+            string method,
+            Dictionary<string, object> payload,
+            string token,
+            int timeoutMs,
+            out int statusCode,
+            out Dictionary<string, object> parsed,
+            out string errMsg)
+        {
+            statusCode = 0;
+            parsed = new Dictionary<string, object>();
+            errMsg = "";
+            System.Net.Security.RemoteCertificateValidationCallback prevCb = ServicePointManager.ServerCertificateValidationCallback;
+            bool attachedPrivateCb = false;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                Uri u = new Uri(url);
+                if (string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase) && IsPrivateOrTailscaleHost(u.Host))
+                {
+                    ServicePointManager.ServerCertificateValidationCallback = delegate(object s, System.Security.Cryptography.X509Certificates.X509Certificate cert, System.Security.Cryptography.X509Certificates.X509Chain chain, System.Net.Security.SslPolicyErrors errs)
+                    {
+                        if (errs == System.Net.Security.SslPolicyErrors.None) return true;
+                        HttpWebRequest wr = s as HttpWebRequest;
+                        if (wr != null && IsPrivateOrTailscaleHost(wr.RequestUri.Host)) return true;
+                        return false;
+                    };
+                    attachedPrivateCb = true;
+                }
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(u);
+                req.Method = method;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.Accept = "application/json";
+                if (!string.IsNullOrEmpty(token)) req.Headers["Authorization"] = "Bearer " + token;
+                if (payload != null)
+                {
+                    byte[] bodyBytes = Encoding.UTF8.GetBytes(_json.Serialize(payload));
+                    req.ContentType = "application/json";
+                    req.ContentLength = bodyBytes.Length;
+                    using (Stream reqStream = req.GetRequestStream())
+                    {
+                        reqStream.Write(bodyBytes, 0, bodyBytes.Length);
+                    }
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    statusCode = (int)resp.StatusCode;
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        string raw = sr.ReadToEnd();
+                        parsed = ParseJsonObject(raw);
+                    }
+                    return statusCode == 200;
+                }
+            }
+            catch (WebException wex)
+            {
+                HttpWebResponse errResp = wex.Response as HttpWebResponse;
+                if (errResp != null)
+                {
+                    statusCode = (int)errResp.StatusCode;
+                    try
+                    {
+                        using (StreamReader sr = new StreamReader(errResp.GetResponseStream(), Encoding.UTF8))
+                        {
+                            string rawErr = sr.ReadToEnd();
+                            parsed = ParseJsonObject(rawErr);
+                            if (parsed.ContainsKey("error") && parsed["error"] != null) errMsg = parsed["error"].ToString();
+                        }
+                    }
+                    catch { }
+                    if (string.IsNullOrEmpty(errMsg)) errMsg = "HTTP " + statusCode;
+                }
+                else
+                {
+                    errMsg = wex.Message;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                errMsg = ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (attachedPrivateCb) ServicePointManager.ServerCertificateValidationCallback = prevCb;
+            }
+        }
+
+        private Dictionary<string, object> ProbePeerHost(string rawUrl, int timeoutMs)
+        {
+            string norm = NormalizePeerUrl(rawUrl, _state.Port);
+            if (string.IsNullOrEmpty(norm)) return null;
+            int code;
+            Dictionary<string, object> info;
+            string err;
+            if (!PeerHttpJsonRequest(norm + "/api/info", "GET", null, "", timeoutMs, out code, out info, out err)) return null;
+            string sid = info.ContainsKey("serverId") && info["serverId"] != null ? info["serverId"].ToString().Trim() : "";
+            if (string.IsNullOrEmpty(sid) || string.Equals(sid, _state.ServerId, StringComparison.Ordinal)) return null;
+            return new Dictionary<string, object>
+            {
+                { "serverId", sid },
+                { "serverName", info.ContainsKey("serverName") && info["serverName"] != null ? info["serverName"].ToString() : sid },
+                { "platform", info.ContainsKey("hostPlatform") && info["hostPlatform"] != null ? info["hostPlatform"].ToString() : "Host" },
+                { "port", info.ContainsKey("port") && info["port"] != null ? Convert.ToInt32(info["port"]) : _state.Port },
+                { "useHttps", info.ContainsKey("useHttps") && info["useHttps"] != null && Convert.ToBoolean(info["useHttps"]) },
+                { "requiresPin", info.ContainsKey("requiresPin") && info["requiresPin"] != null && Convert.ToBoolean(info["requiresPin"]) },
+                { "itemCount", info.ContainsKey("itemCount") && info["itemCount"] != null ? Convert.ToInt32(info["itemCount"]) : 0 },
+                { "url", norm },
+                { "routeType", ClassifyPeerRouteType(norm) }
+            };
+        }
+
+        private List<string> GetTailscalePeerIpv4s()
+        {
+            List<string> ips = new List<string>();
+            try
+            {
+                string exe = FindTailscaleExePath();
+                int exitCode;
+                string stdout;
+                string stderr;
+                bool missing;
+                if (!RunTailscaleCli(exe, "status --json", 3000, out exitCode, out stdout, out stderr, out missing) || missing) return ips;
+                Dictionary<string, object> statusObj = ParseJsonObject(stdout);
+                if (!statusObj.ContainsKey("Peer") || !(statusObj["Peer"] is Dictionary<string, object>)) return ips;
+                Dictionary<string, object> peersDict = (Dictionary<string, object>)statusObj["Peer"];
+                foreach (KeyValuePair<string, object> kv in peersDict)
+                {
+                    Dictionary<string, object> pInfo = kv.Value as Dictionary<string, object>;
+                    if (pInfo == null || !pInfo.ContainsKey("TailscaleIPs")) continue;
+                    System.Collections.IEnumerable ipList = pInfo["TailscaleIPs"] as System.Collections.IEnumerable;
+                    if (ipList == null) continue;
+                    foreach (object ipObj in ipList)
+                    {
+                        string ipStr = ipObj != null ? ipObj.ToString().Trim() : "";
+                        if (IsTailscaleIpv4(ipStr) && !ips.Contains(ipStr))
+                        {
+                            ips.Add(ipStr);
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return ips;
+        }
+
+        private List<Dictionary<string, object>> DiscoverLanPeersUdp(int timeoutMs)
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            UdpClient udp = null;
+            try
+            {
+                udp = new UdpClient();
+                udp.EnableBroadcast = true;
+                udp.Client.ReceiveTimeout = 280;
+                byte[] msg = Encoding.UTF8.GetBytes("LOOTSTREAM_DISCOVER_V1");
+                try { udp.Send(msg, msg.Length, new IPEndPoint(IPAddress.Broadcast, 8766)); } catch { }
+                try { udp.Send(msg, msg.Length, new IPEndPoint(IPAddress.Parse("239.255.87.66"), 8766)); } catch { }
+
+                DateTime deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(400, timeoutMs));
+                string selfId = _state.ServerId;
+                while (DateTime.UtcNow < deadline)
+                {
+                    try
+                    {
+                        IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] respBytes = udp.Receive(ref remote);
+                        Dictionary<string, object> obj = ParseJsonObject(Encoding.UTF8.GetString(respBytes));
+                        string svc = obj.ContainsKey("service") && obj["service"] != null ? obj["service"].ToString() : "";
+                        if (svc != "lootstream-host") continue;
+                        string sid = obj.ContainsKey("serverId") && obj["serverId"] != null ? obj["serverId"].ToString().Trim() : "";
+                        if (string.IsNullOrEmpty(sid) || string.Equals(sid, selfId, StringComparison.Ordinal)) continue;
+                        int port = obj.ContainsKey("port") && obj["port"] != null ? Convert.ToInt32(obj["port"]) : 8765;
+                        bool isHttps = obj.ContainsKey("https") && obj["https"] != null && Convert.ToBoolean(obj["https"]);
+                        string scheme = isHttps ? "https" : "http";
+                        string primaryUrl = "";
+                        if (obj.ContainsKey("urls") && obj["urls"] is System.Collections.IEnumerable)
+                        {
+                            foreach (object uo in (System.Collections.IEnumerable)obj["urls"])
+                            {
+                                string nu = NormalizePeerUrl(uo != null ? uo.ToString() : "", port);
+                                if (!string.IsNullOrEmpty(nu)) { primaryUrl = nu; break; }
+                            }
+                        }
+                        if (string.IsNullOrEmpty(primaryUrl)) primaryUrl = scheme + "://" + remote.Address.ToString() + ":" + port;
+                        string tsUrl = NormalizePeerUrl(obj.ContainsKey("tailscaleUrl") && obj["tailscaleUrl"] != null ? obj["tailscaleUrl"].ToString() : "", port);
+                        if (string.IsNullOrEmpty(tsUrl) && obj.ContainsKey("tailscaleIp") && obj["tailscaleIp"] != null)
+                        {
+                            string tsIp = obj["tailscaleIp"].ToString().Trim();
+                            if (!string.IsNullOrEmpty(tsIp)) tsUrl = scheme + "://" + tsIp + ":" + port;
+                        }
+                        list.Add(new Dictionary<string, object>
+                        {
+                            { "serverId", sid },
+                            { "serverName", obj.ContainsKey("serverName") && obj["serverName"] != null ? obj["serverName"].ToString() : sid },
+                            { "platform", obj.ContainsKey("hostPlatform") && obj["hostPlatform"] != null ? obj["hostPlatform"].ToString() : "Host" },
+                            { "port", port },
+                            { "requiresPin", obj.ContainsKey("requiresPin") && obj["requiresPin"] != null && Convert.ToBoolean(obj["requiresPin"]) },
+                            { "quickCodeActive", true },
+                            { "primaryUrl", primaryUrl },
+                            { "remoteUrl", tsUrl },
+                            { "routeType", !string.IsNullOrEmpty(tsUrl) ? "LAN & TAILSCALE" : ClassifyPeerRouteType(primaryUrl) }
+                        });
+                    }
+                    catch (SocketException)
+                    {
+                        if (DateTime.UtcNow >= deadline) break;
+                    }
+                    catch { break; }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (udp != null) try { udp.Close(); } catch { }
+            }
+            return list;
+        }
+
+        private List<Dictionary<string, object>> DiscoverAllPeerHosts(int timeoutMs)
+        {
+            Dictionary<string, Dictionary<string, object>> merged = new Dictionary<string, Dictionary<string, object>>();
+            object mergeLock = new object();
+            Action<Dictionary<string, object>> mergeCandidate = delegate(Dictionary<string, object> cand)
+            {
+                if (cand == null || !cand.ContainsKey("serverId")) return;
+                string sid = cand["serverId"].ToString();
+                if (string.IsNullOrEmpty(sid) || string.Equals(sid, _state.ServerId, StringComparison.Ordinal)) return;
+                lock (mergeLock)
+                {
+                    if (!merged.ContainsKey(sid))
+                    {
+                        merged[sid] = new Dictionary<string, object>(cand);
+                    }
+                    else
+                    {
+                        Dictionary<string, object> ex = merged[sid];
+                        if ((!ex.ContainsKey("primaryUrl") || string.IsNullOrEmpty(ex["primaryUrl"].ToString())) &&
+                            cand.ContainsKey("primaryUrl") && !string.IsNullOrEmpty(cand["primaryUrl"].ToString()))
+                        {
+                            ex["primaryUrl"] = cand["primaryUrl"];
+                        }
+                        if ((!ex.ContainsKey("remoteUrl") || string.IsNullOrEmpty(ex["remoteUrl"].ToString())) &&
+                            cand.ContainsKey("remoteUrl") && !string.IsNullOrEmpty(cand["remoteUrl"].ToString()))
+                        {
+                            ex["remoteUrl"] = cand["remoteUrl"];
+                        }
+                        if (cand.ContainsKey("itemCount") && Convert.ToInt32(cand["itemCount"]) > 0) ex["itemCount"] = cand["itemCount"];
+                        string pU = ex.ContainsKey("primaryUrl") && ex["primaryUrl"] != null ? ex["primaryUrl"].ToString() : "";
+                        string rU = ex.ContainsKey("remoteUrl") && ex["remoteUrl"] != null ? ex["remoteUrl"].ToString() : "";
+                        bool hasLan = !string.IsNullOrEmpty(pU) && ClassifyPeerRouteType(pU) == "LAN";
+                        bool hasTs = !string.IsNullOrEmpty(rU) || (!string.IsNullOrEmpty(pU) && ClassifyPeerRouteType(pU) == "TAILSCALE");
+                        ex["routeType"] = (hasLan && hasTs) ? "LAN & TAILSCALE" : (hasTs ? "TAILSCALE" : "LAN");
+                    }
+                }
+            };
+
+            foreach (Dictionary<string, object> c in DiscoverLanPeersUdp(Math.Min(1500, timeoutMs)))
+            {
+                mergeCandidate(c);
+            }
+
+            List<string> tsIps = GetTailscalePeerIpv4s();
+            int selfPort = _state.Port > 0 ? _state.Port : 8765;
+            List<string> tsUrls = new List<string>();
+            int limit = Math.Min(tsIps.Count, 24);
+            for (int i = 0; i < limit; i++)
+            {
+                tsUrls.Add("http://" + tsIps[i] + ":" + selfPort);
+                tsUrls.Add("https://" + tsIps[i] + ":" + selfPort);
+                if (selfPort != 8765)
+                {
+                    tsUrls.Add("http://" + tsIps[i] + ":8765");
+                    tsUrls.Add("https://" + tsIps[i] + ":8765");
+                }
+            }
+            if (tsUrls.Count > 0)
+            {
+                List<Thread> workers = new List<Thread>();
+                foreach (string probeU in tsUrls)
+                {
+                    string targetUrl = probeU;
+                    Thread t = new Thread((ThreadStart)delegate
+                    {
+                        Dictionary<string, object> res = ProbePeerHost(targetUrl, 1300);
+                        if (res != null)
+                        {
+                            mergeCandidate(new Dictionary<string, object>
+                            {
+                                { "serverId", res["serverId"] },
+                                { "serverName", res["serverName"] },
+                                { "platform", res["platform"] },
+                                { "port", res["port"] },
+                                { "requiresPin", res["requiresPin"] },
+                                { "quickCodeActive", true },
+                                { "itemCount", res["itemCount"] },
+                                { "primaryUrl", "" },
+                                { "remoteUrl", res["url"] },
+                                { "routeType", "TAILSCALE" }
+                            });
+                        }
+                    });
+                    t.IsBackground = true;
+                    workers.Add(t);
+                    t.Start();
+                }
+                foreach (Thread t in workers) t.Join(1600);
+            }
+
+            List<Dictionary<string, object>> output = new List<Dictionary<string, object>>();
+            lock (_syncLock)
+            {
+                HashSet<string> linkedIds = new HashSet<string>();
+                if (_state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo up in _state.UnifiedPeers)
+                    {
+                        if (up != null && !string.IsNullOrEmpty(up.serverId)) linkedIds.Add(up.serverId);
+                    }
+                }
+                foreach (Dictionary<string, object> item in merged.Values)
+                {
+                    string pU = item.ContainsKey("primaryUrl") && item["primaryUrl"] != null ? item["primaryUrl"].ToString() : "";
+                    string rU = item.ContainsKey("remoteUrl") && item["remoteUrl"] != null ? item["remoteUrl"].ToString() : "";
+                    if (string.IsNullOrEmpty(pU) && !string.IsNullOrEmpty(rU)) item["primaryUrl"] = rU;
+                    item["alreadyLinked"] = linkedIds.Contains(item["serverId"].ToString());
+                    output.Add(item);
+                }
+                _lastDiscoveredPeers = new List<Dictionary<string, object>>(output);
+            }
+            return output;
+        }
+
+        private bool LinkPeerHost(string rawUrl, string quickCode, string pin, string remoteUrl, out Dictionary<string, object> resultOut)
+        {
+            List<string> candidates = new List<string>();
+            foreach (string raw in new string[] { rawUrl, remoteUrl })
+            {
+                string norm = NormalizePeerUrl(raw, _state.Port);
+                if (!string.IsNullOrEmpty(norm) && !candidates.Contains(norm))
+                {
+                    candidates.Add(norm);
+                    if (norm.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) candidates.Add("https://" + norm.Substring(7));
+                    else if (norm.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) candidates.Add("http://" + norm.Substring(8));
+                }
+            }
+            if (candidates.Count == 0)
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Enter the peer host LAN IP or Tailscale address." } };
+                return false;
+            }
+            Dictionary<string, object> probed = null;
+            string chosenUrl = "";
+            foreach (string cand in candidates)
+            {
+                Dictionary<string, object> pInfo = ProbePeerHost(cand, 2600);
+                if (pInfo != null) { probed = pInfo; chosenUrl = cand; break; }
+            }
+            if (probed == null)
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Could not reach LootStream Host at " + candidates[0] + ". Ensure it is running on LAN or Tailscale." } };
+                return false;
+            }
+
+            string cleanQuick = Regex.Replace(quickCode ?? "", "[^0-9]", "");
+            Dictionary<string, object> pairPayload = new Dictionary<string, object>
+            {
+                { "quickCode", cleanQuick },
+                { "pin", (pin ?? "").Trim() },
+                { "deviceName", "Unified Peer: " + _state.ServerName }
+            };
+            int pCode;
+            Dictionary<string, object> pResp;
+            string pErr;
+            if (!PeerHttpJsonRequest(chosenUrl + "/api/pair", "POST", pairPayload, "", 5000, out pCode, out pResp, out pErr) ||
+                !pResp.ContainsKey("token") || pResp["token"] == null)
+            {
+                resultOut = new Dictionary<string, object>
+                {
+                    { "ok", false },
+                    { "error", !string.IsNullOrEmpty(pErr) ? pErr : ("Pairing rejected (" + pCode + "). Check 6-digit code or PIN on peer host.") }
+                };
+                return false;
+            }
+            string peerSid = pResp.ContainsKey("serverId") && pResp["serverId"] != null ? pResp["serverId"].ToString() : probed["serverId"].ToString();
+            if (string.Equals(peerSid, _state.ServerId, StringComparison.Ordinal))
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Cannot link a host to itself." } };
+                return false;
+            }
+            string respRemote = NormalizePeerUrl(pResp.ContainsKey("remoteUrl") && pResp["remoteUrl"] != null ? pResp["remoteUrl"].ToString() : remoteUrl, _state.Port);
+            if (ClassifyPeerRouteType(chosenUrl) == "TAILSCALE" && string.IsNullOrEmpty(respRemote)) respRemote = chosenUrl;
+            string routeType = (ClassifyPeerRouteType(chosenUrl) == "LAN" && !string.IsNullOrEmpty(respRemote)) ? "LAN & TAILSCALE" : ClassifyPeerRouteType(chosenUrl);
+            string peerName = pResp.ContainsKey("serverName") && pResp["serverName"] != null ? pResp["serverName"].ToString() : probed["serverName"].ToString();
+            string peerPlatform = pResp.ContainsKey("hostPlatform") && pResp["hostPlatform"] != null ? pResp["hostPlatform"].ToString() : probed["platform"].ToString();
+
+            lock (_syncLock)
+            {
+                if (_state.UnifiedPeers == null) _state.UnifiedPeers = new List<UnifiedPeerInfo>();
+                UnifiedPeerInfo entry = null;
+                foreach (UnifiedPeerInfo ex in _state.UnifiedPeers)
+                {
+                    if (ex != null && string.Equals(ex.serverId, peerSid, StringComparison.Ordinal)) { entry = ex; break; }
+                }
+                if (entry == null)
+                {
+                    entry = new UnifiedPeerInfo();
+                    _state.UnifiedPeers.Add(entry);
+                }
+                entry.serverId = peerSid;
+                entry.serverName = peerName;
+                entry.platform = peerPlatform;
+                entry.primaryUrl = chosenUrl;
+                entry.remoteUrl = respRemote;
+                entry.token = pResp["token"].ToString();
+                entry.enabled = true;
+                entry.routeType = routeType;
+                entry.itemCount = Convert.ToInt32(probed["itemCount"]);
+                _state.UnifiedLibraryEnabled = true;
+                _peerRuntimeByServerId[peerSid] = new Dictionary<string, object> { { "status", "online" }, { "lastError", "" } };
+                SaveState();
+            }
+            AppendLog("Linked unified peer host: " + peerName + " (" + routeType + ")");
+            Dictionary<string, object> syncOut;
+            bool syncedOk = SyncPeerHost(peerSid, out syncOut);
+            resultOut = new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "warning", syncedOk ? "" : (syncOut.ContainsKey("error") ? syncOut["error"] : "") },
+                { "state", GetUnifiedPeersStatePayload() }
+            };
+            return true;
+        }
+
+        private bool UnlinkPeerHost(string peerId, out Dictionary<string, object> resultOut)
+        {
+            string pid = (peerId ?? "").Trim();
+            UnifiedPeerInfo removed = null;
+            lock (_syncLock)
+            {
+                if (_state.UnifiedPeers != null)
+                {
+                    for (int i = 0; i < _state.UnifiedPeers.Count; i++)
+                    {
+                        if (_state.UnifiedPeers[i] != null && string.Equals(_state.UnifiedPeers[i].serverId, pid, StringComparison.Ordinal))
+                        {
+                            removed = _state.UnifiedPeers[i];
+                            _state.UnifiedPeers.RemoveAt(i);
+                            break;
+                        }
+                    }
+                }
+                _peerItemsByServerId.Remove(pid);
+                _peerRuntimeByServerId.Remove(pid);
+                SaveState();
+            }
+            if (removed == null)
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Peer host not found" } };
+                return false;
+            }
+            AppendLog("Unlinked unified peer host: " + (removed.serverName ?? pid));
+            resultOut = new Dictionary<string, object> { { "ok", true }, { "state", GetUnifiedPeersStatePayload() } };
+            return true;
+        }
+
+        private bool SyncPeerHost(string peerId, out Dictionary<string, object> resultOut)
+        {
+            List<string> urls = new List<string>();
+            string token = "";
+            string peerName = peerId;
+            lock (_syncLock)
+            {
+                UnifiedPeerInfo peer = null;
+                if (_state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                    {
+                        if (p != null && string.Equals(p.serverId, peerId, StringComparison.Ordinal)) { peer = p; break; }
+                    }
+                }
+                if (peer == null)
+                {
+                    resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Peer host not found" } };
+                    return false;
+                }
+                string pU = NormalizePeerUrl(peer.primaryUrl, _state.Port);
+                string rU = NormalizePeerUrl(peer.remoteUrl, _state.Port);
+                if (!string.IsNullOrEmpty(pU)) urls.Add(pU);
+                if (!string.IsNullOrEmpty(rU) && !urls.Contains(rU)) urls.Add(rU);
+                token = peer.token ?? "";
+                peerName = peer.serverName ?? peerId;
+            }
+            if (urls.Count == 0 || string.IsNullOrEmpty(token))
+            {
+                lock (_syncLock)
+                {
+                    _peerRuntimeByServerId[peerId] = new Dictionary<string, object> { { "status", "error" }, { "lastError", "Missing peer URL or token" } };
+                }
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Missing peer URL or token" } };
+                return false;
+            }
+
+            Dictionary<string, object> libData = null;
+            string usedUrl = "";
+            string lastErr = "";
+            foreach (string baseU in urls)
+            {
+                int code;
+                Dictionary<string, object> parsed;
+                string err;
+                if (PeerHttpJsonRequest(baseU + "/api/library", "GET", null, token, 7500, out code, out parsed, out err) &&
+                    parsed != null && parsed.ContainsKey("items") && parsed["items"] is System.Collections.IEnumerable)
+                {
+                    libData = parsed;
+                    usedUrl = baseU;
+                    break;
+                }
+                if (code == 401)
+                {
+                    lastErr = "Unauthorized (re-pair peer host)";
+                    break;
+                }
+                lastErr = !string.IsNullOrEmpty(err) ? err : ("HTTP " + code);
+            }
+
+            if (libData == null)
+            {
+                lock (_syncLock)
+                {
+                    _peerRuntimeByServerId[peerId] = new Dictionary<string, object>
+                    {
+                        { "status", "offline" },
+                        { "lastError", string.IsNullOrEmpty(lastErr) ? "Unreachable" : lastErr }
+                    };
+                }
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", string.IsNullOrEmpty(lastErr) ? "Peer unreachable" : lastErr } };
+                return false;
+            }
+
+            string remoteName = libData.ContainsKey("serverName") && libData["serverName"] != null ? libData["serverName"].ToString().Trim() : peerName;
+            string usedRoute = ClassifyPeerRouteType(usedUrl);
+            List<Dictionary<string, object>> normalized = new List<Dictionary<string, object>>();
+            string escPeer = Uri.EscapeDataString(peerId);
+            foreach (object rawObj in (System.Collections.IEnumerable)libData["items"])
+            {
+                Dictionary<string, object> rawItem = rawObj as Dictionary<string, object>;
+                if (rawItem == null) continue;
+                if (rawItem.ContainsKey("isFederatedPeer") && rawItem["isFederatedPeer"] != null && Convert.ToBoolean(rawItem["isFederatedPeer"]))
+                {
+                    continue;
+                }
+                string origId = rawItem.ContainsKey("id") && rawItem["id"] != null ? rawItem["id"].ToString().Trim() : "";
+                if (string.IsNullOrEmpty(origId)) continue;
+                Dictionary<string, object> cloned = new Dictionary<string, object>(rawItem);
+                string escOrig = Uri.EscapeDataString(origId);
+                cloned["id"] = "peer::" + peerId + "::" + origId;
+                cloned["originItemId"] = origId;
+                cloned["originServerId"] = peerId;
+                cloned["originServerName"] = remoteName;
+                cloned["isFederatedPeer"] = true;
+                cloned["peerRouteType"] = usedRoute;
+                cloned["streamUrl"] = "/api/peer/" + escPeer + "/stream/" + escOrig;
+                cloned["posterUrl"] = RewritePeerUrlField(rawItem.ContainsKey("posterUrl") && rawItem["posterUrl"] != null ? rawItem["posterUrl"].ToString() : "", peerId);
+                cloned["backdropUrl"] = RewritePeerUrlField(rawItem.ContainsKey("backdropUrl") && rawItem["backdropUrl"] != null ? rawItem["backdropUrl"].ToString() : "", peerId);
+                if (rawItem.ContainsKey("seriesPosterUrl") && rawItem["seriesPosterUrl"] != null)
+                {
+                    cloned["seriesPosterUrl"] = RewritePeerUrlField(rawItem["seriesPosterUrl"].ToString(), peerId);
+                }
+                bool hasSub = rawItem.ContainsKey("hasSubtitles") && rawItem["hasSubtitles"] != null && Convert.ToBoolean(rawItem["hasSubtitles"]);
+                if (hasSub)
+                {
+                    cloned["subtitleUrl"] = "/api/peer/" + escPeer + "/items/" + escOrig + "/subtitles";
+                }
+                normalized.Add(cloned);
+            }
+
+            long nowMs = ToUnixMs(DateTime.UtcNow);
+            lock (_syncLock)
+            {
+                _peerItemsByServerId[peerId] = normalized;
+                _peerRuntimeByServerId[peerId] = new Dictionary<string, object> { { "status", "online" }, { "lastError", "" } };
+                if (_state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                    {
+                        if (p != null && string.Equals(p.serverId, peerId, StringComparison.Ordinal))
+                        {
+                            p.serverName = remoteName;
+                            p.lastSyncAt = nowMs;
+                            p.itemCount = normalized.Count;
+                            p.routeType = (!string.IsNullOrEmpty(p.primaryUrl) && !string.IsNullOrEmpty(p.remoteUrl) &&
+                                ClassifyPeerRouteType(p.primaryUrl) != ClassifyPeerRouteType(p.remoteUrl))
+                                ? "LAN & TAILSCALE"
+                                : usedRoute;
+                            break;
+                        }
+                    }
+                }
+                SaveState();
+            }
+            resultOut = new Dictionary<string, object> { { "ok", true }, { "itemCount", normalized.Count }, { "state", GetUnifiedPeersStatePayload() } };
+            return true;
+        }
+
+        private void SyncAllPeerHosts()
+        {
+            List<string> ids = new List<string>();
+            lock (_syncLock)
+            {
+                if (_state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                    {
+                        if (p != null && p.enabled && !string.IsNullOrEmpty(p.serverId)) ids.Add(p.serverId);
+                    }
+                }
+            }
+            foreach (string id in ids)
+            {
+                Dictionary<string, object> unused;
+                SyncPeerHost(id, out unused);
+            }
+        }
+
+        private List<Dictionary<string, object>> BuildPeerPublicItems()
+        {
+            List<Dictionary<string, object>> outList = new List<Dictionary<string, object>>();
+            lock (_syncLock)
+            {
+                if (!IsUnifiedLibraryEnabled() || _state.UnifiedPeers == null) return outList;
+                foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                {
+                    if (p == null || !p.enabled) continue;
+                    List<Dictionary<string, object>> pItems;
+                    if (_peerItemsByServerId.TryGetValue(p.serverId, out pItems) && pItems != null)
+                    {
+                        foreach (Dictionary<string, object> item in pItems)
+                        {
+                            outList.Add(new Dictionary<string, object>(item));
+                        }
+                    }
+                }
+            }
+            return outList;
+        }
+
+        private List<Dictionary<string, object>> DeduplicateItemsForWeb(List<Dictionary<string, object>> allItems)
+        {
+            if (!IsUnifiedLibraryEnabled() || !IsUnifiedDedupeEnabled()) return allItems;
+            Dictionary<string, List<Dictionary<string, object>>> grouped = new Dictionary<string, List<Dictionary<string, object>>>();
+            List<string> orderKeys = new List<string>();
+            foreach (Dictionary<string, object> it in allItems)
+            {
+                string gKey = CanonicalMediaGroupKey(it);
+                List<Dictionary<string, object>> bucket;
+                if (!grouped.TryGetValue(gKey, out bucket))
+                {
+                    bucket = new List<Dictionary<string, object>>();
+                    grouped[gKey] = bucket;
+                    orderKeys.Add(gKey);
+                }
+                bucket.Add(it);
+            }
+
+            List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
+            string selfId = _state.ServerId;
+            string selfName = _state.ServerName;
+            foreach (string gKey in orderKeys)
+            {
+                List<Dictionary<string, object>> cands = grouped[gKey];
+                cands.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+                {
+                    bool aPeer = a.ContainsKey("isFederatedPeer") && a["isFederatedPeer"] != null && Convert.ToBoolean(a["isFederatedPeer"]);
+                    bool bPeer = b.ContainsKey("isFederatedPeer") && b["isFederatedPeer"] != null && Convert.ToBoolean(b["isFederatedPeer"]);
+                    if (aPeer != bPeer) return aPeer ? 1 : -1;
+                    long aPos = a.ContainsKey("playbackPositionMs") && a["playbackPositionMs"] != null ? Convert.ToInt64(a["playbackPositionMs"]) : 0L;
+                    long bPos = b.ContainsKey("playbackPositionMs") && b["playbackPositionMs"] != null ? Convert.ToInt64(b["playbackPositionMs"]) : 0L;
+                    if ((aPos > 0) != (bPos > 0)) return aPos > 0 ? -1 : 1;
+                    return 0;
+                });
+                Dictionary<string, object> primary = new Dictionary<string, object>(cands[0]);
+                if (cands.Count > 1)
+                {
+                    List<Dictionary<string, object>> sources = new List<Dictionary<string, object>>();
+                    HashSet<string> seenSrv = new HashSet<string>();
+                    foreach (Dictionary<string, object> c in cands)
+                    {
+                        string srvId = c.ContainsKey("originServerId") && c["originServerId"] != null ? c["originServerId"].ToString() : selfId;
+                        if (seenSrv.Contains(srvId)) continue;
+                        seenSrv.Add(srvId);
+                        bool isFed = c.ContainsKey("isFederatedPeer") && c["isFederatedPeer"] != null && Convert.ToBoolean(c["isFederatedPeer"]);
+                        sources.Add(new Dictionary<string, object>
+                        {
+                            { "itemId", c["id"] },
+                            { "originItemId", c.ContainsKey("originItemId") ? c["originItemId"] : c["id"] },
+                            { "serverId", srvId },
+                            { "serverName", c.ContainsKey("originServerName") && c["originServerName"] != null ? c["originServerName"].ToString() : selfName },
+                            { "isLocal", !isFed },
+                            { "routeType", c.ContainsKey("peerRouteType") && c["peerRouteType"] != null ? c["peerRouteType"].ToString() : "LOCAL" },
+                            { "codecBadge", c.ContainsKey("codecBadge") && c["codecBadge"] != null ? c["codecBadge"].ToString() : "" },
+                            { "fileSizeBytes", c.ContainsKey("fileSizeBytes") && c["fileSizeBytes"] != null ? Convert.ToInt64(c["fileSizeBytes"]) : 0L },
+                            { "streamUrl", c.ContainsKey("streamUrl") && c["streamUrl"] != null ? c["streamUrl"].ToString() : "" },
+                            { "subtitleUrl", c.ContainsKey("subtitleUrl") && c["subtitleUrl"] != null ? c["subtitleUrl"].ToString() : "" },
+                            { "hasSubtitles", c.ContainsKey("hasSubtitles") && c["hasSubtitles"] != null && Convert.ToBoolean(c["hasSubtitles"]) }
+                        });
+                    }
+                    primary["alternateSources"] = sources;
+                    primary["availableHostCount"] = sources.Count;
+                }
+                else
+                {
+                    primary["alternateSources"] = new List<Dictionary<string, object>>();
+                    primary["availableHostCount"] = 1;
+                }
+                result.Add(primary);
+            }
+            return result;
+        }
+
+        private void ProxyPeerHttpRequest(HttpListenerRequest req, HttpListenerResponse res, string method, byte[] bodyBytes)
+        {
+            string rawPath = req.Url.AbsolutePath;
+            string queryStr = req.Url.Query ?? "";
+            if (!rawPath.StartsWith("/api/peer/", StringComparison.Ordinal))
+            {
+                res.StatusCode = 404;
+                res.Close();
+                return;
+            }
+            string rest = rawPath.Substring("/api/peer/".Length);
+            int slashIdx = rest.IndexOf('/');
+            if (slashIdx <= 0)
+            {
+                res.StatusCode = 404;
+                res.Close();
+                return;
+            }
+            string peerId = Uri.UnescapeDataString(rest.Substring(0, slashIdx)).Trim();
+            string upstreamPath = "/api/" + rest.Substring(slashIdx + 1).TrimStart('/');
+            bool allowed = upstreamPath.StartsWith("/api/stream/", StringComparison.Ordinal) ||
+                upstreamPath.StartsWith("/api/artwork/", StringComparison.Ordinal) ||
+                upstreamPath == "/api/network/probe" ||
+                (upstreamPath.StartsWith("/api/items/", StringComparison.Ordinal) &&
+                    (upstreamPath.EndsWith("/subtitles", StringComparison.Ordinal) ||
+                     upstreamPath.EndsWith("/progress", StringComparison.Ordinal) ||
+                     upstreamPath.EndsWith("/favorite", StringComparison.Ordinal) ||
+                     upstreamPath.EndsWith("/watched", StringComparison.Ordinal)));
+            if (!allowed)
+            {
+                res.StatusCode = 403;
+                res.Close();
+                return;
+            }
+
+            List<string> urls = new List<string>();
+            string token = "";
+            lock (_syncLock)
+            {
+                UnifiedPeerInfo peer = null;
+                if (_state.UnifiedPeers != null)
+                {
+                    foreach (UnifiedPeerInfo p in _state.UnifiedPeers)
+                    {
+                        if (p != null && string.Equals(p.serverId, peerId, StringComparison.Ordinal)) { peer = p; break; }
+                    }
+                }
+                if (peer != null)
+                {
+                    string pU = NormalizePeerUrl(peer.primaryUrl, _state.Port);
+                    string rU = NormalizePeerUrl(peer.remoteUrl, _state.Port);
+                    if (!string.IsNullOrEmpty(pU)) urls.Add(pU);
+                    if (!string.IsNullOrEmpty(rU) && !urls.Contains(rU)) urls.Add(rU);
+                    token = peer.token ?? "";
+                }
+            }
+            if (urls.Count == 0 || string.IsNullOrEmpty(token))
+            {
+                res.StatusCode = 502;
+                res.Close();
+                return;
+            }
+
+            System.Net.Security.RemoteCertificateValidationCallback prevCb = ServicePointManager.ServerCertificateValidationCallback;
+            ServicePointManager.ServerCertificateValidationCallback = delegate(object s, System.Security.Cryptography.X509Certificates.X509Certificate cert, System.Security.Cryptography.X509Certificates.X509Chain chain, System.Net.Security.SslPolicyErrors errs)
+            {
+                if (errs == System.Net.Security.SslPolicyErrors.None) return true;
+                HttpWebRequest wr = s as HttpWebRequest;
+                if (wr != null && IsPrivateOrTailscaleHost(wr.RequestUri.Host)) return true;
+                return false;
+            };
+            HttpWebResponse upstreamResp = null;
+            try
+            {
+                foreach (string baseU in urls)
+                {
+                    string fullUrl = baseU + upstreamPath + queryStr;
+                    HttpWebRequest fwd = (HttpWebRequest)WebRequest.Create(fullUrl);
+                    fwd.Method = method;
+                    fwd.Timeout = 20000;
+                    fwd.ReadWriteTimeout = 30000;
+                    fwd.Headers["Authorization"] = "Bearer " + token;
+                    string rangeHdr = req.Headers["Range"];
+                    if (!string.IsNullOrEmpty(rangeHdr))
+                    {
+                        long rStart = 0;
+                        long rEnd = -1;
+                        string rng = rangeHdr.Replace("bytes=", "").Trim();
+                        int dash = rng.IndexOf('-');
+                        if (dash >= 0)
+                        {
+                            long.TryParse(rng.Substring(0, dash), out rStart);
+                            string endPart = rng.Substring(dash + 1).Trim();
+                            if (!string.IsNullOrEmpty(endPart)) long.TryParse(endPart, out rEnd);
+                            if (rEnd >= rStart) fwd.AddRange(rStart, rEnd);
+                            else fwd.AddRange(rStart);
+                        }
+                    }
+                    if (bodyBytes != null && bodyBytes.Length > 0 && (method == "POST" || method == "PUT"))
+                    {
+                        fwd.ContentType = req.ContentType ?? "application/json";
+                        fwd.ContentLength = bodyBytes.Length;
+                        using (Stream rStream = fwd.GetRequestStream())
+                        {
+                            rStream.Write(bodyBytes, 0, bodyBytes.Length);
+                        }
+                    }
+                    try
+                    {
+                        upstreamResp = (HttpWebResponse)fwd.GetResponse();
+                        break;
+                    }
+                    catch (WebException wex)
+                    {
+                        HttpWebResponse hwe = wex.Response as HttpWebResponse;
+                        if (hwe != null && ((int)hwe.StatusCode == 206 || (int)hwe.StatusCode == 401 || (int)hwe.StatusCode == 404 || (int)hwe.StatusCode == 416))
+                        {
+                            upstreamResp = hwe;
+                            break;
+                        }
+                        if (hwe != null) try { hwe.Close(); } catch { }
+                    }
+                }
+                if (upstreamResp == null)
+                {
+                    WriteJson(res, 502, new Dictionary<string, object> { { "error", "Peer host unreachable" } });
+                    return;
+                }
+                res.StatusCode = (int)upstreamResp.StatusCode;
+                if (!string.IsNullOrEmpty(upstreamResp.ContentType)) res.ContentType = upstreamResp.ContentType;
+                if (upstreamResp.ContentLength >= 0) res.ContentLength64 = upstreamResp.ContentLength;
+                foreach (string hk in new string[] { "Content-Range", "Accept-Ranges", "Cache-Control", "X-LootStream-Transcoded" })
+                {
+                    string hv = upstreamResp.Headers[hk];
+                    if (!string.IsNullOrEmpty(hv)) res.AddHeader(hk, hv);
+                }
+                res.AddHeader("Access-Control-Allow-Origin", "*");
+                if (method != "HEAD")
+                {
+                    using (Stream upStream = upstreamResp.GetResponseStream())
+                    {
+                        if (upStream != null) upStream.CopyTo(res.OutputStream);
+                    }
+                    res.OutputStream.Flush();
+                }
+                res.Close();
+            }
+            catch { }
+            finally
+            {
+                ServicePointManager.ServerCertificateValidationCallback = prevCb;
+                if (upstreamResp != null) try { upstreamResp.Close(); } catch { }
+            }
+        }
+
+        private string GetDvrStorageDir()
+        {
+            string dir = (_state != null && !string.IsNullOrEmpty(_state.DvrDir))
+                ? _state.DvrDir
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "LootStream_DVR");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
+        }
+
+        private string GetUsbTunerPlaylistsDir()
+        {
+            string dir = Path.Combine(GetDvrStorageDir(), "playlists");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
+        }
+
+        private static string SafeM3uFileName(string rawName)
+        {
+            string b = Path.GetFileName((rawName ?? "").Trim());
+            if (string.IsNullOrEmpty(b)) b = "usb_coax_antenna_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".m3u";
+            if (!b.EndsWith(".m3u", StringComparison.OrdinalIgnoreCase) && !b.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+            {
+                b = b + ".m3u";
+            }
+            string cleaned = Regex.Replace(b, @"[^a-zA-Z0-9._-]+", "_").Trim('.', '_');
+            if (!cleaned.EndsWith(".m3u", StringComparison.OrdinalIgnoreCase) && !cleaned.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+            {
+                cleaned = "usb_coax_antenna.m3u";
+            }
+            return cleaned;
+        }
+
+        private static string ShortHash(string raw)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] b = sha.ComputeHash(Encoding.UTF8.GetBytes(raw ?? ""));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < 6 && i < b.Length; i++) sb.Append(b[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        private static string NormalizeNetplayCode(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            StringBuilder sb = new StringBuilder();
+            string up = raw.ToUpperInvariant();
+            for (int i = 0; i < up.Length && sb.Length < 8; i++)
+            {
+                char ch = up[i];
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
+        private string GenerateNetplayCodeLocked()
+        {
+            const string alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+            for (int attempt = 0; attempt < 32; attempt++)
+            {
+                char[] chars = new char[6];
+                for (int i = 0; i < 6; i++) chars[i] = alphabet[_netplayRng.Next(alphabet.Length)];
+                string candidate = new string(chars);
+                if (!_netplayRooms.ContainsKey(candidate)) return candidate;
+            }
+            return Guid.NewGuid().ToString("N").Substring(0, 6).ToUpperInvariant();
+        }
+
+        private static long NetplayNowMs()
+        {
+            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+        }
+
+        private void PruneNetplayRoomsLocked(long nowMs)
+        {
+            List<string> stale = new List<string>();
+            foreach (KeyValuePair<string, NetplayRoomState> kv in _netplayRooms)
+            {
+                if (nowMs - kv.Value.LastHostSeenMs > 90000L)
+                {
+                    stale.Add(kv.Key);
+                }
+                else if (!string.IsNullOrEmpty(kv.Value.GuestToken) && (nowMs - kv.Value.LastGuestSeenMs > 25000L))
+                {
+                    kv.Value.GuestToken = "";
+                    kv.Value.GuestName = "";
+                }
+            }
+            for (int i = 0; i < stale.Count; i++) _netplayRooms.Remove(stale[i]);
+        }
+
+        private static bool IsNetplayGuestActive(NetplayRoomState room, long nowMs)
+        {
+            return !string.IsNullOrEmpty(room.GuestToken) && (nowMs - room.LastGuestSeenMs <= 25000L);
+        }
+
+        private static Dictionary<string, object> BuildNetplayPublicDict(NetplayRoomState room, long nowMs)
+        {
+            bool guestOn = IsNetplayGuestActive(room, nowMs);
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["roomCode"] = room.RoomCode;
+            d["roomId"] = room.RoomId;
+            d["itemId"] = room.ItemId ?? "";
+            d["title"] = room.Title ?? "Retro Game";
+            d["system"] = room.System ?? "nes";
+            d["coreId"] = room.CoreId ?? "";
+            d["hostName"] = room.HostName ?? "Player 1";
+            d["guestName"] = guestOn ? (room.GuestName ?? "Player 2") : "";
+            d["hasGuest"] = guestOn;
+            d["playerCount"] = guestOn ? 2 : 1;
+            d["hasVideo"] = room.FrameBytes != null && room.FrameBytes.Length > 0;
+            d["frameSeq"] = room.FrameSeq;
+            d["createdAt"] = room.CreatedAtMs;
+            d["updatedAt"] = Math.Max(room.LastHostSeenMs, room.LastGuestSeenMs);
+            return d;
+        }
+
+        private List<Dictionary<string, object>> ListNetplayRooms()
+        {
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                List<NetplayRoomState> list = new List<NetplayRoomState>(_netplayRooms.Values);
+                list.Sort(delegate(NetplayRoomState a, NetplayRoomState b) { return b.CreatedAtMs.CompareTo(a.CreatedAtMs); });
+                List<Dictionary<string, object>> res = new List<Dictionary<string, object>>();
+                for (int i = 0; i < list.Count; i++) res.Add(BuildNetplayPublicDict(list[i], nowMs));
+                return res;
+            }
+        }
+
+        private Dictionary<string, object> CreateNetplayRoom(string itemId, string title, string system, string coreId, string hostName)
+        {
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                string code = GenerateNetplayCodeLocked();
+                string sys = string.Equals((system ?? "").Trim(), "snes", StringComparison.OrdinalIgnoreCase) ? "snes" : "nes";
+                NetplayRoomState room = new NetplayRoomState();
+                room.RoomCode = code;
+                room.RoomId = "np_" + code.ToLowerInvariant() + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                room.HostToken = Guid.NewGuid().ToString("N");
+                room.ItemId = (itemId ?? "").Trim();
+                room.Title = string.IsNullOrEmpty((title ?? "").Trim()) ? "Retro Game" : title.Trim();
+                room.System = sys;
+                room.CoreId = string.IsNullOrEmpty((coreId ?? "").Trim()) ? (sys == "snes" ? "snes9x" : "nestopia") : coreId.Trim();
+                room.HostName = string.IsNullOrEmpty((hostName ?? "").Trim()) ? "Player 1" : hostName.Trim();
+                room.CreatedAtMs = nowMs;
+                room.LastHostSeenMs = nowMs;
+                _netplayRooms[code] = room;
+
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["room"] = BuildNetplayPublicDict(room, nowMs);
+                res["hostToken"] = room.HostToken;
+                res["playerIndex"] = 0;
+                return res;
+            }
+        }
+
+        private Dictionary<string, object> JoinNetplayRoom(string rawCode, string guestName, out int statusCode)
+        {
+            string code = NormalizeNetplayCode(rawCode);
+            if (string.IsNullOrEmpty(code))
+            {
+                statusCode = 400;
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Enter a 6-character room code." } };
+            }
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                NetplayRoomState room;
+                if (!_netplayRooms.TryGetValue(code, out room))
+                {
+                    statusCode = 404;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Room " + code + " not found or closed." } };
+                }
+                room.GuestToken = Guid.NewGuid().ToString("N");
+                room.GuestName = string.IsNullOrEmpty((guestName ?? "").Trim()) ? "Player 2" : guestName.Trim();
+                room.LastGuestSeenMs = nowMs;
+                statusCode = 200;
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["room"] = BuildNetplayPublicDict(room, nowMs);
+                res["guestToken"] = room.GuestToken;
+                res["playerIndex"] = 1;
+                return res;
+            }
+        }
+
+        private Dictionary<string, object> PushNetplayFrame(string rawCode, string token, byte[] frameBytes, long sinceSeq, out int statusCode)
+        {
+            string code = NormalizeNetplayCode(rawCode);
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                NetplayRoomState room;
+                if (!_netplayRooms.TryGetValue(code, out room))
+                {
+                    statusCode = 404;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Room not found" } };
+                }
+                if (string.IsNullOrEmpty(token) || !string.Equals(token, room.HostToken, StringComparison.Ordinal))
+                {
+                    statusCode = 403;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Invalid host token" } };
+                }
+                room.LastHostSeenMs = nowMs;
+                if (frameBytes != null && frameBytes.Length > 0 && frameBytes.Length <= 524288)
+                {
+                    room.FrameBytes = frameBytes;
+                    room.FrameSeq++;
+                }
+                List<NetplayInputEventInfo> pending = new List<NetplayInputEventInfo>();
+                for (int i = 0; i < room.InputEvents.Count; i++)
+                {
+                    if (room.InputEvents[i].seq > sinceSeq) pending.Add(room.InputEvents[i]);
+                }
+                bool guestOn = IsNetplayGuestActive(room, nowMs);
+                statusCode = 200;
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["frameSeq"] = room.FrameSeq;
+                res["inputSeq"] = room.InputSeq;
+                res["hasGuest"] = guestOn;
+                res["guestName"] = guestOn ? (room.GuestName ?? "Player 2") : "";
+                res["playerCount"] = guestOn ? 2 : 1;
+                res["events"] = pending;
+                return res;
+            }
+        }
+
+        private int GetNetplayRoomFrame(string rawCode, long sinceSeq, out byte[] frameBytes, out long frameSeq)
+        {
+            string code = NormalizeNetplayCode(rawCode);
+            frameBytes = null;
+            frameSeq = 0;
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                NetplayRoomState room;
+                if (!_netplayRooms.TryGetValue(code, out room)) return 404;
+                frameSeq = room.FrameSeq;
+                if (room.FrameBytes == null || room.FrameBytes.Length == 0 || room.FrameSeq <= sinceSeq) return 204;
+                frameBytes = room.FrameBytes;
+                return 200;
+            }
+        }
+
+        private Dictionary<string, object> PushNetplayInputs(string rawCode, string token, Dictionary<string, object> payload, out int statusCode)
+        {
+            string code = NormalizeNetplayCode(rawCode);
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                NetplayRoomState room;
+                if (!_netplayRooms.TryGetValue(code, out room))
+                {
+                    statusCode = 404;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Room not found or closed" } };
+                }
+                bool isGuest = !string.IsNullOrEmpty(token) && string.Equals(token, room.GuestToken, StringComparison.Ordinal);
+                bool isHost = !string.IsNullOrEmpty(token) && string.Equals(token, room.HostToken, StringComparison.Ordinal);
+                if (!isGuest && !isHost)
+                {
+                    statusCode = 403;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Invalid room token" } };
+                }
+                if (isGuest) room.LastGuestSeenMs = nowMs; else room.LastHostSeenMs = nowMs;
+                int defPlayer = isGuest ? 1 : 0;
+
+                object eventsObj = payload.ContainsKey("events") ? payload["events"] : null;
+                System.Collections.IEnumerable evEnum = eventsObj as System.Collections.IEnumerable;
+                if (evEnum != null && !(eventsObj is string))
+                {
+                    foreach (object item in evEnum)
+                    {
+                        Dictionary<string, object> ev = item as Dictionary<string, object>;
+                        if (ev == null) continue;
+                        AppendNetplayInputLocked(room, ev, defPlayer);
+                    }
+                }
+                else
+                {
+                    AppendNetplayInputLocked(room, payload, defPlayer);
+                }
+
+                if (room.InputEvents.Count > 256)
+                {
+                    room.InputEvents.RemoveRange(0, room.InputEvents.Count - 256);
+                }
+
+                statusCode = 200;
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["inputSeq"] = room.InputSeq;
+                res["frameSeq"] = room.FrameSeq;
+                res["hostAlive"] = (nowMs - room.LastHostSeenMs) <= 90000L;
+                return res;
+            }
+        }
+
+        private static void AppendNetplayInputLocked(NetplayRoomState room, Dictionary<string, object> ev, int defaultPlayer)
+        {
+            int btn = -1;
+            if (ev.ContainsKey("btn") && ev["btn"] != null) int.TryParse(ev["btn"].ToString(), out btn);
+            if (btn < 0 || btn > 15) return;
+            bool down = false;
+            if (ev.ContainsKey("down") && ev["down"] != null)
+            {
+                try { down = Convert.ToBoolean(ev["down"]); } catch { down = false; }
+            }
+            int player = defaultPlayer;
+            if (ev.ContainsKey("player") && ev["player"] != null) int.TryParse(ev["player"].ToString(), out player);
+            player = (player == 1) ? 1 : 0;
+            room.InputSeq++;
+            NetplayInputEventInfo info = new NetplayInputEventInfo();
+            info.seq = room.InputSeq;
+            info.btn = btn;
+            info.down = down;
+            info.player = player;
+            room.InputEvents.Add(info);
+        }
+
+        private Dictionary<string, object> PollNetplayRoom(string rawCode, string token, long sinceSeq, out int statusCode)
+        {
+            string code = NormalizeNetplayCode(rawCode);
+            lock (_netplayLock)
+            {
+                long nowMs = NetplayNowMs();
+                PruneNetplayRoomsLocked(nowMs);
+                NetplayRoomState room;
+                if (!_netplayRooms.TryGetValue(code, out room))
+                {
+                    statusCode = 404;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Room closed" }, { "hostAlive", false } };
+                }
+                bool isHost = !string.IsNullOrEmpty(token) && string.Equals(token, room.HostToken, StringComparison.Ordinal);
+                bool isGuest = !string.IsNullOrEmpty(token) && string.Equals(token, room.GuestToken, StringComparison.Ordinal);
+                if (!isHost && !isGuest)
+                {
+                    statusCode = 403;
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Unauthorized room token" } };
+                }
+                if (isHost) room.LastHostSeenMs = nowMs;
+                if (isGuest) room.LastGuestSeenMs = nowMs;
+                List<NetplayInputEventInfo> eventsOut = new List<NetplayInputEventInfo>();
+                if (isHost)
+                {
+                    for (int i = 0; i < room.InputEvents.Count; i++)
+                    {
+                        if (room.InputEvents[i].seq > sinceSeq) eventsOut.Add(room.InputEvents[i]);
+                    }
+                }
+                bool guestOn = IsNetplayGuestActive(room, nowMs);
+                statusCode = 200;
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["room"] = BuildNetplayPublicDict(room, nowMs);
+                res["hostAlive"] = (nowMs - room.LastHostSeenMs) <= 90000L;
+                res["hasGuest"] = guestOn;
+                res["guestName"] = guestOn ? (room.GuestName ?? "Player 2") : "";
+                res["frameSeq"] = room.FrameSeq;
+                res["inputSeq"] = room.InputSeq;
+                res["events"] = eventsOut;
+                return res;
+            }
+        }
+
+        private Dictionary<string, object> LeaveNetplayRoom(string rawCode, string token, out int statusCode)
+        {
+            string code = NormalizeNetplayCode(rawCode);
+            lock (_netplayLock)
+            {
+                NetplayRoomState room;
+                if (!_netplayRooms.TryGetValue(code, out room))
+                {
+                    statusCode = 200;
+                    return new Dictionary<string, object> { { "ok", true }, { "closed", true } };
+                }
+                if (string.Equals(token, room.HostToken, StringComparison.Ordinal))
+                {
+                    _netplayRooms.Remove(code);
+                    statusCode = 200;
+                    return new Dictionary<string, object> { { "ok", true }, { "closed", true } };
+                }
+                if (string.Equals(token, room.GuestToken, StringComparison.Ordinal))
+                {
+                    room.GuestToken = "";
+                    room.GuestName = "";
+                    room.LastGuestSeenMs = 0;
+                    statusCode = 200;
+                    return new Dictionary<string, object> { { "ok", true }, { "closed", false } };
+                }
+                statusCode = 403;
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Invalid token" } };
+            }
+        }
+
+        private static byte[] ReadRawBytesLimited(HttpListenerRequest req, int maxBytes)
+        {
+            if (req == null || !req.HasEntityBody) return new byte[0];
+            using (MemoryStream ms = new MemoryStream())
+            {
+                byte[] buf = new byte[8192];
+                int total = 0;
+                int read;
+                while (total < maxBytes && (read = req.InputStream.Read(buf, 0, Math.Min(buf.Length, maxBytes - total))) > 0)
+                {
+                    ms.Write(buf, 0, read);
+                    total += read;
+                }
+                return ms.ToArray();
+            }
+        }
+
+        private Dictionary<string, object> DetectUsbCoaxTuners()
+        {
+            List<Dictionary<string, object>> found = new List<Dictionary<string, object>>();
+            List<string> audioNames = new List<string>();
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe") ?? "";
+
+            if (!string.IsNullOrEmpty(ffmpegExe))
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = ffmpegExe;
+                    psi.Arguments = "-hide_banner -list_devices true -f dshow -i dummy";
+                    psi.UseShellExecute = false;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    psi.CreateNoWindow = true;
+                    using (Process p = Process.Start(psi))
+                    {
+                        string stdErr = p.StandardError.ReadToEnd();
+                        p.WaitForExit(5000);
+                        List<string> vidNames = new List<string>();
+                        string mode = "";
+                        string[] lines = (stdErr ?? "").Replace("\r\n", "\n").Split('\n');
+                        foreach (string rawLn in lines)
+                        {
+                            string ln = rawLn ?? "";
+                            string low = ln.ToLowerInvariant();
+                            if (low.Contains("directshow video devices")) { mode = "video"; continue; }
+                            if (low.Contains("directshow audio devices")) { mode = "audio"; continue; }
+                            if (low.Contains("alternative name")) continue;
+                            Match mq = Regex.Match(ln, "\"([^\"]+)\"");
+                            if (!mq.Success) continue;
+                            string devName = mq.Groups[1].Value.Trim();
+                            if (string.IsNullOrEmpty(devName)) continue;
+                            if (low.Contains("(video)") || mode == "video")
+                            {
+                                if (!vidNames.Contains(devName)) vidNames.Add(devName);
+                            }
+                            if (low.Contains("(audio)") || mode == "audio")
+                            {
+                                if (!audioNames.Contains(devName)) audioNames.Add(devName);
+                            }
+                        }
+                        string defAudio = "";
+                        foreach (string a in audioNames)
+                        {
+                            string al = a.ToLowerInvariant();
+                            if (al.Contains("usb") || al.Contains("av") || al.Contains("capture") || al.Contains("wintv") || al.Contains("tuner") || al.Contains("line"))
+                            {
+                                defAudio = a;
+                                break;
+                            }
+                        }
+                        if (string.IsNullOrEmpty(defAudio) && audioNames.Count > 0) defAudio = audioNames[0];
+                        List<Dictionary<string, object>> alsaChoices = new List<Dictionary<string, object>>();
+                        foreach (string a in audioNames)
+                        {
+                            alsaChoices.Add(new Dictionary<string, object> { { "alsaId", a }, { "name", a } });
+                        }
+                        foreach (string v in vidNames)
+                        {
+                            found.Add(new Dictionary<string, object>
+                            {
+                                { "id", "dshow:" + v },
+                                { "kind", "analog_capture" },
+                                { "name", v },
+                                { "detail", "DirectShow USB Coax / Capture (" + v + ")" },
+                                { "videoDevice", v },
+                                { "audioDevice", defAudio },
+                                { "alsaChoices", alsaChoices },
+                                { "supportedStandards", new string[] { "ANALOG_RF" } },
+                                { "canAutoScan", true }
+                            });
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                ProcessStartInfo psiPs = new ProcessStartInfo();
+                psiPs.FileName = "powershell.exe";
+                psiPs.Arguments = "-NoProfile -Command \"Get-CimInstance Win32_PnPEntity | Where-Object { $_.Name -match 'TV|Tuner|BDA|Hauppauge|WinTV|AVerMedia|MyGica|ATSC|DVB|RTL283|Coax' -and $_.Status -eq 'OK' } | Select-Object -ExpandProperty Name\"";
+                psiPs.UseShellExecute = false;
+                psiPs.RedirectStandardOutput = true;
+                psiPs.CreateNoWindow = true;
+                using (Process p = Process.Start(psiPs))
+                {
+                    string outTxt = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(5000);
+                    foreach (string rawLn in (outTxt ?? "").Replace("\r\n", "\n").Split('\n'))
+                    {
+                        string pname = rawLn.Trim();
+                        if (string.IsNullOrEmpty(pname)) continue;
+                        bool exists = false;
+                        foreach (Dictionary<string, object> d in found)
+                        {
+                            if (string.Equals(d["name"].ToString(), pname, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                        }
+                        if (!exists)
+                        {
+                            found.Add(new Dictionary<string, object>
+                            {
+                                { "id", "winbda:" + ShortHash(pname) },
+                                { "kind", "digital_bda" },
+                                { "name", pname },
+                                { "detail", "Windows BDA USB Tuner" },
+                                { "supportedStandards", new string[] { "ATSC", "QAM", "DVBT", "ANALOG_RF" } },
+                                { "canAutoScan", !string.IsNullOrEmpty(ffmpegExe) }
+                            });
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            lock (_syncLock)
+            {
+                _detectedUsbTuners = found;
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "platform", "win32" },
+                { "tuners", found },
+                { "tools", new Dictionary<string, object> { { "ffmpeg", ffmpegExe } } }
+            };
+        }
+
+        private Dictionary<string, object> BuildUsbTunerStatePayload()
+        {
+            List<Dictionary<string, object>> standards = new List<Dictionary<string, object>>();
+            standards.Add(new Dictionary<string, object> { { "id", "ANALOG_RF" }, { "label", "Analog Coax / RF Capture (DirectShow)" } });
+            standards.Add(new Dictionary<string, object> { { "id", "ATSC" }, { "label", "ATSC Digital Antenna (US / CA / MX)" } });
+            standards.Add(new Dictionary<string, object> { { "id", "QAM" }, { "label", "ClearQAM Digital Cable (Coax)" } });
+            standards.Add(new Dictionary<string, object> { { "id", "DVBT" }, { "label", "DVB-T / DVB-T2 Antenna" } });
+
+            List<Dictionary<string, object>> tunersSnap;
+            List<UsbCoaxPlaylistInfo> plsSnap;
+            lock (_syncLock)
+            {
+                tunersSnap = new List<Dictionary<string, object>>(_detectedUsbTuners);
+                plsSnap = _state.UsbTunerPlaylists != null ? new List<UsbCoaxPlaylistInfo>(_state.UsbTunerPlaylists) : new List<UsbCoaxPlaylistInfo>();
+            }
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe") ?? "";
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "tuners", tunersSnap },
+                { "playlists", plsSnap },
+                { "standards", standards },
+                { "tools", new Dictionary<string, object> { { "ffmpeg", ffmpegExe } } }
+            };
+        }
+
+        private Dictionary<string, object> BuildDvrStatePayload()
+        {
+            List<IptvSourceInfo> srcs;
+            List<IptvChannelInfo> chs;
+            List<DvrRecordingInfo> recs;
+            lock (_syncLock)
+            {
+                srcs = _state.IptvSources != null ? new List<IptvSourceInfo>(_state.IptvSources) : new List<IptvSourceInfo>();
+                chs = _state.IptvChannels != null ? new List<IptvChannelInfo>(_state.IptvChannels) : new List<IptvChannelInfo>();
+                recs = _state.DvrRecordings != null ? new List<DvrRecordingInfo>(_state.DvrRecordings) : new List<DvrRecordingInfo>();
+            }
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe") ?? "";
+            Dictionary<string, object> storage = new Dictionary<string, object>
+            {
+                { "dvrDir", GetDvrStorageDir() },
+                { "maxStorageGb", _state.DvrMaxStorageGb > 0 ? _state.DvrMaxStorageGb : 50 },
+                { "usedBytes", 0L },
+                { "autoPrune", _state.DvrAutoPrune },
+                { "autoIndex", _state.DvrAutoIndex }
+            };
+            return new Dictionary<string, object>
+            {
+                { "sources", srcs },
+                { "channels", chs },
+                { "recordings", recs },
+                { "storage", storage },
+                { "activeRecordingCount", 0 },
+                { "scheduledCount", 0 },
+                { "ffmpegAvailable", !string.IsNullOrEmpty(ffmpegExe) },
+                { "usbTuner", BuildUsbTunerStatePayload() }
+            };
+        }
+
+        private string GetUsbTunerPlaylistText(string plId, string baseUrl, out string fileNameOut)
+        {
+            fileNameOut = "usb_coax_antenna.m3u";
+            UsbCoaxPlaylistInfo target = null;
+            lock (_syncLock)
+            {
+                if (_state.UsbTunerPlaylists != null)
+                {
+                    foreach (UsbCoaxPlaylistInfo p in _state.UsbTunerPlaylists)
+                    {
+                        if (string.IsNullOrEmpty(plId) || p.id == plId) { target = p; break; }
+                    }
+                }
+            }
+            if (target == null) return "";
+            fileNameOut = !string.IsNullOrEmpty(target.fileName) ? target.fileName : "usb_coax_antenna.m3u";
+            if (!string.IsNullOrEmpty(target.m3uPath) && File.Exists(target.m3uPath))
+            {
+                try { return File.ReadAllText(target.m3uPath, Encoding.UTF8); } catch { }
+            }
+            return target.m3uContent ?? "";
+        }
+
+        private bool ScanOrConvertUsbCoaxToM3u(Dictionary<string, object> payload, string baseUrl, out Dictionary<string, object> resultOut)
+        {
+            string devId = payload.ContainsKey("deviceId") && payload["deviceId"] != null ? payload["deviceId"].ToString().Trim() : "";
+            string std = payload.ContainsKey("standard") && payload["standard"] != null ? payload["standard"].ToString().Trim().ToUpperInvariant() : "ANALOG_RF";
+            string rawName = payload.ContainsKey("name") && payload["name"] != null ? payload["name"].ToString().Trim() : "";
+            string rawFile = payload.ContainsKey("fileName") && payload["fileName"] != null ? payload["fileName"].ToString().Trim() : "";
+            string chName = payload.ContainsKey("channelName") && payload["channelName"] != null ? payload["channelName"].ToString().Trim() : "";
+            string freqOrCh = payload.ContainsKey("freqMhz") && payload["freqMhz"] != null ? payload["freqMhz"].ToString().Trim() : "";
+            string vDev = payload.ContainsKey("videoDevice") && payload["videoDevice"] != null ? payload["videoDevice"].ToString().Trim() : "";
+            string aDev = payload.ContainsKey("audioDevice") && payload["audioDevice"] != null ? payload["audioDevice"].ToString().Trim() : "";
+            string scanOutput = payload.ContainsKey("scanOutput") && payload["scanOutput"] != null ? payload["scanOutput"].ToString() : "";
+            if (string.IsNullOrEmpty(scanOutput) && payload.ContainsKey("channelsConf") && payload["channelsConf"] != null)
+            {
+                scanOutput = payload["channelsConf"].ToString();
+            }
+
+            Dictionary<string, object> detect = DetectUsbCoaxTuners();
+            List<Dictionary<string, object>> tuners = detect["tuners"] as List<Dictionary<string, object>>;
+            Dictionary<string, object> sel = null;
+            if (tuners != null)
+            {
+                foreach (Dictionary<string, object> t in tuners)
+                {
+                    if (!string.IsNullOrEmpty(devId) && t["id"].ToString() == devId) { sel = t; break; }
+                }
+                if (sel == null && tuners.Count > 0) sel = tuners[0];
+            }
+
+            string cleanBase = (baseUrl ?? "").Trim().TrimEnd('/');
+            List<Dictionary<string, string>> parsedChannels = new List<Dictionary<string, string>>();
+            if (!string.IsNullOrEmpty(scanOutput) && scanOutput.Trim().Length > 0)
+            {
+                string[] lines = scanOutput.Replace("\r\n", "\n").Split('\n');
+                int seq = 0;
+                foreach (string rawLn in lines)
+                {
+                    string ln = rawLn.Trim();
+                    if (string.IsNullOrEmpty(ln) || ln.StartsWith("#")) continue;
+                    string[] parts = ln.Split(':');
+                    if (parts.Length >= 4)
+                    {
+                        seq++;
+                        string cname = parts[0].Trim();
+                        string cfreq = parts[1].Trim();
+                        string csid = parts[parts.Length - 1].Trim();
+                        string qs = "mode=dvb&channel=" + Uri.EscapeDataString(cname) + "&freq=" + Uri.EscapeDataString(cfreq) + "&program=" + Uri.EscapeDataString(csid);
+                        string sUrl = (!string.IsNullOrEmpty(cleanBase) ? cleanBase : "") + "/api/dvr/usb-tuner/stream?" + qs;
+                        parsedChannels.Add(new Dictionary<string, string>
+                        {
+                            { "num", seq.ToString() },
+                            { "name", cname },
+                            { "streamUrl", sUrl }
+                        });
+                    }
+                }
+                if (parsedChannels.Count == 0)
+                {
+                    resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Could not parse any channels from scan output." } };
+                    return false;
+                }
+            }
+            else if (std == "ANALOG_RF")
+            {
+                if (string.IsNullOrEmpty(vDev) && sel != null && sel.ContainsKey("videoDevice")) vDev = sel["videoDevice"].ToString();
+                if (string.IsNullOrEmpty(aDev) && sel != null && sel.ContainsKey("audioDevice")) aDev = sel["audioDevice"].ToString();
+                if (string.IsNullOrEmpty(vDev))
+                {
+                    resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "No USB DirectShow video/coax capture device detected. Plug in your USB coaxial capture dongle or paste scan output." } };
+                    return false;
+                }
+                string label = !string.IsNullOrEmpty(chName) ? chName : ("Coax Analog (" + vDev + ")");
+                string num = !string.IsNullOrEmpty(freqOrCh) ? freqOrCh : "3";
+                string qs = "mode=analog&video=" + Uri.EscapeDataString(vDev) + (!string.IsNullOrEmpty(aDev) ? ("&audio=" + Uri.EscapeDataString(aDev)) : "");
+                string sUrl = (!string.IsNullOrEmpty(cleanBase) ? cleanBase : "") + "/api/dvr/usb-tuner/stream?" + qs;
+                parsedChannels.Add(new Dictionary<string, string>
+                {
+                    { "num", num },
+                    { "name", label },
+                    { "streamUrl", sUrl }
+                });
+            }
+            else
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "On Windows, select 'ANALOG_RF' for USB DirectShow coax capture or paste/upload a channels.conf scan table to generate .M3U." } };
+                return false;
+            }
+
+            string m3uFile = SafeM3uFileName(!string.IsNullOrEmpty(rawFile) ? rawFile : rawName);
+            string plTitle = !string.IsNullOrEmpty(rawName) ? rawName : Path.GetFileNameWithoutExtension(m3uFile).Replace('_', ' ');
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("#EXTM3U x-tvg-name=\"" + plTitle.Replace("\"", "'") + "\"");
+            foreach (Dictionary<string, string> ch in parsedChannels)
+            {
+                sb.AppendLine(string.Format("#EXTINF:-1 tvg-id=\"usbcoax.{0}\" tvg-chno=\"{0}\" tvg-name=\"{1}\" group-title=\"USB Coax Antenna\",{0} {1}", ch["num"], ch["name"].Replace(",", " ")));
+                sb.AppendLine(ch["streamUrl"]);
+            }
+            string m3uText = sb.ToString();
+            string m3uPath = Path.Combine(GetUsbTunerPlaylistsDir(), m3uFile);
+            File.WriteAllText(m3uPath, m3uText, Encoding.UTF8);
+
+            UsbCoaxPlaylistInfo plInfo = new UsbCoaxPlaylistInfo();
+            plInfo.id = ShortHash(m3uFile + "|" + DateTime.UtcNow.Ticks);
+            plInfo.name = plTitle;
+            plInfo.fileName = m3uFile;
+            plInfo.m3uPath = m3uPath;
+            plInfo.standard = std;
+            plInfo.deviceId = sel != null ? sel["id"].ToString() : "";
+            plInfo.deviceName = sel != null ? sel["name"].ToString() : "USB Coax Tuner";
+            plInfo.channelCount = parsedChannels.Count;
+            plInfo.downloadUrl = "/api/dvr/usb-tuner/playlist.m3u?id=" + plInfo.id;
+            plInfo.createdAtMs = ToUnixMs(DateTime.UtcNow);
+            plInfo.m3uContent = m3uText;
+
+            lock (_syncLock)
+            {
+                if (_state.UsbTunerPlaylists == null) _state.UsbTunerPlaylists = new List<UsbCoaxPlaylistInfo>();
+                _state.UsbTunerPlaylists.RemoveAll(delegate(UsbCoaxPlaylistInfo x) { return x.fileName == m3uFile; });
+                _state.UsbTunerPlaylists.Insert(0, plInfo);
+                SaveState();
+            }
+
+            Dictionary<string, object> impRes;
+            bool autoImp = !payload.ContainsKey("autoImport") || Convert.ToBoolean(payload["autoImport"]);
+            bool okImp = autoImp ? ImportIptvM3uSource(plTitle, "", m3uText, m3uFile, "USB_COAX", out impRes) : false;
+
+            resultOut = new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "playlist", plInfo },
+                { "m3uPath", m3uPath },
+                { "m3uContent", m3uText },
+                { "downloadUrl", plInfo.downloadUrl },
+                { "channelCount", parsedChannels.Count },
+                { "imported", okImp },
+                { "scanLog", "Generated " + m3uFile + " (" + parsedChannels.Count + " channels) at " + m3uPath }
+            };
+            AppendLog("USB Coax generated " + m3uFile + " (" + parsedChannels.Count + " ch)");
+            return true;
+        }
+
+        private bool ImportIptvM3uSource(string name, string m3uUrl, string rawContent, string fileName, string kindOverride, out Dictionary<string, object> resultOut)
+        {
+            string body = rawContent ?? "";
+            if (string.IsNullOrEmpty(body.Trim()) && !string.IsNullOrEmpty(m3uUrl))
+            {
+                try
+                {
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Encoding = Encoding.UTF8;
+                        body = wc.DownloadString(m3uUrl);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Failed to download M3U: " + ex.Message } };
+                    return false;
+                }
+            }
+            if (string.IsNullOrEmpty(body.Trim()))
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "Provide .m3u content or M3U URL." } };
+                return false;
+            }
+            string srcKey = !string.IsNullOrEmpty(m3uUrl) ? m3uUrl : ("file:" + (!string.IsNullOrEmpty(fileName) ? fileName : name));
+            string srcId = "src_" + ShortHash(srcKey);
+            string srcName = !string.IsNullOrEmpty(name) ? name : (!string.IsNullOrEmpty(fileName) ? Path.GetFileNameWithoutExtension(fileName) : "IPTV M3U");
+            string kind = !string.IsNullOrEmpty(kindOverride) ? kindOverride : (!string.IsNullOrEmpty(m3uUrl) ? "M3U_URL" : "M3U_FILE");
+
+            List<IptvChannelInfo> parsed = new List<IptvChannelInfo>();
+            string pendingName = "";
+            string pendingNum = "";
+            string pendingGroup = "Live TV";
+            string pendingTvg = "";
+            string[] lines = body.Replace("\r\n", "\n").Split('\n');
+            int seq = 0;
+            foreach (string rawLn in lines)
+            {
+                string ln = rawLn.Trim();
+                if (string.IsNullOrEmpty(ln)) continue;
+                if (ln.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
+                {
+                    int comma = ln.LastIndexOf(',');
+                    pendingName = (comma >= 0) ? ln.Substring(comma + 1).Trim() : "";
+                    Match mNum = Regex.Match(ln, "tvg-chno=\"([^\"]*)\"", RegexOptions.IgnoreCase);
+                    pendingNum = mNum.Success ? mNum.Groups[1].Value : "";
+                    Match mGrp = Regex.Match(ln, "group-title=\"([^\"]*)\"", RegexOptions.IgnoreCase);
+                    pendingGroup = mGrp.Success && !string.IsNullOrEmpty(mGrp.Groups[1].Value) ? mGrp.Groups[1].Value : "Live TV";
+                    Match mTvg = Regex.Match(ln, "tvg-id=\"([^\"]*)\"", RegexOptions.IgnoreCase);
+                    pendingTvg = mTvg.Success ? mTvg.Groups[1].Value : "";
+                    continue;
+                }
+                if (ln.StartsWith("#")) continue;
+                if (!ln.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !ln.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                    !ln.StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase) &&
+                    !ln.StartsWith("/"))
+                {
+                    continue;
+                }
+                seq++;
+                IptvChannelInfo ch = new IptvChannelInfo();
+                ch.id = "ch_" + ShortHash(srcId + "|" + ln + "|" + seq);
+                ch.sourceId = srcId;
+                ch.sourceName = srcName;
+                ch.name = !string.IsNullOrEmpty(pendingName) ? pendingName : ("Channel " + seq);
+                ch.number = !string.IsNullOrEmpty(pendingNum) ? pendingNum : seq.ToString();
+                ch.groupTitle = pendingGroup;
+                ch.streamUrl = ln;
+                ch.tvgId = pendingTvg;
+                parsed.Add(ch);
+                pendingName = "";
+                pendingNum = "";
+                pendingTvg = "";
+            }
+            if (parsed.Count == 0)
+            {
+                resultOut = new Dictionary<string, object> { { "ok", false }, { "error", "No valid channels found in .m3u playlist." } };
+                return false;
+            }
+            IptvSourceInfo src = new IptvSourceInfo();
+            src.id = srcId;
+            src.name = srcName;
+            src.kind = kind;
+            src.url = m3uUrl ?? "";
+            src.channelCount = parsed.Count;
+            src.updatedAt = ToUnixMs(DateTime.UtcNow);
+
+            lock (_syncLock)
+            {
+                if (_state.IptvSources == null) _state.IptvSources = new List<IptvSourceInfo>();
+                if (_state.IptvChannels == null) _state.IptvChannels = new List<IptvChannelInfo>();
+                _state.IptvSources.RemoveAll(delegate(IptvSourceInfo s) { return s.id == srcId; });
+                _state.IptvSources.Add(src);
+                _state.IptvChannels.RemoveAll(delegate(IptvChannelInfo c) { return c.sourceId == srcId; });
+                _state.IptvChannels.AddRange(parsed);
+                SaveState();
+            }
+            resultOut = new Dictionary<string, object> { { "ok", true }, { "source", src }, { "channelCount", parsed.Count } };
+            return true;
+        }
+
+        private bool DeleteIptvSource(string sourceId)
+        {
+            if (string.IsNullOrEmpty(sourceId)) return false;
+            lock (_syncLock)
+            {
+                if (_state.IptvSources == null) return false;
+                int before = _state.IptvSources.Count;
+                _state.IptvSources.RemoveAll(delegate(IptvSourceInfo s) { return s.id == sourceId; });
+                if (_state.IptvChannels != null) _state.IptvChannels.RemoveAll(delegate(IptvChannelInfo c) { return c.sourceId == sourceId; });
+                if (_state.IptvSources.Count != before)
+                {
+                    SaveState();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool ToggleIptvChannelFavorite(string channelId)
+        {
+            if (string.IsNullOrEmpty(channelId)) return false;
+            lock (_syncLock)
+            {
+                if (_state.IptvChannels == null) return false;
+                foreach (IptvChannelInfo c in _state.IptvChannels)
+                {
+                    if (c.id == channelId)
+                    {
+                        c.isFavorite = !c.isFavorite;
+                        SaveState();
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void ServeWindowsUsbTunerStream(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe");
+            string mode = (req.QueryString["mode"] ?? "analog").Trim().ToLowerInvariant();
+            string vDev = (req.QueryString["video"] ?? "").Trim();
+            string aDev = (req.QueryString["audio"] ?? "").Trim();
+            string outFmt = (req.QueryString["format"] ?? "ts").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(ffmpegExe) || mode != "analog" || string.IsNullOrEmpty(vDev))
+            {
+                res.StatusCode = 501;
+                res.Close();
+                return;
+            }
+            string inp = "video=" + vDev + (!string.IsNullOrEmpty(aDev) ? (":audio=" + aDev) : "");
+            string mux = (outFmt == "mp4")
+                ? "-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof pipe:1"
+                : "-f mpegts pipe:1";
+            string args = string.Format("-hide_banner -loglevel error -f dshow -rtbufsize 64M -i \"{0}\" -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -b:v 4500k -c:a aac -ac 2 -b:a 160k {1}", inp.Replace("\"", "\\\""), mux);
+            StreamFfmpegPipeToResponse(ffmpegExe, args, (outFmt == "mp4") ? "video/mp4" : "video/mp2t", res);
+        }
+
+        private static string ParseQueryParam(string query, string key)
+        {
+            if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(key)) return "";
+            string clean = query.TrimStart('?');
+            foreach (string pair in clean.Split('&'))
+            {
+                int eq = pair.IndexOf('=');
+                string k = eq >= 0 ? Uri.UnescapeDataString(pair.Substring(0, eq).Replace("+", " ")) : Uri.UnescapeDataString(pair.Replace("+", " "));
+                if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return eq >= 0 ? Uri.UnescapeDataString(pair.Substring(eq + 1).Replace("+", " ")) : "";
+                }
+            }
+            return "";
+        }
+
+        private void ServeIptvChannelStream(HttpListenerRequest req, HttpListenerResponse res, string channelId, bool headOnly)
+        {
+            IptvChannelInfo ch = null;
+            lock (_syncLock)
+            {
+                if (_state.IptvChannels != null)
+                {
+                    foreach (IptvChannelInfo c in _state.IptvChannels)
+                    {
+                        if (c.id == channelId) { ch = c; break; }
+                    }
+                }
+            }
+            if (ch == null || string.IsNullOrEmpty(ch.streamUrl))
+            {
+                res.StatusCode = 404;
+                res.Close();
+                return;
+            }
+            if (headOnly)
+            {
+                res.StatusCode = 200;
+                res.ContentType = "video/mp4";
+                res.AddHeader("Access-Control-Allow-Origin", "*");
+                res.AddHeader("Cache-Control", "no-store");
+                res.Close();
+                return;
+            }
+            if (ch.streamUrl.Contains("/api/dvr/usb-tuner/stream"))
+            {
+                Uri parsedU;
+                if (Uri.TryCreate(ch.streamUrl.StartsWith("/") ? ("http://localhost" + ch.streamUrl) : ch.streamUrl, UriKind.Absolute, out parsedU))
+                {
+                    string vDev = ParseQueryParam(parsedU.Query, "video");
+                    string aDev = ParseQueryParam(parsedU.Query, "audio");
+                    string ffmpegExeU = FindWindowsExe("ffmpeg.exe");
+                    if (!string.IsNullOrEmpty(ffmpegExeU) && !string.IsNullOrEmpty(vDev))
+                    {
+                        string inp = "video=" + vDev + (!string.IsNullOrEmpty(aDev) ? (":audio=" + aDev) : "");
+                        string args = string.Format("-hide_banner -loglevel error -f dshow -rtbufsize 64M -i \"{0}\" -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -b:v 4500k -c:a aac -ac 2 -b:a 160k -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof pipe:1", inp.Replace("\"", "\\\""));
+                        if (!StreamFfmpegPipeToResponse(ffmpegExeU, args, "video/mp4", res))
+                        {
+                            res.StatusCode = 503;
+                            res.Close();
+                        }
+                        return;
+                    }
+                }
+            }
+            string ffmpegExe = FindWindowsExe("ffmpeg.exe");
+            if (string.IsNullOrEmpty(ffmpegExe))
+            {
+                res.StatusCode = 502;
+                res.Close();
+                return;
+            }
+            string escapedUrl = ch.streamUrl.Replace("\"", "\\\"");
+            string compatMode = (req.QueryString["compat"] ?? "").Trim().ToLowerInvariant();
+            string tcFlag = (req.QueryString["transcode"] ?? "0").Trim().ToLowerInvariant();
+            bool forceTc = (tcFlag == "1" || tcFlag == "true" || tcFlag == "yes");
+            bool isHdhr = ch.streamUrl.ToLowerInvariant().Contains(":5004/")
+                || (ch.groupTitle != null && ch.groupTitle.ToLowerInvariant().Contains("hdhomerun"))
+                || (ch.sourceName != null && ch.sourceName.ToLowerInvariant().Contains("hdhomerun"));
+            string reconnectArg = (ch.streamUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || ch.streamUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                ? "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 4 "
+                : "";
+            string copyArgs = string.Format("-hide_banner -loglevel error {0}-i \"{1}\" -c:v copy -c:a aac -ac 2 -b:a 192k -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof pipe:1", reconnectArg, escapedUrl);
+            string h264Args = string.Format("-hide_banner -loglevel error {0}-i \"{1}\" -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -c:a aac -ac 2 -b:a 160k -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof pipe:1", reconnectArg, escapedUrl);
+            string firstArgs = (forceTc || (compatMode == "roku" && isHdhr)) ? h264Args : copyArgs;
+            string secondArgs = (firstArgs == h264Args) ? copyArgs : h264Args;
+            if (!StreamFfmpegPipeToResponse(ffmpegExe, firstArgs, "video/mp4", res))
+            {
+                if (!StreamFfmpegPipeToResponse(ffmpegExe, secondArgs, "video/mp4", res))
+                {
+                    try
+                    {
+                        res.StatusCode = 503;
+                        res.Close();
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private bool StreamFfmpegPipeToResponse(string ffmpegExe, string args, string contentType, HttpListenerResponse res)
+        {
+            Process proc = null;
+            bool headersSent = false;
+            BeginStream();
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = ffmpegExe;
+                psi.Arguments = args;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.CreateNoWindow = true;
+                proc = Process.Start(psi);
+                byte[] buf = new byte[65536];
+                int firstRead = proc.StandardOutput.BaseStream.Read(buf, 0, buf.Length);
+                if (firstRead <= 0)
+                {
+                    return false;
+                }
+                res.StatusCode = 200;
+                res.ContentType = contentType;
+                res.AddHeader("Access-Control-Allow-Origin", "*");
+                res.AddHeader("Cache-Control", "no-store");
+                headersSent = true;
+                res.OutputStream.Write(buf, 0, firstRead);
+                while (true)
+                {
+                    int n = proc.StandardOutput.BaseStream.Read(buf, 0, buf.Length);
+                    if (n <= 0) break;
+                    res.OutputStream.Write(buf, 0, n);
+                }
+                res.OutputStream.Flush();
+                res.Close();
+                return true;
+            }
+            catch
+            {
+                return headersSent;
+            }
+            finally
+            {
+                try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+                try { if (proc != null) proc.Dispose(); } catch { }
+                EndStream();
+            }
+        }
+
+        private void RefreshLiveTvPageUi()
+        {
+            if (_lstLiveChannels == null) return;
+            _lstLiveChannels.Items.Clear();
+            lock (_syncLock)
+            {
+                if (_state.IptvChannels != null)
+                {
+                    foreach (IptvChannelInfo c in _state.IptvChannels)
+                    {
+                        _lstLiveChannels.Items.Add(string.Format("[{0}] {1} ({2}) -> {3}", c.number, c.name, c.sourceName, c.streamUrl));
+                    }
+                }
+                if (_txtUsbM3uPreview != null && _state.UsbTunerPlaylists != null && _state.UsbTunerPlaylists.Count > 0)
+                {
+                    _txtUsbM3uPreview.Text = _state.UsbTunerPlaylists[0].m3uContent ?? "";
+                }
+            }
+        }
+
+        private void RunDetectUsbTunersUi()
+        {
+            Dictionary<string, object> det = DetectUsbCoaxTuners();
+            List<Dictionary<string, object>> tuners = det["tuners"] as List<Dictionary<string, object>>;
+            if (_lstUsbTuners != null)
+            {
+                _lstUsbTuners.Items.Clear();
+                if (tuners != null && tuners.Count > 0)
+                {
+                    foreach (Dictionary<string, object> t in tuners)
+                    {
+                        _lstUsbTuners.Items.Add(t["name"] + " — " + t["detail"]);
+                    }
+                    _lstUsbTuners.SelectedIndex = 0;
+                    if (_lblUsbTunerStatus != null) _lblUsbTunerStatus.Text = "Detected " + tuners.Count + " USB tuner / capture device(s).";
+                }
+                else
+                {
+                    _lstUsbTuners.Items.Add("No DirectShow / BDA USB coaxial devices detected.");
+                    if (_lblUsbTunerStatus != null) _lblUsbTunerStatus.Text = "No USB coax hardware found. Plug in your USB capture/tuner stick or convert an existing channels.conf file.";
+                }
+            }
+        }
+
+        private void RunScanToM3uUi()
+        {
+            string selDevId = "";
+            if (_lstUsbTuners != null && _lstUsbTuners.SelectedIndex >= 0 && _lstUsbTuners.SelectedIndex < _detectedUsbTuners.Count)
+            {
+                selDevId = _detectedUsbTuners[_lstUsbTuners.SelectedIndex]["id"].ToString();
+            }
+            string stdRaw = (_cmbUsbStandard != null && _cmbUsbStandard.SelectedItem != null) ? _cmbUsbStandard.SelectedItem.ToString().Split(' ')[0] : "ANALOG_RF";
+            Dictionary<string, object> pl = new Dictionary<string, object>
+            {
+                { "deviceId", selDevId },
+                { "standard", stdRaw },
+                { "channelName", _txtUsbChannelName != null ? _txtUsbChannelName.Text.Trim() : "Coax Antenna" },
+                { "freqMhz", _txtUsbFreqOrCh != null ? _txtUsbFreqOrCh.Text.Trim() : "3" },
+                { "fileName", _txtUsbPlaylistFile != null ? _txtUsbPlaylistFile.Text.Trim() : "usb_coax_antenna.m3u" },
+                { "autoImport", true }
+            };
+            Dictionary<string, object> res;
+            bool ok = ScanOrConvertUsbCoaxToM3u(pl, GetLanUrl(), out res);
+            if (ok)
+            {
+                if (_txtUsbM3uPreview != null && res.ContainsKey("m3uContent")) _txtUsbM3uPreview.Text = res["m3uContent"].ToString();
+                if (_lblUsbTunerStatus != null) _lblUsbTunerStatus.Text = "Saved & imported: " + res["m3uPath"];
+                RefreshLiveTvPageUi();
+            }
+            else
+            {
+                string err = res.ContainsKey("error") ? res["error"].ToString() : "Scan failed.";
+                if (_lblUsbTunerStatus != null) _lblUsbTunerStatus.Text = err;
+                MessageBox.Show(this, err, "USB Coax Scanner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void RunConvertScanFileToM3uUi()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "Select DVB channels.conf / w_scan Output File";
+                ofd.Filter = "Tuner Scan (*.conf;*.txt)|*.conf;*.txt|All Files (*.*)|*.*";
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                string rawScan = File.ReadAllText(ofd.FileName, Encoding.UTF8);
+                Dictionary<string, object> pl = new Dictionary<string, object>
+                {
+                    { "standard", "ATSC" },
+                    { "scanOutput", rawScan },
+                    { "fileName", _txtUsbPlaylistFile != null ? _txtUsbPlaylistFile.Text.Trim() : "usb_coax_antenna.m3u" },
+                    { "autoImport", true }
+                };
+                Dictionary<string, object> res;
+                if (ScanOrConvertUsbCoaxToM3u(pl, GetLanUrl(), out res))
+                {
+                    if (_txtUsbM3uPreview != null) _txtUsbM3uPreview.Text = res["m3uContent"].ToString();
+                    if (_lblUsbTunerStatus != null) _lblUsbTunerStatus.Text = "Converted -> " + res["m3uPath"];
+                    RefreshLiveTvPageUi();
+                }
+                else
+                {
+                    MessageBox.Show(this, res.ContainsKey("error") ? res["error"].ToString() : "Conversion failed.", "Convert to .M3U", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void RunImportM3uFileUi()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "Import .M3U / .M3U8 Playlist";
+                ofd.Filter = "M3U Playlists (*.m3u;*.m3u8)|*.m3u;*.m3u8|All Files (*.*)|*.*";
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                string raw = File.ReadAllText(ofd.FileName, Encoding.UTF8);
+                Dictionary<string, object> res;
+                if (ImportIptvM3uSource(Path.GetFileNameWithoutExtension(ofd.FileName), "", raw, Path.GetFileName(ofd.FileName), "", out res))
+                {
+                    if (_txtUsbM3uPreview != null) _txtUsbM3uPreview.Text = raw;
+                    RefreshLiveTvPageUi();
+                }
+                else
+                {
+                    MessageBox.Show(this, res.ContainsKey("error") ? res["error"].ToString() : "Import failed.", "Import .M3U", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void RunExportLastM3uUi()
+        {
+            string fname;
+            string body = GetUsbTunerPlaylistText("", GetLanUrl(), out fname);
+            if (string.IsNullOrEmpty(body) && _txtUsbM3uPreview != null) body = _txtUsbM3uPreview.Text;
+            if (string.IsNullOrEmpty(body) || body.StartsWith("# Generated"))
+            {
+                MessageBox.Show(this, "Generate or import a .m3u playlist first.", "Export .M3U", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.FileName = string.IsNullOrEmpty(fname) ? "usb_coax_antenna.m3u" : fname;
+                sfd.Filter = "M3U Playlist (*.m3u)|*.m3u";
+                if (sfd.ShowDialog(this) == DialogResult.OK)
+                {
+                    File.WriteAllText(sfd.FileName, body, Encoding.UTF8);
+                    MessageBox.Show(this, "Exported .m3u to:\n" + sfd.FileName, "Export .M3U", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
         }
 
         [STAThread]

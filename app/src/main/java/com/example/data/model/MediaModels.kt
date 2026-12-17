@@ -47,7 +47,7 @@ enum class MediaSortOption(val label: String) {
 enum class MainTab(val label: String) {
     HOME("Home"),
     LIBRARY("Library"),
-    UP_NEXT("Up Next"),
+    LIVE_TV("Live TV"),
     COLLECTIONS("Vault"),
     SETTINGS("Settings")
 }
@@ -66,6 +66,54 @@ enum class PlayerResizeMode(val label: String) {
     FIT("Fit"),
     FILL("Fill"),
     ZOOM("Zoom")
+}
+
+enum class AudioNightModeLevel(
+    val shortLabel: String,
+    val title: String,
+    val description: String,
+    val thresholdDb: Float,
+    val ratio: Float,
+    val makeupGainDb: Float,
+    val limiterCeilingDb: Float,
+    val attackMs: Float,
+    val releaseMs: Float
+) {
+    OFF(
+        shortLabel = "Off",
+        title = "Standard",
+        description = "Unprocessed full dynamic range audio",
+        thresholdDb = 0f,
+        ratio = 1.0f,
+        makeupGainDb = 0f,
+        limiterCeilingDb = -0.2f,
+        attackMs = 10f,
+        releaseMs = 200f
+    ),
+    BALANCED(
+        shortLabel = "DRC",
+        title = "Balanced DRC",
+        description = "Gently boosts quiet dialogue (+5 dB) and tames sudden loud peaks",
+        thresholdDb = -20f,
+        ratio = 3.2f,
+        makeupGainDb = 5.0f,
+        limiterCeilingDb = -1.5f,
+        attackMs = 10f,
+        releaseMs = 220f
+    ),
+    NIGHT(
+        shortLabel = "Night",
+        title = "Night Mode",
+        description = "Strong dialogue boost (+9.5 dB) & firm peak clamp (-3 dBFS) for late-night viewing",
+        thresholdDb = -25f,
+        ratio = 6.5f,
+        makeupGainDb = 9.5f,
+        limiterCeilingDb = -3.0f,
+        attackMs = 6f,
+        releaseMs = 260f
+    );
+
+    val isEnabled: Boolean get() = this != OFF
 }
 
 data class MediaItem(
@@ -105,7 +153,11 @@ data class MediaItem(
     val offlineFilePath: String = "",
     val offlineSubtitlePath: String = "",
     val downloadedBytes: Long = 0L,
-    val downloadedAt: Long = 0L
+    val downloadedAt: Long = 0L,
+    val originServerId: String = "",
+    val originServerName: String = "",
+    val originItemId: String = "",
+    val isFederatedPeer: Boolean = false
 ) {
     val isDownloadedOffline: Boolean
         get() = offlineFilePath.isNotBlank()

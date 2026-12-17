@@ -2,6 +2,7 @@ package com.example.player
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
@@ -10,11 +11,16 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.example.data.model.AudioNightModeLevel
 import com.example.data.model.LiveChannelPlaybackInfo
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaSourceType
@@ -56,6 +62,7 @@ data class PlaybackUiState(
     val transcodeQuality: TranscodeQuality = TranscodeQuality.ORIGINAL,
     val transcodeCodec: TranscodeCodec = TranscodeCodec.H264,
     val isTranscoding: Boolean = false,
+    val nightMode: AudioNightModeLevel = AudioNightModeLevel.OFF,
     val errorMessage: String? = null
 ) {
     val hasActiveMedia: Boolean get() = currentItem != null
@@ -87,12 +94,26 @@ class MediaPlaybackController(
             resizeMode = preferences.playerResizeMode,
             transcodeMode = preferences.transcodeMode,
             transcodeQuality = preferences.transcodeQuality,
-            transcodeCodec = preferences.transcodeCodec
+            transcodeCodec = preferences.transcodeCodec,
+            nightMode = preferences.audioNightMode
         )
     )
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
+    @OptIn(UnstableApi::class)
+    private val drcAudioProcessor = DrcAudioProcessor(preferences.audioNightMode)
+
     private val httpDataSourceFactory = OkHttpStreamDataSource.Factory(context.applicationContext)
+    private val customStreamHeaders = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+    fun registerStreamHeaders(url: String, userAgent: String, referer: String) {
+        val headers = HashMap<String, String>()
+        if (userAgent.isNotBlank()) headers["User-Agent"] = userAgent
+        if (referer.isNotBlank()) headers["Referer"] = referer
+        if (headers.isNotEmpty()) {
+            customStreamHeaders[url] = headers
+        }
+    }
 
     private val resolvingDataSourceFactory = ResolvingDataSource.Factory(
         DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory),
@@ -109,6 +130,9 @@ class MediaPlaybackController(
                     ?: ApiClient.getTokenForUrl(context.applicationContext, uriString)
                     ?: preferences.pairingToken.takeIf { it.isNotBlank() && resolvedUrl.contains("/api/") }
                 val mergedHeaders = HashMap(dataSpec.httpRequestHeaders)
+                customStreamHeaders[uriString]?.forEach { (k, v) ->
+                    if (!mergedHeaders.containsKey(k)) mergedHeaders[k] = v
+                }
                 if (!token.isNullOrBlank() && !mergedHeaders.containsKey("Authorization") && resolvedUrl.contains("/api/")) {
                     mergedHeaders["Authorization"] = "Bearer $token"
                 }
@@ -120,7 +144,23 @@ class MediaPlaybackController(
         }
     )
 
-    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+    @OptIn(UnstableApi::class)
+    private val renderersFactory = object : DefaultRenderersFactory(context.applicationContext) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean
+        ): AudioSink {
+            return DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(drcAudioProcessor))
+                .build()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext, renderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -281,6 +321,16 @@ class MediaPlaybackController(
             )
         if (useTranscode && offlineVideoFile == null) {
             builder.setMimeType(MimeTypes.VIDEO_MP4)
+        } else if (offlineVideoFile == null) {
+            val rawLower = mediaUri.toString().substringBefore('?').lowercase(java.util.Locale.US)
+            when {
+                rawLower.endsWith(".m3u8") || mediaUri.toString().contains("m3u8", ignoreCase = true) -> {
+                    builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+                rawLower.endsWith(".mpd") -> {
+                    builder.setMimeType(MimeTypes.APPLICATION_MPD)
+                }
+            }
         }
         val offlineSubFile = item.offlineSubtitlePath
             .takeIf { it.isNotBlank() }
@@ -334,6 +384,7 @@ class MediaPlaybackController(
         val effectiveQueue = if (queue.any { it.id == item.id }) queue else listOf(item) + queue
         val targetIndex = effectiveQueue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
         val startPosition = when {
+            item.mediaType == MediaType.LIVE_STREAM && overrideStartPositionMs == null -> 0L
             overrideStartPositionMs != null -> overrideStartPositionMs.coerceAtLeast(0L)
             startFromBeginning -> 0L
             else -> item.playbackPositionMs.coerceAtLeast(0L)
@@ -624,6 +675,20 @@ class MediaPlaybackController(
         val next = modes[(_uiState.value.resizeMode.ordinal + 1) % modes.size]
         preferences.playerResizeMode = next
         _uiState.update { it.copy(resizeMode = next) }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun setNightMode(level: AudioNightModeLevel) {
+        drcAudioProcessor.level = level
+        preferences.audioNightMode = level
+        _uiState.update { it.copy(nightMode = level) }
+    }
+
+    fun cycleNightMode(): AudioNightModeLevel {
+        val levels = AudioNightModeLevel.entries
+        val next = levels[(_uiState.value.nightMode.ordinal + 1) % levels.size]
+        setNightMode(next)
+        return next
     }
 
     fun expandPlayer() {

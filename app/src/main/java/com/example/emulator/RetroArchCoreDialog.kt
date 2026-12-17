@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
@@ -71,6 +72,7 @@ fun GamesRetroArchLoaderBanner(
     config: RetroArchConfig,
     onSelectEngine: (EmulationEngineMode) -> Unit,
     onOpenCoreLoader: () -> Unit,
+    onJoinMultiplayerRoom: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isRetro = config.engineMode == EmulationEngineMode.RETROARCH
@@ -136,17 +138,34 @@ fun GamesRetroArchLoaderBanner(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = onOpenCoreLoader,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ArcadeAccent.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("games_retroarch_config_btn")
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = ArcadeAccent, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Cores", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ArcadeAccent)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onJoinMultiplayerRoom != null) {
+                        OutlinedButton(
+                            onClick = onJoinMultiplayerRoom,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFC084FC).copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("games_join_2p_btn")
+                        ) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = Color(0xFFC084FC), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Join 2P", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC084FC))
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenCoreLoader,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ArcadeAccent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("games_retroarch_config_btn")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, tint = ArcadeAccent, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cores", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ArcadeAccent)
+                    }
                 }
             }
 

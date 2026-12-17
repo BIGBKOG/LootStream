@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,7 +61,8 @@ fun AddMediaActionSheet(
     onPickGalleryVideos: () -> Unit,
     onImportDocumentFiles: () -> Unit,
     onAddStreamUrl: () -> Unit,
-    onConnectHost: () -> Unit
+    onConnectHost: () -> Unit,
+    onOpenIptvDvr: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     ModalBottomSheet(
@@ -88,6 +90,15 @@ fun AddMediaActionSheet(
                 subtitle = s.addMediaHostDesc,
                 testTag = "sheet_connect_host",
                 onClick = { onDismiss(); onConnectHost() }
+            )
+
+            AddMediaSheetRow(
+                icon = Icons.Default.LiveTv,
+                tint = NeonCyan,
+                title = "IPTV, M3U8, XML & HDHomeRun DVR",
+                subtitle = "Import .m3u / .xml channels, auto-find HDHomeRun tuners, & record DVR",
+                testTag = "sheet_open_iptv_dvr",
+                onClick = { onDismiss(); onOpenIptvDvr() }
             )
 
             AddMediaSheetRow(

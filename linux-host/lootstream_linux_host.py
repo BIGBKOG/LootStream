@@ -45,8 +45,15 @@ from lootstream_arcade_tv import (
     build_phone_controller_html,
     generate_qr_png,
 )
+from lootstream_dvr import (
+    DvrManager,
+    discover_hdhomerun_devices,
+)
+from lootstream_usb_tuner import UsbCoaxTunerManager
+from lootstream_unified_peers import UnifiedPeerManager
+from lootstream_netplay import NetplayRoomManager
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 DEFAULT_GITHUB_REPO = (os.environ.get("LOOTSTREAM_GITHUB_REPO") or "BIGBKOG/LootStream").strip()
 UPDATE_CHECK_INTERVAL_SEC = 60
 DISCOVERY_PORT = 8766
@@ -1396,7 +1403,52 @@ def _normalize_transcode_codec(raw: Optional[str]) -> str:
     val = str(raw or "").strip().lower()
     if val in ("hevc", "h265", "x265"):
         return "hevc"
+    if val in ("av1", "av01", "svtav1", "libsvtav1"):
+        return "av1"
     return "h264"
+
+
+def _normalize_idle_optimize_codec(raw: Optional[str]) -> str:
+    val = str(raw or "").strip().lower()
+    if val in ("av1", "av01", "svtav1", "libsvtav1"):
+        return "av1"
+    if val in ("hevc", "h265", "x265"):
+        return "hevc"
+    return "auto"
+
+
+def _detect_linux_cpu_info() -> dict:
+    model = ""
+    flags: set = set()
+    cores = os.cpu_count() or 1
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
+        for ln in cpuinfo.splitlines():
+            low = ln.lower()
+            if not model and (low.startswith("model name") or low.startswith("hardware")):
+                parts = ln.split(":", 1)
+                if len(parts) == 2 and parts[1].strip():
+                    model = parts[1].strip()
+            if not flags and (low.startswith("flags") or low.startswith("features")):
+                parts = ln.split(":", 1)
+                if len(parts) == 2:
+                    flags = set(parts[1].strip().lower().split())
+            if model and flags:
+                break
+    except Exception:
+        pass
+    if not model:
+        try:
+            import platform
+            model = platform.processor() or platform.machine() or "CPU"
+        except Exception:
+            model = "CPU"
+    return {
+        "model": model,
+        "cores": int(cores),
+        "avx2": "avx2" in flags,
+        "avx512": any(f.startswith("avx512") for f in flags),
+    }
 
 
 def _normalize_transcode_bitrate(raw: Optional[str]) -> str:
@@ -1481,6 +1533,7 @@ def detect_transcode_capabilities(force_refresh: bool = False) -> dict:
     ffmpeg_bin = shutil.which("ffmpeg")
     ffprobe_bin = shutil.which("ffprobe")
     intel_node, amd_node, gpu_devices = _scan_linux_drm_devices()
+    cpu_info = _detect_linux_cpu_info()
 
     listed_encoders: set = set()
     if ffmpeg_bin:
@@ -1506,14 +1559,14 @@ def detect_transcode_capabilities(force_refresh: bool = False) -> dict:
     if ffmpeg_bin:
         # Probe Intel QSV
         if intel_node or any(d.get("vendor") == "intel" for d in gpu_devices):
-            for enc in ("h264_qsv", "hevc_qsv"):
+            for enc in ("h264_qsv", "hevc_qsv", "av1_qsv"):
                 if enc in listed_encoders:
                     qargs = ["-qsv_device", intel_node] if intel_node else []
                     qargs += ["-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12", "-c:v", enc]
                     if _probe_ffmpeg_encoder(ffmpeg_bin, qargs):
                         intel_qsv.append(enc)
             if intel_node:
-                for enc in ("h264_vaapi", "hevc_vaapi"):
+                for enc in ("h264_vaapi", "hevc_vaapi", "av1_vaapi"):
                     if enc in listed_encoders:
                         vargs = ["-vaapi_device", intel_node, "-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", enc]
                         if _probe_ffmpeg_encoder(ffmpeg_bin, vargs):
@@ -1521,26 +1574,47 @@ def detect_transcode_capabilities(force_refresh: bool = False) -> dict:
 
         # Probe AMD AMF & VA-API
         if amd_node or any(d.get("vendor") == "amd" for d in gpu_devices):
-            for enc in ("h264_amf", "hevc_amf"):
+            for enc in ("h264_amf", "hevc_amf", "av1_amf"):
                 if enc in listed_encoders:
                     aargs = ["-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12", "-c:v", enc]
                     if _probe_ffmpeg_encoder(ffmpeg_bin, aargs):
                         amd_amf.append(enc)
             if amd_node:
-                for enc in ("h264_vaapi", "hevc_vaapi"):
+                for enc in ("h264_vaapi", "hevc_vaapi", "av1_vaapi"):
                     if enc in listed_encoders:
                         vargs = ["-vaapi_device", amd_node, "-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", enc]
                         if _probe_ffmpeg_encoder(ffmpeg_bin, vargs):
                             amd_vaapi.append(enc)
 
-        for enc in ("libx264", "libx265"):
+        if "libx264" in listed_encoders:
+            software_encs.append("libx264")
+        for enc in ("libx265", "libsvtav1", "librav1e", "libaom-av1"):
             if enc in listed_encoders:
-                software_encs.append(enc)
+                sargs = ["-f", "lavfi", "-i", "color=c=black:s=256x144:r=24", "-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", enc]
+                if _probe_ffmpeg_encoder(ffmpeg_bin, sargs):
+                    software_encs.append(enc)
 
     intel_encoders = intel_qsv + intel_vaapi
     amd_encoders = amd_amf + amd_vaapi
     intel_avail = len(intel_encoders) > 0
     amd_avail = len(amd_encoders) > 0
+
+    hevc_hw = [e for e in (intel_qsv + amd_amf + intel_vaapi + amd_vaapi) if e.startswith("hevc_")]
+    av1_hw = [e for e in (intel_qsv + amd_amf + intel_vaapi + amd_vaapi) if e.startswith("av1_")]
+    hevc_sw = [e for e in software_encs if e == "libx265"]
+    av1_sw = [e for e in software_encs if e in ("libsvtav1", "librav1e", "libaom-av1")]
+    hevc_all = list(dict.fromkeys(hevc_hw + hevc_sw))
+    av1_all = list(dict.fromkeys(av1_hw + av1_sw))
+
+    supports_hevc = bool(ffmpeg_bin and ffprobe_bin and hevc_all)
+    supports_av1 = bool(ffmpeg_bin and ffprobe_bin and av1_all)
+    efficiency_supported = supports_hevc or supports_av1
+    if not ffmpeg_bin or not ffprobe_bin:
+        efficiency_disabled_reason = "FFmpeg and FFprobe must both be installed to safely convert H.264 files."
+    elif not efficiency_supported:
+        efficiency_disabled_reason = "No working HEVC (x265/QSV/AMF/VAAPI) or AV1 (SVT-AV1/QSV/AMF/VAAPI) encoders were detected on this CPU/GPU."
+    else:
+        efficiency_disabled_reason = ""
 
     if intel_qsv:
         default_backend = f"Intel QSV ({intel_qsv[0]})"
@@ -1559,6 +1633,10 @@ def detect_transcode_capabilities(force_refresh: bool = False) -> dict:
         "ffmpegAvailable": ffmpeg_bin is not None,
         "ffprobeAvailable": ffprobe_bin is not None,
         "ffmpegPath": ffmpeg_bin or "",
+        "ffprobePath": ffprobe_bin or "",
+        "cpuModel": cpu_info["model"],
+        "cpuCores": cpu_info["cores"],
+        "cpuAvx2": cpu_info["avx2"],
         "intelAvailable": intel_avail,
         "amdAvailable": amd_avail,
         "intelNode": intel_node or "",
@@ -1570,6 +1648,14 @@ def detect_transcode_capabilities(force_refresh: bool = False) -> dict:
         "amdVaapiEncoders": amd_vaapi,
         "amdEncoders": amd_encoders,
         "softwareEncoders": software_encs,
+        "hevcEncoders": hevc_all,
+        "av1Encoders": av1_all,
+        "supportsHevc": supports_hevc,
+        "supportsAv1": supports_av1,
+        "supportsHevcHw": len(hevc_hw) > 0,
+        "supportsAv1Hw": len(av1_hw) > 0,
+        "efficiencySupported": efficiency_supported,
+        "efficiencyDisabledReason": efficiency_disabled_reason,
         "gpuDevices": gpu_devices,
         "activeBackendLabel": default_backend,
     }
@@ -1604,11 +1690,25 @@ def build_transcode_candidates(
     amd_vaapi = list(caps.get("amdVaapiEncoders") or [])
     sw_encs = list(caps.get("softwareEncoders") or [])
 
-    qsv_enc = ("hevc_qsv" if (norm_codec == "hevc" and "hevc_qsv" in intel_qsv) else ("h264_qsv" if "h264_qsv" in intel_qsv else (intel_qsv[0] if intel_qsv else "")))
-    intel_va_enc = ("hevc_vaapi" if (norm_codec == "hevc" and "hevc_vaapi" in intel_vaapi) else ("h264_vaapi" if "h264_vaapi" in intel_vaapi else (intel_vaapi[0] if intel_vaapi else "")))
-    amf_enc = ("hevc_amf" if (norm_codec == "hevc" and "hevc_amf" in amd_amf) else ("h264_amf" if "h264_amf" in amd_amf else (amd_amf[0] if amd_amf else "")))
-    amd_va_enc = ("hevc_vaapi" if (norm_codec == "hevc" and "hevc_vaapi" in amd_vaapi) else ("h264_vaapi" if "h264_vaapi" in amd_vaapi else (amd_vaapi[0] if amd_vaapi else "")))
-    sw_enc = ("libx265" if (norm_codec == "hevc" and "libx265" in sw_encs) else "libx264")
+    def _pick(enc_list: List[str], prefix: str, fallback: str = "") -> str:
+        if norm_codec == "av1" and f"av1_{prefix}" in enc_list:
+            return f"av1_{prefix}"
+        if norm_codec == "hevc" and f"hevc_{prefix}" in enc_list:
+            return f"hevc_{prefix}"
+        if f"h264_{prefix}" in enc_list:
+            return f"h264_{prefix}"
+        return enc_list[0] if enc_list else fallback
+
+    qsv_enc = _pick(intel_qsv, "qsv")
+    intel_va_enc = _pick(intel_vaapi, "vaapi")
+    amf_enc = _pick(amd_amf, "amf")
+    amd_va_enc = _pick(amd_vaapi, "vaapi")
+    if norm_codec == "av1":
+        sw_enc = next((e for e in ("libsvtav1", "librav1e", "libaom-av1") if e in sw_encs), "libx264")
+    elif norm_codec == "hevc" and "libx265" in sw_encs:
+        sw_enc = "libx265"
+    else:
+        sw_enc = "libx264"
 
     order: List[str] = []
     if norm_mode == "intel":
@@ -1699,9 +1799,12 @@ def build_transcode_candidates(
             )
             candidates.append((f"AMD VA-API ({amd_va_enc})", cmd))
         elif backend == "sw":
+            sw_opts = ["-preset", "8"] if sw_enc == "libsvtav1" else (["-cpu-used", "6"] if sw_enc == "libaom-av1" else (["-speed", "8"] if sw_enc == "librav1e" else ["-preset", "veryfast"]))
             cmd = (
                 seek_args
-                + ["-i", input_path, "-vf", f"{scale_expr},format=yuv420p", "-c:v", sw_enc, "-preset", "veryfast", "-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-bufsize", eff_bitrate, "-g", "48"]
+                + ["-i", input_path, "-vf", f"{scale_expr},format=yuv420p", "-c:v", sw_enc]
+                + sw_opts
+                + ["-b:v", eff_bitrate, "-maxrate", eff_bitrate, "-bufsize", eff_bitrate, "-g", "48"]
                 + common_out
                 + mux_out
             )
@@ -1723,7 +1826,7 @@ class LinuxHostStore:
     ):
         self.lock = threading.RLock()
         self.state_path = state_path
-        self.server_id = hashlib.sha256(socket.gethostname().encode("utf-8")).hexdigest()[:12]
+        self.server_id = secrets.token_hex(6)
         self.server_name = server_name
         self.pin = pin.strip()
         self.port = port
@@ -1770,6 +1873,31 @@ class LinuxHostStore:
         self.transcode_max_height: int = 1080
         self.transcode_bitrate: str = "8M"
         self.transcode_hw_decode: bool = True
+        self.idle_optimize_enabled: bool = False
+        self.idle_optimize_codec: str = "auto"
+        self.idle_optimize_allow_cpu: bool = True
+        self.idle_optimize_converted_count: int = 0
+        self.idle_optimize_saved_bytes: int = 0
+        self._active_streams: int = 0
+        self._last_stream_ended_at: float = 0.0
+        self._stream_activity_lock = threading.Lock()
+        self._idle_opt_wake = threading.Event()
+        self._idle_opt_stop = threading.Event()
+        self._idle_opt_skip: Dict[str, str] = {}
+        self._idle_opt_thread: Optional[threading.Thread] = None
+        self._idle_opt_status: dict = {
+            "state": "disabled",
+            "currentItemId": "",
+            "currentItemTitle": "",
+            "currentFile": "",
+            "resolvedCodec": "",
+            "resolvedEncoder": "",
+            "progressPct": 0,
+            "processedCount": 0,
+            "h264QueuedCount": 0,
+            "lastMessage": "Idle optimization is turned off.",
+            "lastError": "",
+        }
 
         self.auto_check_updates: bool = True
         self.last_update_check_at: int = 0
@@ -1800,6 +1928,25 @@ class LinuxHostStore:
         self._relaunch_callback = None
         self._close_window_callback = None
         self.tv_game_sessions = RemoteTvGameSessionManager()
+        self.netplay = NetplayRoomManager()
+        self.dvr = DvrManager(
+            save_callback=self._save_state,
+            log_callback=self.log_event,
+            on_recording_completed=self._on_dvr_recording_completed,
+        )
+        self.usb_tuner = UsbCoaxTunerManager(
+            storage_root_fn=lambda: self.dvr.dvr_dir,
+            save_callback=self._save_state,
+            log_callback=self.log_event,
+        )
+        self.peers = UnifiedPeerManager(
+            self_server_id_fn=lambda: self.server_id,
+            self_server_name_fn=lambda: self.server_name,
+            self_port_fn=lambda: self.port,
+            self_scheme_fn=self.active_scheme,
+            save_callback=self._save_state,
+            log_callback=self.log_event,
+        )
 
         if self.state_path and os.path.isfile(self.state_path):
             _enforce_owner_only(os.path.dirname(self.state_path), is_dir=True)
@@ -1818,6 +1965,18 @@ class LinuxHostStore:
         self.scan_library()
         if self.remote_access_tailscale_enabled:
             threading.Thread(target=lambda: self.detect_tailscale_status(trigger_up=False), daemon=True).start()
+
+    def _on_dvr_recording_completed(self, rec: dict) -> None:
+        try:
+            dvr_dir = self.dvr.dvr_dir
+            if self.dvr.dvr_auto_index and dvr_dir and os.path.isdir(dvr_dir):
+                with self.lock:
+                    if dvr_dir not in self.folders:
+                        self.folders.append(dvr_dir)
+                        self._save_state()
+                self.scan_library()
+        except Exception:
+            pass
 
     def active_scheme(self) -> str:
         return "https" if self.https_active else "http"
@@ -1924,6 +2083,25 @@ class LinuxHostStore:
                 self.transcode_bitrate = _normalize_transcode_bitrate(data.get("transcodeBitrate"))
             if "transcodeHwDecode" in data:
                 self.transcode_hw_decode = bool(data.get("transcodeHwDecode", True))
+            if "idleOptimizeEnabled" in data:
+                self.idle_optimize_enabled = bool(data.get("idleOptimizeEnabled", False))
+            if "idleOptimizeCodec" in data:
+                self.idle_optimize_codec = _normalize_idle_optimize_codec(data.get("idleOptimizeCodec"))
+            if "idleOptimizeAllowCpu" in data:
+                self.idle_optimize_allow_cpu = bool(data.get("idleOptimizeAllowCpu", True))
+            if "idleOptimizeConvertedCount" in data:
+                try:
+                    self.idle_optimize_converted_count = max(0, int(data.get("idleOptimizeConvertedCount") or 0))
+                except Exception:
+                    pass
+            if "idleOptimizeSavedBytes" in data:
+                try:
+                    self.idle_optimize_saved_bytes = max(0, int(data.get("idleOptimizeSavedBytes") or 0))
+                except Exception:
+                    pass
+            self.dvr.load_state(data)
+            self.usb_tuner.load_state(data)
+            self.peers.load_state(data)
         except Exception:
             pass
 
@@ -1957,6 +2135,11 @@ class LinuxHostStore:
                         "transcodeMaxHeight": self.transcode_max_height,
                         "transcodeBitrate": self.transcode_bitrate,
                         "transcodeHwDecode": self.transcode_hw_decode,
+                        "idleOptimizeEnabled": self.idle_optimize_enabled,
+                        "idleOptimizeCodec": self.idle_optimize_codec,
+                        "idleOptimizeAllowCpu": self.idle_optimize_allow_cpu,
+                        "idleOptimizeConvertedCount": self.idle_optimize_converted_count,
+                        "idleOptimizeSavedBytes": self.idle_optimize_saved_bytes,
                         "folders": self.folders,
                         "tokens": sorted(self.tokens),
                         "progress": self.progress,
@@ -1971,6 +2154,9 @@ class LinuxHostStore:
                         "lastUpdateCheckAt": self.last_update_check_at,
                         "installedUpdateStamp": self.installed_update_stamp,
                         "dismissedUpdateStamp": self.dismissed_update_stamp,
+                        **self.dvr.export_state(),
+                        **self.usb_tuner.export_state(),
+                        **self.peers.export_state(),
                     },
                     f,
                     indent=2,
@@ -1979,8 +2165,649 @@ class LinuxHostStore:
         except Exception:
             pass
 
+    def begin_stream(self) -> None:
+        with self._stream_activity_lock:
+            self._active_streams += 1
+        self._idle_opt_wake.set()
+
+    def end_stream(self) -> None:
+        with self._stream_activity_lock:
+            self._active_streams = max(0, self._active_streams - 1)
+            self._last_stream_ended_at = time.monotonic()
+
+    def is_stream_busy(self, cooldown_sec: float = 25.0) -> Tuple[bool, int, int]:
+        with self._stream_activity_lock:
+            active = self._active_streams
+            last_end = self._last_stream_ended_at
+        if active > 0:
+            return True, active, int(cooldown_sec)
+        if last_end > 0 and cooldown_sec > 0:
+            elapsed = time.monotonic() - last_end
+            if elapsed < cooldown_sec:
+                return True, 0, max(1, int(cooldown_sec - elapsed + 0.99))
+        return False, 0, 0
+
+    def resolve_idle_optimize_encoder(
+        self,
+        caps: dict,
+        target_codec: Optional[str] = None,
+        allow_cpu: Optional[bool] = None,
+    ) -> Tuple[str, str, str]:
+        if not caps.get("ffmpegAvailable") or not caps.get("ffprobeAvailable"):
+            return "", "", ""
+        t_codec = _normalize_idle_optimize_codec(target_codec if target_codec is not None else self.idle_optimize_codec)
+        use_cpu = self.idle_optimize_allow_cpu if allow_cpu is None else bool(allow_cpu)
+
+        intel_qsv = list(caps.get("intelQsvEncoders") or [])
+        intel_va = list(caps.get("intelVaapiEncoders") or [])
+        amd_amf = list(caps.get("amdAmfEncoders") or [])
+        amd_va = list(caps.get("amdVaapiEncoders") or [])
+        sw_encs = list(caps.get("softwareEncoders") or [])
+
+        av1_hw = []
+        for enc in intel_qsv + amd_amf + intel_va + amd_va:
+            if enc.startswith("av1_") and enc not in av1_hw:
+                av1_hw.append(enc)
+        hevc_hw = []
+        for enc in intel_qsv + amd_amf + intel_va + amd_va:
+            if enc.startswith("hevc_") and enc not in hevc_hw:
+                hevc_hw.append(enc)
+        av1_sw = [e for e in ("libsvtav1", "librav1e", "libaom-av1") if e in sw_encs]
+        hevc_sw = [e for e in ("libx265",) if e in sw_encs]
+
+        candidates: List[Tuple[str, str, str]] = []
+        if t_codec == "av1":
+            for e in av1_hw:
+                candidates.append(("av1", e, "GPU"))
+            if use_cpu:
+                for e in av1_sw:
+                    candidates.append(("av1", e, "CPU"))
+        elif t_codec == "hevc":
+            for e in hevc_hw:
+                candidates.append(("hevc", e, "GPU"))
+            if use_cpu:
+                for e in hevc_sw:
+                    candidates.append(("hevc", e, "CPU"))
+        else:
+            for e in av1_hw:
+                candidates.append(("av1", e, "GPU"))
+            for e in hevc_hw:
+                candidates.append(("hevc", e, "GPU"))
+            if use_cpu:
+                if "libsvtav1" in av1_sw:
+                    candidates.append(("av1", "libsvtav1", "CPU"))
+                for e in hevc_sw:
+                    candidates.append(("hevc", e, "CPU"))
+                for e in av1_sw:
+                    if e != "libsvtav1":
+                        candidates.append(("av1", e, "CPU"))
+        return candidates[0] if candidates else ("", "", "")
+
+    def get_idle_optimize_status(self, caps: Optional[dict] = None) -> dict:
+        c = caps or detect_transcode_capabilities(force_refresh=False)
+        busy, active_streams, cooldown_rem = self.is_stream_busy(cooldown_sec=25.0)
+        with self.lock:
+            enabled = self.idle_optimize_enabled
+            target_codec = self.idle_optimize_codec
+            allow_cpu = self.idle_optimize_allow_cpu
+            converted = self.idle_optimize_converted_count
+            saved_bytes = self.idle_optimize_saved_bytes
+            status_copy = dict(self._idle_opt_status)
+        r_codec, r_enc, r_kind = self.resolve_idle_optimize_encoder(c, target_codec=target_codec, allow_cpu=allow_cpu)
+        supported = bool(c.get("efficiencySupported"))
+        usable_for_choice = bool(r_enc)
+        if not supported:
+            eff_state = "unsupported"
+        elif not enabled:
+            eff_state = "disabled"
+        elif not usable_for_choice:
+            eff_state = "unsupported"
+        elif status_copy.get("state") in ("transcoding", "scanning", "streaming_paused", "cooldown", "idle_complete"):
+            eff_state = status_copy["state"]
+        elif active_streams > 0:
+            eff_state = "streaming_paused"
+        elif busy:
+            eff_state = "cooldown"
+        else:
+            eff_state = status_copy.get("state") or "idle"
+
+        return {
+            "enabled": bool(enabled and supported),
+            "configuredEnabled": bool(enabled),
+            "targetCodec": target_codec,
+            "allowCpu": bool(allow_cpu),
+            "supported": supported,
+            "usableForSelection": usable_for_choice,
+            "disabledReason": c.get("efficiencyDisabledReason") or ("" if usable_for_choice else "No matching encoder for selected codec/CPU-fallback setting."),
+            "supportsHevc": bool(c.get("supportsHevc")),
+            "supportsAv1": bool(c.get("supportsAv1")),
+            "resolvedCodec": r_codec or status_copy.get("resolvedCodec") or "",
+            "resolvedEncoder": r_enc or status_copy.get("resolvedEncoder") or "",
+            "resolvedKind": r_kind,
+            "state": eff_state,
+            "activeStreams": active_streams,
+            "cooldownRemainingSec": cooldown_rem if busy and active_streams == 0 else 0,
+            "currentItemId": status_copy.get("currentItemId") or "",
+            "currentItemTitle": status_copy.get("currentItemTitle") or "",
+            "currentFile": status_copy.get("currentFile") or "",
+            "progressPct": int(status_copy.get("progressPct") or 0),
+            "processedCount": int(status_copy.get("processedCount") or 0),
+            "h264QueuedCount": int(status_copy.get("h264QueuedCount") or 0),
+            "convertedCount": int(converted),
+            "savedBytes": int(saved_bytes),
+            "lastMessage": status_copy.get("lastMessage") or "",
+            "lastError": status_copy.get("lastError") or "",
+        }
+
+    def start_idle_optimizer(self) -> None:
+        if self._idle_opt_thread is not None and self._idle_opt_thread.is_alive():
+            return
+        self._idle_opt_stop.clear()
+        t = threading.Thread(target=self._run_idle_optimizer_loop, daemon=True, name="lootstream-idle-opt")
+        self._idle_opt_thread = t
+        t.start()
+
+    def stop_idle_optimizer(self) -> None:
+        self._idle_opt_stop.set()
+        self._idle_opt_wake.set()
+
+    def wake_idle_optimizer(self, clear_skip: bool = False) -> None:
+        if clear_skip:
+            with self.lock:
+                self._idle_opt_skip.clear()
+        self._idle_opt_wake.set()
+
+    def _probe_media_streams(self, ffprobe_bin: str, file_path: str) -> Optional[dict]:
+        try:
+            raw = subprocess.check_output(
+                [
+                    ffprobe_bin,
+                    "-v", "error",
+                    "-show_entries", "format=duration:stream=index,codec_type,codec_name",
+                    "-of", "json",
+                    file_path,
+                ],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=8.0,
+            )
+            parsed = json.loads(raw or "{}")
+            streams = parsed.get("streams") or []
+            fmt_info = parsed.get("format") or {}
+            video_codec = ""
+            audio_codecs: List[str] = []
+            sub_codecs: List[str] = []
+            for st in streams:
+                stype = str(st.get("codec_type") or "").lower()
+                cname = str(st.get("codec_name") or "").lower()
+                if stype == "video" and not video_codec:
+                    video_codec = cname
+                elif stype == "audio":
+                    audio_codecs.append(cname)
+                elif stype == "subtitle":
+                    sub_codecs.append(cname)
+            dur_s = 0.0
+            try:
+                dur_s = float(fmt_info.get("duration") or 0.0)
+            except Exception:
+                dur_s = 0.0
+            return {
+                "videoCodec": video_codec,
+                "durationSec": dur_s,
+                "audioCodecs": audio_codecs,
+                "subtitleCodecs": sub_codecs,
+            }
+        except Exception:
+            return None
+
+    def _migrate_item_references(self, old_id: str, new_id: str) -> None:
+        if not old_id or not new_id or old_id == new_id:
+            return
+        with self.lock:
+            if old_id in self.progress and new_id not in self.progress:
+                self.progress[new_id] = self.progress.pop(old_id)
+            if old_id in self.metadata_by_id and new_id not in self.metadata_by_id:
+                self.metadata_by_id[new_id] = self.metadata_by_id.pop(old_id)
+
+    def _run_idle_optimizer_loop(self) -> None:
+        while not self._idle_opt_stop.is_set():
+            try:
+                self._idle_opt_wake.clear()
+                caps = detect_transcode_capabilities(force_refresh=False)
+                with self.lock:
+                    enabled = self.idle_optimize_enabled
+                    target_codec = self.idle_optimize_codec
+                    allow_cpu = self.idle_optimize_allow_cpu
+                if not enabled or not caps.get("efficiencySupported"):
+                    with self.lock:
+                        self._idle_opt_status.update({
+                            "state": "unsupported" if not caps.get("efficiencySupported") else "disabled",
+                            "currentItemId": "",
+                            "currentItemTitle": "",
+                            "currentFile": "",
+                            "progressPct": 0,
+                            "lastMessage": (
+                                caps.get("efficiencyDisabledReason")
+                                if not caps.get("efficiencySupported")
+                                else "Idle optimization is turned off."
+                            ),
+                        })
+                    self._idle_opt_wake.wait(timeout=15.0)
+                    continue
+
+                r_codec, r_enc, r_kind = self.resolve_idle_optimize_encoder(caps, target_codec=target_codec, allow_cpu=allow_cpu)
+                if not r_enc:
+                    with self.lock:
+                        self._idle_opt_status.update({
+                            "state": "unsupported",
+                            "currentItemId": "",
+                            "currentItemTitle": "",
+                            "currentFile": "",
+                            "progressPct": 0,
+                            "lastMessage": "No supported encoder available for selected codec/CPU settings.",
+                        })
+                    self._idle_opt_wake.wait(timeout=15.0)
+                    continue
+
+                busy, active_streams, cooldown_rem = self.is_stream_busy(cooldown_sec=25.0)
+                if busy:
+                    with self.lock:
+                        self._idle_opt_status.update({
+                            "state": "streaming_paused" if active_streams > 0 else "cooldown",
+                            "currentItemId": "",
+                            "currentItemTitle": "",
+                            "currentFile": "",
+                            "progressPct": 0,
+                            "lastMessage": (
+                                f"Paused while {active_streams} stream(s) are active."
+                                if active_streams > 0
+                                else f"Waiting {cooldown_rem}s cooldown after stream ended..."
+                            ),
+                        })
+                    self._idle_opt_wake.wait(timeout=min(5.0, max(1.5, float(cooldown_rem))))
+                    continue
+
+                ffprobe_bin = caps.get("ffprobePath") or ""
+                ffmpeg_bin = caps.get("ffmpegPath") or ""
+                if not ffprobe_bin or not ffmpeg_bin:
+                    self._idle_opt_wake.wait(timeout=15.0)
+                    continue
+
+                with self.lock:
+                    self._idle_opt_status.update({
+                        "state": "scanning",
+                        "resolvedCodec": r_codec,
+                        "resolvedEncoder": r_enc,
+                        "progressPct": 0,
+                        "lastMessage": "Scanning library for H.264 videos...",
+                    })
+                    catalog_snap = [dict(e) for e in self.catalog]
+                    skip_snap = dict(self._idle_opt_skip)
+
+                candidates = [
+                    e for e in catalog_snap
+                    if str(e.get("mediaType") or "").upper() not in ("AUDIO", "GAME")
+                    and Path(str(e.get("filePath") or "")).suffix.lower() in VIDEO_EXTS
+                ]
+
+                chosen_entry: Optional[dict] = None
+                chosen_probe: Optional[dict] = None
+                h264_queued = 0
+                checked = 0
+
+                for entry in candidates:
+                    if self._idle_opt_stop.is_set():
+                        break
+                    with self.lock:
+                        if not self.idle_optimize_enabled:
+                            break
+                    b_now, _, _ = self.is_stream_busy(cooldown_sec=25.0)
+                    if b_now:
+                        break
+                    fpath = str(entry.get("filePath") or "")
+                    if not fpath or not os.path.isfile(fpath):
+                        continue
+                    try:
+                        st = os.stat(fpath)
+                    except OSError:
+                        continue
+                    sig = f"{fpath}:{int(st.st_mtime)}:{st.st_size}:{r_codec}"
+                    if sig in skip_snap:
+                        continue
+                    checked += 1
+                    pinfo = self._probe_media_streams(ffprobe_bin, fpath)
+                    if not pinfo:
+                        continue
+                    vcodec = str(pinfo.get("videoCodec") or "").lower()
+                    if vcodec in ("h264", "avc", "avc1"):
+                        h264_queued += 1
+                        if chosen_entry is None:
+                            chosen_entry = entry
+                            chosen_probe = pinfo
+                            chosen_probe["sig"] = sig
+                            chosen_probe["origSize"] = st.st_size
+
+                if self._idle_opt_stop.is_set():
+                    break
+                b_after, _, _ = self.is_stream_busy(cooldown_sec=25.0)
+                if b_after or not self.idle_optimize_enabled:
+                    continue
+
+                if chosen_entry is None or chosen_probe is None:
+                    with self.lock:
+                        self._idle_opt_status.update({
+                            "state": "idle_complete",
+                            "currentItemId": "",
+                            "currentItemTitle": "",
+                            "currentFile": "",
+                            "progressPct": 0,
+                            "processedCount": checked,
+                            "h264QueuedCount": 0,
+                            "lastMessage": "All eligible videos are already optimized (HEVC/AV1) or skipped.",
+                        })
+                    self._idle_opt_wake.wait(timeout=30.0)
+                    continue
+
+                src_path = str(chosen_entry["filePath"])
+                src_p = Path(src_path)
+                orig_ext = src_p.suffix.lower()
+                audio_codecs = list(chosen_probe.get("audioCodecs") or [])
+                sub_codecs = list(chosen_probe.get("subtitleCodecs") or [])
+                mp4_audio_ok = all(ac in ("aac", "mp3", "ac3", "eac3", "flac", "opus", "alac", "mp2", "") for ac in audio_codecs)
+                mp4_subs_ok = all(sc in ("mov_text", "tx3g", "") for sc in sub_codecs)
+                if orig_ext in (".mp4", ".m4v", ".mov") and mp4_audio_ok and (not sub_codecs or mp4_subs_ok):
+                    out_ext = ".mp4"
+                else:
+                    out_ext = ".mkv"
+
+                tmp_path = str(src_p.parent / f".{src_p.stem}.lootstream_opt.tmp{out_ext}")
+                final_path = src_path if out_ext == orig_ext else str(src_p.with_suffix(out_ext))
+
+                pre_args: List[str] = []
+                vf_args: List[str] = []
+                enc_args: List[str] = []
+                intel_node = str(caps.get("intelNode") or "")
+                amd_node = str(caps.get("amdNode") or "")
+
+                if r_enc.endswith("_qsv"):
+                    if intel_node:
+                        pre_args = ["-qsv_device", intel_node]
+                    vf_args = ["-vf", "format=nv12"]
+                    qual = "27" if r_codec == "av1" else "23"
+                    enc_args = ["-c:v", r_enc, "-preset", "medium", "-global_quality", qual]
+                elif r_enc.endswith("_vaapi"):
+                    vnode = intel_node or amd_node
+                    if vnode:
+                        pre_args = ["-vaapi_device", vnode]
+                    vf_args = ["-vf", "format=nv12,hwupload"]
+                    qp = "28" if r_codec == "av1" else "23"
+                    enc_args = ["-c:v", r_enc, "-qp", qp]
+                elif r_enc.endswith("_amf"):
+                    vf_args = ["-vf", "format=nv12"]
+                    qp_i, qp_p = ("26", "28") if r_codec == "av1" else ("22", "24")
+                    enc_args = ["-c:v", r_enc, "-quality", "balanced", "-rc", "cqp", "-qp_i", qp_i, "-qp_p", qp_p]
+                elif r_enc == "libsvtav1":
+                    vf_args = ["-pix_fmt", "yuv420p"]
+                    enc_args = ["-c:v", "libsvtav1", "-preset", "6", "-crf", "30"]
+                elif r_enc == "librav1e":
+                    vf_args = ["-pix_fmt", "yuv420p"]
+                    enc_args = ["-c:v", "librav1e", "-speed", "6", "-qp", "100"]
+                elif r_enc == "libaom-av1":
+                    vf_args = ["-pix_fmt", "yuv420p"]
+                    enc_args = ["-c:v", "libaom-av1", "-cpu-used", "6", "-crf", "32", "-b:v", "0"]
+                else:
+                    vf_args = ["-pix_fmt", "yuv420p"]
+                    enc_args = ["-c:v", "libx265", "-preset", "medium", "-crf", "22"]
+
+                if out_ext == ".mp4":
+                    tag_args = ["-tag:v", "hvc1"] if r_codec == "hevc" else []
+                    map_args = ["-map", "0:v:0", "-map", "0:a?", "-c:a", "copy"]
+                    if sub_codecs and mp4_subs_ok:
+                        map_args += ["-map", "0:s?", "-c:s", "copy"]
+                    else:
+                        map_args += ["-sn"]
+                    mux_args = tag_args + ["-movflags", "+faststart"]
+                else:
+                    map_args = ["-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-c:a", "copy", "-c:s", "copy"]
+                    mux_args = []
+
+                cmd = (
+                    [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", "-progress", "pipe:1", "-nostats"]
+                    + pre_args
+                    + ["-i", src_path]
+                    + vf_args
+                    + enc_args
+                    + map_args
+                    + mux_args
+                    + [tmp_path]
+                )
+
+                dur_sec = float(chosen_probe.get("durationSec") or 0.0)
+                with self.lock:
+                    self._idle_opt_status.update({
+                        "state": "transcoding",
+                        "currentItemId": chosen_entry.get("id") or "",
+                        "currentItemTitle": chosen_entry.get("title") or src_p.name,
+                        "currentFile": src_p.name,
+                        "resolvedCodec": r_codec,
+                        "resolvedEncoder": r_enc,
+                        "progressPct": 0,
+                        "processedCount": checked,
+                        "h264QueuedCount": h264_queued,
+                        "lastMessage": f"Converting {chosen_entry.get('title') or src_p.name} ({r_enc})...",
+                        "lastError": "",
+                    })
+                self.log_event(f"Idle optimizer started: {src_p.name} -> {r_codec.upper()} ({r_enc})")
+
+                proc = None
+                aborted_reason = ""
+                try:
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except OSError:
+                        pass
+
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        bufsize=1,
+                    )
+
+                    def _progress_reader() -> None:
+                        if not proc or not proc.stdout:
+                            return
+                        try:
+                            for line in proc.stdout:
+                                ln = line.strip()
+                                if dur_sec > 0 and (ln.startswith("out_time_us=") or ln.startswith("out_time_ms=")):
+                                    raw_val = ln.split("=", 1)[1].strip()
+                                    try:
+                                        us = float(raw_val)
+                                        pct = max(0, min(99, int((us / 1_000_000.0) / dur_sec * 100.0)))
+                                        with self.lock:
+                                            self._idle_opt_status["progressPct"] = pct
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+
+                    reader_t = threading.Thread(target=_progress_reader, daemon=True)
+                    reader_t.start()
+
+                    while proc.poll() is None:
+                        if self._idle_opt_stop.is_set():
+                            aborted_reason = "Host shutting down."
+                            break
+                        with self.lock:
+                            still_enabled = self.idle_optimize_enabled
+                        if not still_enabled:
+                            aborted_reason = "Idle optimizer was disabled."
+                            break
+                        b_live, a_cnt, _ = self.is_stream_busy(cooldown_sec=0.0)
+                        if b_live and a_cnt > 0:
+                            aborted_reason = "Paused because a client stream started."
+                            break
+                        time.sleep(0.25)
+
+                    if aborted_reason:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=2.0)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                        try:
+                            if os.path.exists(tmp_path):
+                                os.remove(tmp_path)
+                        except OSError:
+                            pass
+                        with self.lock:
+                            self._idle_opt_status.update({
+                                "state": "streaming_paused" if "stream" in aborted_reason else "disabled",
+                                "progressPct": 0,
+                                "lastMessage": aborted_reason,
+                            })
+                        self.log_event(f"Idle optimizer aborted ({src_p.name}): {aborted_reason}")
+                        continue
+
+                    rc = proc.wait(timeout=5.0)
+                    stderr_txt = ""
+                    try:
+                        if proc.stderr:
+                            stderr_txt = (proc.stderr.read() or "").strip()
+                    except Exception:
+                        pass
+
+                    if rc != 0 or not os.path.isfile(tmp_path):
+                        try:
+                            if os.path.exists(tmp_path):
+                                os.remove(tmp_path)
+                        except OSError:
+                            pass
+                        with self.lock:
+                            self._idle_opt_skip[chosen_probe["sig"]] = "encode_failed"
+                            self._idle_opt_status.update({
+                                "state": "idle",
+                                "progressPct": 0,
+                                "lastError": stderr_txt[:240] or f"FFmpeg exited with code {rc}",
+                                "lastMessage": f"Skipped {src_p.name} after encoder error.",
+                            })
+                        self.log_event(f"Idle optimizer failed on {src_p.name}: rc={rc}")
+                        continue
+
+                    new_size = os.path.getsize(tmp_path)
+                    orig_size = int(chosen_probe["origSize"])
+                    verify_probe = self._probe_media_streams(ffprobe_bin, tmp_path)
+                    v_codec_out = str((verify_probe or {}).get("videoCodec") or "").lower()
+                    out_dur = float((verify_probe or {}).get("durationSec") or 0.0)
+                    expected_ok = v_codec_out in (("av1", "av01") if r_codec == "av1" else ("hevc", "h265"))
+                    dur_ok = True
+                    if dur_sec > 2.0 and out_dur > 0:
+                        dur_ok = abs(out_dur - dur_sec) <= max(5.0, dur_sec * 0.06)
+
+                    if not verify_probe or not expected_ok or not dur_ok or new_size < 4096:
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+                        with self.lock:
+                            self._idle_opt_skip[chosen_probe["sig"]] = "verify_failed"
+                            self._idle_opt_status.update({
+                                "state": "idle",
+                                "progressPct": 0,
+                                "lastError": "Output failed ffprobe verification; kept original H.264 file.",
+                                "lastMessage": f"Kept original {src_p.name} (verification failed).",
+                            })
+                        self.log_event(f"Idle optimizer discarded unverified output for {src_p.name}")
+                        continue
+
+                    if new_size >= orig_size:
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+                        with self.lock:
+                            self._idle_opt_skip[chosen_probe["sig"]] = "not_smaller"
+                            self._idle_opt_status.update({
+                                "state": "idle",
+                                "progressPct": 0,
+                                "lastMessage": f"Skipped {src_p.name}: original H.264 was already smaller.",
+                            })
+                        self.log_event(f"Idle optimizer skipped {src_p.name}: output ({new_size}) >= original ({orig_size})")
+                        continue
+
+                    # Safe replacement
+                    b_swap, a_swap, _ = self.is_stream_busy(cooldown_sec=0.0)
+                    if b_swap and a_swap > 0:
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+                        with self.lock:
+                            self._idle_opt_status.update({
+                                "state": "streaming_paused",
+                                "progressPct": 0,
+                                "lastMessage": "Paused before replacing file because a stream started.",
+                            })
+                        continue
+
+                    if final_path == src_path:
+                        os.replace(tmp_path, final_path)
+                    else:
+                        new_id = hashlib.sha256(final_path.encode("utf-8")).hexdigest()[:16]
+                        self._migrate_item_references(str(chosen_entry["id"]), new_id)
+                        os.replace(tmp_path, final_path)
+                        try:
+                            os.remove(src_path)
+                        except OSError:
+                            pass
+
+                    saved_delta = max(0, orig_size - new_size)
+                    with self.lock:
+                        self.idle_optimize_converted_count += 1
+                        self.idle_optimize_saved_bytes += saved_delta
+                        self._idle_opt_status.update({
+                            "progressPct": 100,
+                            "lastError": "",
+                            "lastMessage": f"Optimized {src_p.name} -> {r_codec.upper()} (saved {saved_delta / (1024 * 1024):.1f} MB)",
+                        })
+                        self._save_state()
+                    self.log_event(
+                        f"Idle optimizer converted {src_p.name} -> {r_codec.upper()} ({r_enc}), saved {saved_delta / (1024 * 1024):.1f} MB"
+                    )
+                    self.scan_library()
+                except Exception as exc:
+                    try:
+                        if proc is not None and proc.poll() is None:
+                            proc.kill()
+                    except Exception:
+                        pass
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except OSError:
+                        pass
+                    with self.lock:
+                        if chosen_probe and "sig" in chosen_probe:
+                            self._idle_opt_skip[chosen_probe["sig"]] = "exception"
+                        self._idle_opt_status.update({
+                            "state": "idle",
+                            "progressPct": 0,
+                            "lastError": str(exc)[:240],
+                            "lastMessage": f"Optimizer error on {src_p.name}",
+                        })
+                    time.sleep(3.0)
+            except Exception:
+                time.sleep(5.0)
+
     def get_transcode_payload(self, refresh: bool = False) -> dict:
         caps = detect_transcode_capabilities(force_refresh=refresh)
+        idle_info = self.get_idle_optimize_status(caps=caps)
         with self.lock:
             out = dict(caps)
             out["preferredVendor"] = self.transcode_vendor
@@ -1988,6 +2815,7 @@ class LinuxHostStore:
             out["defaultMaxHeight"] = self.transcode_max_height
             out["defaultBitrate"] = self.transcode_bitrate
             out["hwDecode"] = self.transcode_hw_decode
+            out["idleOptimize"] = idle_info
         return out
 
     def _ensure_profiles_initialized(self) -> None:
@@ -2279,10 +3107,21 @@ class LinuxHostStore:
         transcode_max_height: Optional[int] = None,
         transcode_bitrate: Optional[str] = None,
         transcode_hw_decode: Optional[bool] = None,
+        idle_optimize_enabled: Optional[bool] = None,
+        idle_optimize_codec: Optional[str] = None,
+        idle_optimize_allow_cpu: Optional[bool] = None,
     ) -> dict:
         restart_needed = False
         cert_msg = ""
         ts_turned_on = False
+        wake_opt = False
+        if idle_optimize_enabled is True:
+            caps_chk = detect_transcode_capabilities(force_refresh=False)
+            if not caps_chk.get("efficiencySupported"):
+                return {
+                    "ok": False,
+                    "error": caps_chk.get("efficiencyDisabledReason") or "This PC does not support HEVC or AV1 encoding.",
+                }
         with self.lock:
             if server_name is not None and server_name.strip():
                 self.server_name = server_name.strip()
@@ -2343,7 +3182,18 @@ class LinuxHostStore:
                 self.transcode_bitrate = _normalize_transcode_bitrate(transcode_bitrate)
             if transcode_hw_decode is not None:
                 self.transcode_hw_decode = bool(transcode_hw_decode)
+            if idle_optimize_enabled is not None:
+                self.idle_optimize_enabled = bool(idle_optimize_enabled)
+                wake_opt = True
+            if idle_optimize_codec is not None:
+                self.idle_optimize_codec = _normalize_idle_optimize_codec(idle_optimize_codec)
+                wake_opt = True
+            if idle_optimize_allow_cpu is not None:
+                self.idle_optimize_allow_cpu = bool(idle_optimize_allow_cpu)
+                wake_opt = True
             self._save_state()
+        if wake_opt:
+            self.wake_idle_optimizer(clear_skip=False)
         if ts_turned_on:
             self.detect_tailscale_status(trigger_up=False)
 
@@ -4594,7 +5444,7 @@ class LinuxHostStore:
             return fresh
         return None
 
-    def build_public_items(self) -> List[dict]:
+    def build_public_items(self, include_peers: bool = True, dedupe: bool = False) -> List[dict]:
         with self.lock:
             # Map seriesName -> shared show poster / overview so episodes share show art seamlessly
             series_poster_map: Dict[str, str] = {}
@@ -4697,8 +5547,16 @@ class LinuxHostStore:
                 item_out["watchStatus"] = prog.get("watchStatus", "UNWATCHED")
                 item_out["playCount"] = prog.get("playCount", 0)
                 item_out["lastPlayedAt"] = prog.get("lastPlayedAt", 0)
+                item_out["originServerId"] = self.server_id
+                item_out["originServerName"] = self.server_name
+                item_out["originItemId"] = entry["id"]
+                item_out["isFederatedPeer"] = False
                 items.append(item_out)
-            return items
+        if include_peers:
+            items.extend(self.peers.build_peer_public_items())
+        if dedupe:
+            items = self.peers.deduplicate_items_for_web(items)
+        return items
 
     def get_public_items(self) -> List[dict]:
         return self.build_public_items()
@@ -5095,11 +5953,17 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json_body(self) -> dict:
+    def _read_raw_body(self) -> bytes:
         length = int(self.headers.get("Content-Length", "0") or "0")
         if length <= 0:
+            return b""
+        return self.rfile.read(length)
+
+    def _read_json_body(self) -> dict:
+        raw_bytes = self._read_raw_body()
+        if not raw_bytes:
             return {}
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        raw = raw_bytes.decode("utf-8", errors="replace")
         try:
             return json.loads(raw) if raw.strip() else {}
         except Exception:
@@ -5117,6 +5981,55 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/peer/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.store.peers.proxy_peer_request(self, self.path, method="HEAD")
+            return
+        if parsed.path.startswith("/api/iptv/stream/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            ch_id = unquote(parsed.path[len("/api/iptv/stream/") :]).strip("/")
+            ch = self.store.dvr.get_channel(ch_id)
+            if not ch or not ch.get("streamUrl"):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if parsed.path.startswith("/api/dvr/recordings/") and parsed.path.endswith("/stream"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            rec_id = unquote(parsed.path[len("/api/dvr/recordings/") : -len("/stream")]).strip("/")
+            rec = self.store.dvr.get_recording(rec_id)
+            if not rec or not rec.get("filePath") or not os.path.isfile(str(rec.get("filePath"))):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            qs = parse_qs(parsed.query)
+            fake_entry = {
+                "id": rec["id"],
+                "title": rec.get("title") or "DVR Recording",
+                "mediaType": "VIDEO",
+                "filePath": rec["filePath"],
+            }
+            self._serve_file_entry(fake_entry, head_only=True, extract_rom=False, query=qs)
+            return
         if parsed.path.startswith("/api/stream/"):
             if not self._is_local_loopback() and not self._is_request_authorized(parsed):
                 self.send_response(401)
@@ -5172,6 +6085,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/info":
             profiles_payload = self.store.get_profiles_payload()
             transcode_payload = self.store.get_transcode_payload(refresh=False)
+            peers_payload = self.store.peers.get_state_payload()
             with self.store.lock:
                 self._send_json(
                     200,
@@ -5184,12 +6098,53 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "useHttps": self.store.https_active,
                         "requiresPin": bool(self.store.pin),
                         "itemCount": len(self.store.catalog),
+                        "unifiedHostCount": peers_payload.get("totalHostCount", 1),
                         "profiles": profiles_payload["profiles"],
                         "activeProfileId": profiles_payload["activeProfileId"],
                         "profileSetupCompleted": profiles_payload["profileSetupCompleted"],
                         "transcode": transcode_payload,
                     },
                 )
+            return
+
+        if path == "/api/network/probe":
+            qs = parse_qs(parsed.query)
+            raw_bytes = (qs.get("bytes") or ["0"])[0]
+            try:
+                probe_bytes = max(0, min(2 * 1024 * 1024, int(raw_bytes)))
+            except Exception:
+                probe_bytes = 0
+            if probe_bytes > 0 and not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            if probe_bytes <= 0:
+                _, active_streams, _ = self.store.is_stream_busy(cooldown_sec=0.0)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "serverId": self.store.server_id,
+                        "serverTimeMs": int(time.time() * 1000),
+                        "activeStreams": active_streams,
+                    },
+                )
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(probe_bytes))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("X-LootStream-Probe-Bytes", str(probe_bytes))
+            self.end_headers()
+            chunk = b"\x55\xAA" * 32768  # 64 KiB incompressible-ish alternating pattern
+            remaining = probe_bytes
+            try:
+                while remaining > 0:
+                    to_send = chunk if remaining >= len(chunk) else chunk[:remaining]
+                    self.wfile.write(to_send)
+                    remaining -= len(to_send)
+                self.wfile.flush()
+            except Exception:
+                pass
             return
 
         if path == "/api/transcode/capabilities":
@@ -5205,8 +6160,11 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             if not self._is_request_authorized(parsed):
                 self._send_json(401, {"error": "Unauthorized"})
                 return
-            items = self.store.build_public_items()
+            qs = parse_qs(parsed.query)
+            local_only = (qs.get("localOnly") or ["0"])[0] in ("1", "true", "yes")
+            items = self.store.build_public_items(include_peers=not local_only, dedupe=False)
             profiles_payload = self.store.get_profiles_payload()
+            peers_payload = self.store.peers.get_state_payload()
             with self.store.lock:
                 watch_events = [dict(e) for e in self.store.watch_events]
             self._send_json(
@@ -5218,9 +6176,32 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     "activeProfileId": profiles_payload["activeProfileId"],
                     "profileSetupCompleted": profiles_payload["profileSetupCompleted"],
                     "watchEvents": watch_events,
+                    "unified": peers_payload,
                     "items": items,
                 },
             )
+            return
+
+        if path == "/api/peers/state":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, {"ok": True, **self.store.peers.get_state_payload()})
+            return
+
+        if path == "/api/peers/discover":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            discovered = self.store.peers.discover_peers(timeout_sec=1.6)
+            self._send_json(200, {"ok": True, "discovered": discovered, "state": self.store.peers.get_state_payload()})
+            return
+
+        if path.startswith("/api/peer/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self.store.peers.proxy_peer_request(self, self.path, method="GET")
             return
 
         if path == "/api/stats":
@@ -5256,6 +6237,144 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             extract_rom = (qs.get("extract") or [""])[0].lower() == "rom"
             self._serve_stream(path, head_only=False, extract_rom=extract_rom, query=qs)
+            return
+
+        if path == "/api/dvr/state":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            state_out = self.store.dvr.get_state_payload()
+            state_out["usbTuner"] = self.store.usb_tuner.get_state_payload()
+            self._send_json(200, state_out)
+            return
+
+        if path == "/api/dvr/usb-tuner/state":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, {"ok": True, **self.store.usb_tuner.get_state_payload()})
+            return
+
+        if path == "/api/dvr/usb-tuner/detect":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, self.store.usb_tuner.detect_usb_tuners())
+            return
+
+        if path == "/api/arcade/netplay/rooms":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, {"ok": True, "rooms": self.store.netplay.list_rooms()})
+            return
+
+        if path == "/api/arcade/netplay/frame":
+            qs = parse_qs(parsed.query)
+            room_code = (qs.get("room") or [""])[0]
+            try:
+                since_seq = int((qs.get("since") or ["0"])[0] or "0")
+            except ValueError:
+                since_seq = 0
+            status_code, frame_bytes, frame_seq = self.store.netplay.get_frame(room_code, since_seq=since_seq)
+            if status_code == 200 and frame_bytes:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(frame_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Frame-Seq", str(frame_seq))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Expose-Headers", "X-Frame-Seq")
+                self.end_headers()
+                self.wfile.write(frame_bytes)
+            elif status_code == 204:
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Frame-Seq", str(frame_seq))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Expose-Headers", "X-Frame-Seq")
+                self.end_headers()
+            else:
+                self._send_json(status_code, {"ok": False, "error": "Room not found"})
+            return
+
+        if path == "/api/arcade/netplay/poll":
+            qs = parse_qs(parsed.query)
+            room_code = (qs.get("room") or [""])[0]
+            room_token = (qs.get("roomToken") or qs.get("token") or [""])[0]
+            try:
+                since_seq = int((qs.get("since") or ["0"])[0] or "0")
+            except ValueError:
+                since_seq = 0
+            status_code, res = self.store.netplay.poll(room_code, room_token, since_seq=since_seq)
+            self._send_json(status_code, res)
+            return
+
+        if path == "/api/dvr/usb-tuner/playlist.m3u":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            qs = parse_qs(parsed.query)
+            pid = (qs.get("id") or [""])[0].strip()
+            host_hdr = (self.headers.get("Host") or "").strip()
+            req_base = f"{self.store.active_scheme()}://{host_hdr}" if host_hdr else ""
+            m3u_text, fname = self.store.usb_tuner.get_playlist_text(playlist_id=pid, base_url=req_base)
+            if not m3u_text:
+                self._send_json(404, {"error": "No generated USB coax .m3u playlist found yet."})
+                return
+            data = m3u_text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/x-mpegurl; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname or "usb_coax_antenna.m3u"}"')
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/dvr/usb-tuner/stream":
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            qs = parse_qs(parsed.query)
+            self.store.usb_tuner.serve_tuner_stream(
+                self,
+                qs,
+                store_begin_cb=self.store.begin_stream,
+                store_end_cb=self.store.end_stream,
+            )
+            return
+
+        if path.startswith("/api/iptv/stream/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            ch_id = unquote(path[len("/api/iptv/stream/") :]).strip("/")
+            qs = parse_qs(parsed.query)
+            compat_mode = (qs.get("compat") or [""])[0].strip().lower()
+            force_tc = (qs.get("transcode") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+            self._serve_iptv_channel_stream(ch_id, compat_roku=(compat_mode == "roku"), force_transcode=force_tc)
+            return
+
+        if path.startswith("/api/dvr/recordings/") and path.endswith("/stream"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            rec_id = unquote(path[len("/api/dvr/recordings/") : -len("/stream")]).strip("/")
+            rec = self.store.dvr.get_recording(rec_id)
+            if not rec or not rec.get("filePath") or not os.path.isfile(str(rec.get("filePath"))):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            qs = parse_qs(parsed.query)
+            fake_entry = {
+                "id": rec["id"],
+                "title": rec.get("title") or "DVR Recording",
+                "mediaType": "VIDEO",
+                "filePath": rec["filePath"],
+            }
+            self._serve_file_entry(fake_entry, head_only=False, extract_rom=False, query=qs)
             return
 
         if path.startswith("/api/artwork/"):
@@ -5502,7 +6621,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 return
 
         if path == "/api/host/state":
-            items = self.store.build_public_items()
+            items = self.store.build_public_items(include_peers=True, dedupe=True)
             lan_ips = get_lan_ipv4_addresses()
             scheme = self.store.active_scheme()
             lan_urls = [f"{scheme}://{ip}:{self.store.port}" for ip in lan_ips]
@@ -5514,6 +6633,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             profiles_payload = self.store.get_profiles_payload()
             ts_snap = self.store.get_tailscale_snapshot()
             quick_pair_uri = self.store.build_quick_pair_uri(primary_url, local_ip)
+            unified_payload = self.store.peers.get_state_payload()
             with self.store.lock:
                 quick_code = self.store.quick_code
                 self._send_json(
@@ -5560,6 +6680,8 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                         "activityLog": list(self.store.activity_log[-30:]),
                         "ffprobeAvailable": shutil.which("ffprobe") is not None,
                         "transcode": self.store.get_transcode_payload(refresh=False),
+                        "dvrSummary": self.store.dvr.get_summary_counts(),
+                        "unified": unified_payload,
                         "updateInfo": upd_info,
                         "profiles": profiles_payload["profiles"],
                         "activeProfileId": profiles_payload["activeProfileId"],
@@ -5667,6 +6789,61 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     resp["remoteUrl"] = f"{scheme}://{ts_ip}:{port}"
             self.store.log_event(f"Paired Android device: {device_name}")
             self._send_json(200, resp)
+            return
+
+        if path.startswith("/api/peer/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            raw_body = self._read_raw_body()
+            self.store.peers.proxy_peer_request(self, self.path, method="POST", body_bytes=raw_body)
+            return
+
+        if path.startswith("/api/peers/"):
+            if path in ("/api/peers/discover", "/api/peers/sync"):
+                if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                    self._send_json(401, {"error": "Unauthorized"})
+                    return
+            elif not self._is_local_loopback():
+                self._send_json(403, {"error": "Peer linking settings are restricted to localhost"})
+                return
+            payload = self._read_json_body()
+            if path == "/api/peers/discover":
+                discovered = self.store.peers.discover_peers(timeout_sec=1.6)
+                self._send_json(200, {"ok": True, "discovered": discovered, "state": self.store.peers.get_state_payload()})
+                return
+            if path == "/api/peers/link":
+                ok, res = self.store.peers.link_peer(
+                    url=str(payload.get("url") or ""),
+                    quick_code=str(payload.get("quickCode") or ""),
+                    pin=str(payload.get("pin") or ""),
+                    remote_url=str(payload.get("remoteUrl") or ""),
+                )
+                self._send_json(200 if ok else 400, res)
+                return
+            if path == "/api/peers/unlink":
+                ok, res = self.store.peers.unlink_peer(str(payload.get("serverId") or payload.get("peerId") or ""))
+                self._send_json(200 if ok else 404, res)
+                return
+            if path == "/api/peers/sync":
+                pid = str(payload.get("serverId") or payload.get("peerId") or "").strip()
+                if pid:
+                    ok, res = self.store.peers.sync_peer(pid)
+                    self._send_json(200 if ok else 400, res)
+                else:
+                    st = self.store.peers.sync_all_peers()
+                    self._send_json(200, {"ok": True, "state": st})
+                return
+            if path == "/api/peers/config":
+                st = self.store.peers.set_config(
+                    enabled=payload.get("enabled") if "enabled" in payload else None,
+                    dedupe_enabled=payload.get("dedupeEnabled") if "dedupeEnabled" in payload else None,
+                    peer_id=str(payload.get("serverId") or payload.get("peerId") or "").strip() or None,
+                    peer_enabled=payload.get("peerEnabled") if "peerEnabled" in payload else None,
+                )
+                self._send_json(200, {"ok": True, "state": st})
+                return
+            self._send_json(404, {"error": "Unknown peer endpoint"})
             return
 
         if path.startswith("/api/items/"):
@@ -5845,6 +7022,217 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(404, {"error": "Unknown profile action"})
             return
 
+        if path.startswith("/api/arcade/netplay/"):
+            qs = parse_qs(parsed.query)
+            if path == "/api/arcade/netplay/create":
+                if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                    self._send_json(401, {"error": "Unauthorized"})
+                    return
+                payload = self._read_json_body()
+                res = self.store.netplay.create_room(
+                    item_id=str(payload.get("itemId") or ""),
+                    title=str(payload.get("title") or "Retro Game"),
+                    system=str(payload.get("system") or "nes"),
+                    core_id=str(payload.get("coreId") or ""),
+                    host_name=str(payload.get("hostName") or "Player 1"),
+                )
+                self._send_json(200, res)
+                return
+            if path == "/api/arcade/netplay/join":
+                payload = self._read_json_body()
+                status_code, res = self.store.netplay.join_room(
+                    raw_code=str(payload.get("roomCode") or ""),
+                    guest_name=str(payload.get("guestName") or "Player 2"),
+                )
+                self._send_json(status_code, res)
+                return
+            if path == "/api/arcade/netplay/frame":
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "image/" in ctype or "application/octet-stream" in ctype:
+                    room_code = (qs.get("room") or [""])[0]
+                    room_token = (qs.get("roomToken") or qs.get("token") or [""])[0]
+                    try:
+                        since_seq = int((qs.get("since") or ["0"])[0] or "0")
+                    except ValueError:
+                        since_seq = 0
+                    length = int(self.headers.get("Content-Length", "0") or "0")
+                    raw_bytes = self.rfile.read(min(length, 524288)) if length > 0 else b""
+                    status_code, res = self.store.netplay.push_frame(
+                        room_code, room_token, raw_bytes, since_seq=since_seq
+                    )
+                    self._send_json(status_code, res)
+                    return
+                payload = self._read_json_body()
+                try:
+                    since_seq = int(payload.get("sinceSeq") or 0)
+                except (TypeError, ValueError):
+                    since_seq = 0
+                status_code, res = self.store.netplay.push_frame_base64(
+                    raw_code=str(payload.get("roomCode") or ""),
+                    token=str(payload.get("token") or payload.get("roomToken") or ""),
+                    frame_base64=str(payload.get("frameBase64") or ""),
+                    since_seq=since_seq,
+                )
+                self._send_json(status_code, res)
+                return
+            if path == "/api/arcade/netplay/input":
+                payload = self._read_json_body()
+                events = payload.get("events")
+                if not isinstance(events, list):
+                    events = [{"btn": payload.get("btn", -1), "down": bool(payload.get("down", False))}]
+                status_code, res = self.store.netplay.push_inputs(
+                    raw_code=str(payload.get("roomCode") or ""),
+                    token=str(payload.get("token") or payload.get("roomToken") or ""),
+                    events=events,
+                )
+                self._send_json(status_code, res)
+                return
+            if path == "/api/arcade/netplay/leave":
+                payload = self._read_json_body()
+                status_code, res = self.store.netplay.leave_room(
+                    raw_code=str(payload.get("roomCode") or ""),
+                    token=str(payload.get("token") or payload.get("roomToken") or ""),
+                )
+                self._send_json(status_code, res)
+                return
+            self._send_json(404, {"ok": False, "error": "Unknown netplay route"})
+            return
+
+        if path.startswith("/api/dvr/"):
+            if not self._is_local_loopback() and not self._is_request_authorized(parsed):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            payload = self._read_json_body()
+            if path == "/api/dvr/iptv/import":
+                ok, res = self.store.dvr.import_source(
+                    name=str(payload.get("name") or ""),
+                    m3u_url=str(payload.get("m3uUrl") or ""),
+                    xmltv_url=str(payload.get("xmltvUrl") or ""),
+                    raw_content=str(payload.get("content") or payload.get("rawContent") or ""),
+                    file_name=str(payload.get("fileName") or ""),
+                    xmltv_content=str(payload.get("xmltvContent") or ""),
+                    kind_override=str(payload.get("kindOverride") or ""),
+                )
+                self._send_json(200 if ok else 400, res)
+                return
+            if path == "/api/dvr/iptv/discover":
+                manual_host = str(payload.get("manualHost") or "").strip()
+                devices = discover_hdhomerun_devices(timeout_sec=1.6, manual_host=manual_host)
+                self._send_json(200, {"ok": True, "devices": devices})
+                return
+            if path == "/api/dvr/iptv/hdhr/add":
+                ok, res = self.store.dvr.add_hdhomerun_device(payload.get("device") or payload)
+                self._send_json(200 if ok else 400, res)
+                return
+            if path == "/api/dvr/iptv/source/delete":
+                ok, res = self.store.dvr.delete_source(str(payload.get("sourceId") or ""))
+                self._send_json(200 if ok else 404, res)
+                return
+            if path == "/api/dvr/iptv/channel/favorite":
+                ok, res = self.store.dvr.toggle_channel_favorite(
+                    str(payload.get("channelId") or ""),
+                    is_fav=payload.get("isFavorite") if "isFavorite" in payload else None,
+                )
+                self._send_json(200 if ok else 404, res)
+                return
+            if path == "/api/dvr/record":
+                ok, res = self.store.dvr.start_instant_recording(
+                    channel_id=str(payload.get("channelId") or ""),
+                    title=str(payload.get("title") or ""),
+                    subtitle=str(payload.get("subtitle") or ""),
+                    duration_minutes=int(payload.get("durationMinutes") or 60),
+                )
+                self._send_json(200 if ok else 400, res)
+                return
+            if path == "/api/dvr/schedule":
+                ok, res = self.store.dvr.schedule_recording(
+                    channel_id=str(payload.get("channelId") or ""),
+                    title=str(payload.get("title") or ""),
+                    subtitle=str(payload.get("subtitle") or ""),
+                    start_ms=int(payload["startMs"]) if payload.get("startMs") else None,
+                    end_ms=int(payload["endMs"]) if payload.get("endMs") else None,
+                )
+                self._send_json(200 if ok else 400, res)
+                return
+            if path == "/api/dvr/stop":
+                ok, res = self.store.dvr.stop_recording(str(payload.get("recordingId") or ""))
+                self._send_json(200 if ok else 404, res)
+                return
+            if path == "/api/dvr/cancel":
+                ok, res = self.store.dvr.cancel_recording(str(payload.get("recordingId") or ""))
+                self._send_json(200 if ok else 404, res)
+                return
+            if path == "/api/dvr/delete":
+                ok, res = self.store.dvr.delete_recording(str(payload.get("recordingId") or ""))
+                self._send_json(200 if ok else 404, res)
+                return
+            if path == "/api/dvr/storage":
+                if not self._is_local_loopback():
+                    self._send_json(403, {"error": "DVR local storage settings are restricted to localhost"})
+                    return
+                action = str(payload.get("action") or "save").strip().lower()
+                if action == "prune":
+                    res = self.store.dvr.prune_oldest(int(payload.get("count") or 1))
+                    self._send_json(200, res)
+                    return
+                if action == "cleanup":
+                    res = self.store.dvr.cleanup_orphans()
+                    self._send_json(200, res)
+                    return
+                if action == "addtolibrary":
+                    dvr_dir = self.store.dvr.dvr_dir
+                    if dvr_dir:
+                        os.makedirs(dvr_dir, exist_ok=True)
+                        ok, msg = self.store.add_folder(dvr_dir)
+                        self._send_json(200 if ok else 400, {"ok": ok, "message": msg, "storage": self.store.dvr.get_storage_status()})
+                    else:
+                        self._send_json(400, {"ok": False, "error": "DVR directory not set"})
+                    return
+                ok, res = self.store.dvr.update_storage_settings(
+                    dvr_dir=payload.get("dvrDir") if "dvrDir" in payload else None,
+                    max_storage_gb=payload.get("maxStorageGb") if "maxStorageGb" in payload else None,
+                    auto_prune=payload.get("autoPrune") if "autoPrune" in payload else None,
+                    auto_index=payload.get("autoIndex") if "autoIndex" in payload else None,
+                )
+                self._send_json(200 if ok else 400, res)
+                return
+            if path == "/api/dvr/usb-tuner/detect":
+                self._send_json(200, self.store.usb_tuner.detect_usb_tuners())
+                return
+            if path in ("/api/dvr/usb-tuner/scan", "/api/dvr/usb-tuner/convert"):
+                host_hdr = (self.headers.get("Host") or "").strip()
+                explicit_base = str(payload.get("baseUrl") or "").strip()
+                req_base = explicit_base or (f"{self.store.active_scheme()}://{host_hdr}" if host_hdr else "")
+                ok, res = self.store.usb_tuner.scan_and_generate_m3u(
+                    device_id=str(payload.get("deviceId") or ""),
+                    standard=str(payload.get("standard") or "ATSC"),
+                    country=str(payload.get("country") or "US"),
+                    base_url=req_base,
+                    filename=str(payload.get("fileName") or ""),
+                    playlist_name=str(payload.get("name") or ""),
+                    custom_freq_mhz=str(payload.get("freqMhz") or ""),
+                    custom_channel_name=str(payload.get("channelName") or ""),
+                    analog_video_device=str(payload.get("videoDevice") or ""),
+                    analog_audio_device=str(payload.get("audioDevice") or ""),
+                    tv_standard=str(payload.get("tvStandard") or "NTSC"),
+                    scan_output_text=str(payload.get("scanOutput") or payload.get("channelsConf") or ""),
+                    scan_output_format=str(payload.get("scanFormat") or "auto"),
+                )
+                if ok and bool(payload.get("autoImport", True)):
+                    pl = res.get("playlist") or {}
+                    ok_imp, imp_res = self.store.dvr.import_source(
+                        name=str(pl.get("name") or "USB Coax Antenna"),
+                        raw_content=str(res.get("m3uContent") or ""),
+                        file_name=str(pl.get("fileName") or "usb_coax_antenna.m3u"),
+                        kind_override="USB_COAX",
+                    )
+                    res["imported"] = ok_imp
+                    res["importResult"] = imp_res
+                self._send_json(200 if ok else 400, res)
+                return
+            self._send_json(404, {"error": "Unknown DVR endpoint"})
+            return
+
         if path.startswith("/api/host/") and not self._is_local_loopback():
             self._send_json(403, {"error": "Host management is restricted to localhost"})
             return
@@ -5899,6 +7287,9 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 transcode_max_height=payload.get("transcodeMaxHeight") if "transcodeMaxHeight" in payload else None,
                 transcode_bitrate=payload.get("transcodeBitrate") if "transcodeBitrate" in payload else None,
                 transcode_hw_decode=payload.get("transcodeHwDecode") if "transcodeHwDecode" in payload else None,
+                idle_optimize_enabled=payload.get("idleOptimizeEnabled") if "idleOptimizeEnabled" in payload else None,
+                idle_optimize_codec=payload.get("idleOptimizeCodec") if "idleOptimizeCodec" in payload else None,
+                idle_optimize_allow_cpu=payload.get("idleOptimizeAllowCpu") if "idleOptimizeAllowCpu" in payload else None,
             )
             apply_restart = bool(payload.get("applyRestart", False)) and bool(res.get("restartRequired"))
             if apply_restart and self.store._relaunch_callback is not None:
@@ -5917,9 +7308,22 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                 transcode_max_height=payload.get("defaultMaxHeight") if "defaultMaxHeight" in payload else payload.get("transcodeMaxHeight"),
                 transcode_bitrate=payload.get("defaultBitrate") if "defaultBitrate" in payload else payload.get("transcodeBitrate"),
                 transcode_hw_decode=payload.get("hwDecode") if "hwDecode" in payload else payload.get("transcodeHwDecode"),
+                idle_optimize_enabled=payload.get("idleOptimizeEnabled") if "idleOptimizeEnabled" in payload else None,
+                idle_optimize_codec=payload.get("idleOptimizeCodec") if "idleOptimizeCodec" in payload else None,
+                idle_optimize_allow_cpu=payload.get("idleOptimizeAllowCpu") if "idleOptimizeAllowCpu" in payload else None,
             )
             res["transcode"] = self.store.get_transcode_payload(refresh=bool(payload.get("refresh")))
             self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if path == "/api/host/transcode/optimize":
+            payload = self._read_json_body()
+            action = str(payload.get("action") or "rescan").strip().lower()
+            if action == "stop":
+                self.store.update_config(idle_optimize_enabled=False)
+            else:
+                self.store.wake_idle_optimizer(clear_skip=(action == "rescan"))
+            self._send_json(200, {"ok": True, "transcode": self.store.get_transcode_payload(refresh=False)})
             return
 
         if path == "/api/host/tailscale":
@@ -6071,6 +7475,125 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
 
         self._send_json(404, {"error": "Not found"})
 
+    def _serve_iptv_channel_stream(self, channel_id: str, compat_roku: bool = False, force_transcode: bool = False) -> None:
+        ch = self.store.dvr.get_channel(channel_id)
+        if not ch or not ch.get("streamUrl"):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        stream_url = str(ch["streamUrl"])
+        parsed_su = urlparse(stream_url)
+        if parsed_su.path == "/api/dvr/usb-tuner/stream":
+            tuner_qs = parse_qs(parsed_su.query)
+            if "format" not in tuner_qs:
+                tuner_qs["format"] = ["mp4"]
+            self.store.usb_tuner.serve_tuner_stream(
+                self,
+                tuner_qs,
+                store_begin_cb=self.store.begin_stream,
+                store_end_cb=self.store.end_stream,
+            )
+            return
+        ua = str(ch.get("userAgent") or "").strip()
+        ref = str(ch.get("referer") or "").strip()
+        ffmpeg_bin = shutil.which("ffmpeg")
+        self.store.begin_stream()
+        try:
+            if ffmpeg_bin:
+                hdr_lines = []
+                if ua:
+                    hdr_lines.append(f"User-Agent: {ua}")
+                if ref:
+                    hdr_lines.append(f"Referer: {ref}")
+                base_in = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+                if hdr_lines:
+                    base_in += ["-headers", "\r\n".join(hdr_lines) + "\r\n"]
+                if stream_url.lower().startswith(("http://", "https://")):
+                    base_in += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4"]
+                base_in += ["-i", stream_url]
+                copy_profile = base_in + [
+                    "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "192k",
+                    "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1",
+                ]
+                h264_profile = base_in + [
+                    "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "160k",
+                    "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1",
+                ]
+                is_hdhr = (
+                    ":5004/" in stream_url.lower()
+                    or "hdhomerun" in str(ch.get("groupTitle") or "").lower()
+                    or "hdhomerun" in str(ch.get("sourceName") or "").lower()
+                )
+                # Roku cannot decode MPEG-2 (e.g. HDHomeRun ATSC OTA) inside MP4, so encode H.264 first when requested
+                if force_transcode or (compat_roku and is_hdhr):
+                    profiles = [h264_profile, copy_profile]
+                else:
+                    profiles = [copy_profile, h264_profile]
+                for cmd in profiles:
+                    proc = None
+                    try:
+                        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=65536)
+                        first = proc.stdout.read(32768) if proc.stdout else b""
+                        if not first:
+                            proc.wait(timeout=2)
+                            continue
+                        self.send_response(200)
+                        self.send_header("Content-Type", "video/mp4")
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(first)
+                        while True:
+                            chunk = proc.stdout.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                        return
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
+                    except Exception:
+                        continue
+                    finally:
+                        if proc is not None and proc.poll() is None:
+                            try:
+                                proc.terminate()
+                                proc.wait(timeout=1.5)
+                            except Exception:
+                                try:
+                                    proc.kill()
+                                except Exception:
+                                    pass
+            # Fallback direct proxy for MP4/audio or when ffmpeg is missing
+            if stream_url.lower().startswith(("http://", "https://")):
+                try:
+                    headers = {"User-Agent": ua or "LootStream/2.2"}
+                    if ref:
+                        headers["Referer"] = ref
+                    req = UrlRequest(stream_url, headers=headers)
+                    with urlopen(req, timeout=12.0) as resp:
+                        ctype = resp.headers.get("Content-Type") or "application/octet-stream"
+                        self.send_response(200)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        while True:
+                            blk = resp.read(65536)
+                            if not blk:
+                                break
+                            self.wfile.write(blk)
+                        return
+                except Exception:
+                    pass
+            self.send_response(502)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        finally:
+            self.store.end_stream()
+
     def _serve_stream(
         self,
         path: str,
@@ -6086,7 +7609,15 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        self._serve_file_entry(entry, head_only=head_only, extract_rom=extract_rom, query=query)
 
+    def _serve_file_entry(
+        self,
+        entry: dict,
+        head_only: bool,
+        extract_rom: bool = False,
+        query: Optional[dict] = None,
+    ) -> None:
         file_path = entry["filePath"]
         if extract_rom:
             extracted = extract_rom_bytes(file_path)
@@ -6166,54 +7697,58 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     self.end_headers()
                     return
 
-                for backend_label, ff_args in candidates:
-                    proc = None
-                    try:
-                        proc = subprocess.Popen(
-                            [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y"] + ff_args,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL,
-                            bufsize=65536,
-                        )
-                        first_chunk = proc.stdout.read(65536) if proc.stdout else b""
-                        if not first_chunk:
-                            proc.wait(timeout=2)
+                self.store.begin_stream()
+                try:
+                    for backend_label, ff_args in candidates:
+                        proc = None
+                        try:
+                            proc = subprocess.Popen(
+                                [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y"] + ff_args,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL,
+                                bufsize=65536,
+                            )
+                            first_chunk = proc.stdout.read(65536) if proc.stdout else b""
+                            if not first_chunk:
+                                proc.wait(timeout=2)
+                                continue
+                            self.store.log_event(f"Hardware/FFmpeg transcode started: {entry.get('title')} via {backend_label}")
+                            self.send_response(200)
+                            self.send_header("Content-Type", out_mime)
+                            self.send_header("Access-Control-Allow-Origin", "*")
+                            self.send_header("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend")
+                            self.send_header("X-LootStream-Transcoded", "1")
+                            self.send_header("X-LootStream-Transcode-Backend", backend_label)
+                            self.send_header("Cache-Control", "no-store")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            self.wfile.write(first_chunk)
+                            while True:
+                                chunk = proc.stdout.read(65536)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                            return
+                        except (BrokenPipeError, ConnectionResetError):
+                            return
+                        except Exception:
                             continue
-                        self.store.log_event(f"Hardware/FFmpeg transcode started: {entry.get('title')} via {backend_label}")
-                        self.send_response(200)
-                        self.send_header("Content-Type", out_mime)
-                        self.send_header("Access-Control-Allow-Origin", "*")
-                        self.send_header("Access-Control-Expose-Headers", "X-LootStream-Transcoded, X-LootStream-Transcode-Backend")
-                        self.send_header("X-LootStream-Transcoded", "1")
-                        self.send_header("X-LootStream-Transcode-Backend", backend_label)
-                        self.send_header("Cache-Control", "no-store")
-                        self.send_header("Connection", "close")
-                        self.end_headers()
-                        self.wfile.write(first_chunk)
-                        while True:
-                            chunk = proc.stdout.read(65536)
-                            if not chunk:
-                                break
-                            self.wfile.write(chunk)
-                        return
-                    except (BrokenPipeError, ConnectionResetError):
-                        return
-                    except Exception:
-                        continue
-                    finally:
-                        if proc is not None and proc.poll() is None:
-                            try:
-                                proc.terminate()
-                                proc.wait(timeout=1.5)
-                            except Exception:
+                        finally:
+                            if proc is not None and proc.poll() is None:
                                 try:
-                                    proc.kill()
+                                    proc.terminate()
+                                    proc.wait(timeout=1.5)
                                 except Exception:
-                                    pass
-                self.send_response(500)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
+                                    try:
+                                        proc.kill()
+                                    except Exception:
+                                        pass
+                    self.send_response(500)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                finally:
+                    self.store.end_stream()
 
         total_len = os.path.getsize(file_path)
         ext = Path(file_path).suffix.lower()
@@ -6257,6 +7792,7 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
         if head_only:
             return
 
+        self.store.begin_stream()
         try:
             with open(file_path, "rb") as f:
                 f.seek(start)
@@ -6269,6 +7805,8 @@ class LootStreamLinuxHandler(http.server.BaseHTTPRequestHandler):
                     remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        finally:
+            self.store.end_stream()
 
 
 def pick_native_linux_folder() -> Optional[str]:
@@ -6453,10 +7991,16 @@ def start_linux_host(
     httpd.store = store  # type: ignore[attr-defined]
     stop_event = threading.Event()
     udp_sock = start_udp_discovery_responder(store, stop_event, discovery_port=discovery_port)
+    store.start_idle_optimizer()
+    store.dvr.start_scheduler()
+    store.peers.start_background_sync()
     orig_close = httpd.server_close
 
     def close_all() -> None:
         stop_event.set()
+        store.stop_idle_optimizer()
+        store.dvr.stop_scheduler()
+        store.peers.stop_background_sync()
         if udp_sock is not None:
             try:
                 udp_sock.close()
